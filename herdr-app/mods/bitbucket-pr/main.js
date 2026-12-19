@@ -1,7 +1,10 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { spaces, panes, focused, theme, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec, agents } from "herdr";
-import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen } from "./bitbucket.js";
+import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./bitbucket.js";
+import { buildNews, fixMessage, duration } from "./builds.js";
+import { failureOf, saveJenkinsToken } from "./jenkins.js";
+import { sendToAgent, sentNote } from "./agent-send.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
 import { renderMenu, seenMenuChoices, takeMenuChoice } from "./ui.js";
@@ -113,6 +116,40 @@ class Poller {
       if (Date.now() - this.lastPoll >= config().interval * 1000) this.refresh(cx);
       else this.check(cx);
     });
+    // Builds of all my open PRs, also while the window is away: a toast when one finishes.
+    this.told = null;
+    cx.timer.after(8000, (cx) => this.watchBuilds(cx));
+    cx.timer.every(60000, (cx) => this.watchBuilds(cx));
+  }
+
+  watchBuilds(cx) {
+    if (this.watching) return;
+    this.watching = true;
+    cx.spawn(async () => {
+      try {
+        const { server } = config();
+        const token = this.token ?? await readToken(server);
+        if (!token) return;
+        const r = buildNews(this.told ?? {}, await myBuilds(server, token), this.told === null);
+        this.told = r.told;
+        for (const n of r.news) await this.tellBuild(n);
+      } catch {
+        // the next minute asks again
+      } finally {
+        this.watching = false;
+      }
+    });
+  }
+
+  // The toast takes you to the checkout's terminal, where the Task tab tells the rest.
+  async tellBuild(n) {
+    const name = n.task ?? n.branch, pane = panes().find((p) => p.branch === n.branch && p.terminal);
+    const action = pane ? { name: "pane.focus", args: { pane: pane.pane } } : undefined;
+    if (n.state === "SUCCESSFUL") return notify({ title: `${name} built`, body: n.name, level: "success", action });
+    let body = n.name;
+    const f = await failureOf(n.url).catch(() => null);
+    if (f) body = [`Failed in ${f.stage.name}`, f.failure.total ?? (f.failure.tests.length ? `${f.failure.tests.length} tests` : null)].filter(Boolean).join(" · ");
+    notify({ title: `${name} build failed`, body, level: "error", action });
   }
 
   check(cx) {
@@ -208,7 +245,10 @@ export default class BitbucketPr extends View {
       changed: (cx) => cx.notify(),
     });
     this.wt = null;
-    if (!checking()) cx.timer.every(5000, (cx) => this.loadCheckout(cx));
+    this.failures = new Map(); // build url -> { loading, data, error }
+    this.jenkinsInput = InputState.new({ placeholder: "user:token" });
+    this.jenkinsInput.set_masked(true);
+    if (!checking()) cx.timer.every(5000, (cx) => { this.loadCheckout(cx); this.loadFailure(cx); });
     if (!checking()) cx.spawn(async (cx) => {
       for (;;) {
         if (await nextCommand() !== "menu") continue;
@@ -231,11 +271,18 @@ export default class BitbucketPr extends View {
     const jira = this.jiraInput.value().trim().replace(/\/+$/, "") || DEFAULT_JIRA;
     if (!hostOf(server) || !hostOf(jira)) return this.setNote("bad", "Servers must be http(s) addresses", cx);
     saveConfig({ jira, reviewBot: this.botInput.value().trim() });
+    const jenkins = this.jenkinsInput.value().trim();
     this.saving = true;
     this.note = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        if (jenkins) {
+          if (!/^[^:\s]+:\S+$/.test(jenkins)) throw new Error("Jenkins: write it as user:token");
+          await saveJenkinsToken(jenkins);
+          this.jenkinsInput.set_value("");
+          this.failures.clear();
+        }
         this.note = await this.connect(server, typed);
       } catch (e) {
         this.note = { tone: "bad", text: "Couldn’t check the token", detail: String(e?.message ?? e) };
@@ -379,6 +426,48 @@ export default class BitbucketPr extends View {
     });
   }
 
+  loadFailure(cx, force = false) {
+    const pr = this.result?.kind === "pr" ? this.result.pr : null, url = pr?.build?.state === "FAILED" ? pr.build.url : null;
+    if (!url || sideShown() !== "pr" || (!force && this.failures.has(url))) return;
+    const f = { loading: true };
+    this.failures.set(url, f);
+    cx.spawn(async (cx) => {
+      try { f.data = await failureOf(url); } catch (e) { f.error = e; }
+      f.loading = false;
+      cx.notify();
+    });
+  }
+
+  // Under a failed build: where it broke, what failed, and the fix handed to the agent.
+  failureBlock(t, pr) {
+    const f = this.failures.get(pr.build.url), bad = t.ansi1, mono = settings().font ?? "JetBrains Mono", stop = (_e, cx) => cx.stop_propagation();
+    const box = v_flex().id("pr-fail").mt(8).px(10).py(8).gap(4).rounded(8).bg(`${bad}17`).border_1().border_color(`${bad}47`).line_height("17px").on_click(stop);
+    if (!f || f.loading) return box.child(div().text_color(t.muted).child("Looking at Jenkins…"));
+    if (f.error) return box.child(div().whitespace_normal().text_color(t.muted).child(String(f.error.message ?? f.error)))
+      .when(f.error.status === 401 || f.error.status === 403, (el) => el.child(h_flex().mt(4).child(this.button("pr-jenkins", "Open settings", (_e, cx) => this.openSettings(cx)))));
+    const d = f.data;
+    if (!d) return box.child(div().text_color(t.muted).child("Jenkins shows no failed stage"));
+    const { tests, total, tail } = d.failure, shown = tests.slice(0, 5);
+    return box
+      .child(h_flex().gap(6).flex_wrap().child(div().font_semibold().child(`Failed in ${d.stage.name}`))
+        .child(div().text_color(t.muted).child([duration(d.stage.ms), total].filter(Boolean).join(" · "))))
+      .children(shown.map((x, i) => div().id(`pr-fail-${i}`).font_family(mono).text_size(11.5).text_color(t.muted).truncate().tooltip(`${x.file} › ${x.name}`).child(`× ${x.name}`)))
+      .when(tests.length > shown.length, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`+${tests.length - shown.length} more`)))
+      .when(!tests.length, (el) => el.children(tail.slice(-6).map((l) => div().font_family(mono).text_size(11).text_color(t.muted).truncate().child(l))))
+      .child(h_flex().mt(6).gap(8)
+        .child(this.button("pr-fix", "Fix with agent", (_e, cx) => { cx.stop_propagation(); this.fix(pr, d, cx); }, { primary: true }))
+        .child(this.button("pr-log", "Log", (_e, cx) => { cx.stop_propagation(); cx.open_url(d.log); }, { name: "ext" }))
+        .child(this.button("pr-build", "Build", (_e, cx) => { cx.stop_propagation(); cx.open_url(pr.build.url); }, { name: "ext" })));
+  }
+
+  fix(pr, d, cx) {
+    const text = fixMessage({ key: pr.task, branch: pr.from, url: pr.build.url, stage: d.stage, failure: d.failure });
+    cx.spawn(async (cx) => {
+      try { notify(sentNote(await sendToAgent(this.wt?.root, text, cx), "the failed build")); }
+      catch (e) { notify({ title: "Couldn’t send to the agent", body: String(e?.message ?? e), level: "error" }); }
+    });
+  }
+
   strip(t) {
     const w = this.wt;
     if (!w) return div().h(22);
@@ -413,7 +502,7 @@ export default class BitbucketPr extends View {
         : [div().mt(18).p(12).rounded(9).border_1().border_color(t.border).text_color(t.muted).whitespace_normal().child(`No task key in branch ${r.kind === "none" ? r.branch : pr.from}`)]),
       this.section(t, "Pull request", null, pr ? this.prCard(t, pr) : [h_flex().p(8).gap(10).items_center().rounded(9).border_1().border_color(t.border)
         .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))
-        .child(this.button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" }))]),
+        .when(Boolean(key && r.createUrl), (el) => el.child(this.button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" })))]),
     ];
     return [head, ...this.scroll("pr-task", content)];
   }
@@ -441,7 +530,8 @@ export default class BitbucketPr extends View {
         .child(this.iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => { cx.stop_propagation(); this.copy(pr.url, cx); }, { color: this.copied ? t.ansi2 : undefined }))
         .child(this.iconButton("pr-open", "ext", "Open in Bitbucket", (_e, cx) => { cx.stop_propagation(); cx.open_url(pr.url); }))
         .child(svg(icon(open ? "down" : "right")).size(12).flex_none().text_color(t.dim)))
-      .child(signals);
+      .child(signals)
+      .when(pr.build?.state === "FAILED", (el) => el.child(this.failureBlock(t, pr)));
     return [card, ...(open ? this.prDetails(t, pr) : [])];
   }
 
@@ -641,6 +731,9 @@ export default class BitbucketPr extends View {
         .child(v_flex().flex_1().min_w(0).child(div().whitespace_normal().child(note.text))
           .when(Boolean(note.detail), (el) => el.child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(note.detail)))));
     }
+    content.push(label("Jenkins (build.twiket.com)"), field("pr-jenkins-token", this.jenkinsInput, false),
+      div().mt(8).text_size(11.5).line_height("17px").text_color(t.muted).whitespace_normal()
+        .child("user:API token, stored in Keychain. Shows why a build failed. Saved with Check & save."));
     content.push(label("Task fields"), ...this.task.settingsRows(t));
     content.push(this.section(t, "Refresh", null, [this.row(t, "pr-interval", div(), "Poll every", null,
       h_flex().gap(4).text_color(t.foreground).child(`${interval} s`).child(div().text_color(t.muted).child("⌄")),

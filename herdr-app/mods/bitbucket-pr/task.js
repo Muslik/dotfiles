@@ -1,9 +1,10 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { settings, setShared, window, exec, agents, panes, notify } from "herdr";
+import { settings, setShared, window, exec, notify } from "herdr";
 import { ui, icon, openMenu } from "./ui.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
-import { checkoutOf, inside } from "./worktrees-git.js";
+import { checkoutOf } from "./worktrees-git.js";
+import { sendToAgent, sentNote } from "./agent-send.js";
 import { readJson, updateJson } from "./workbench-config.js";
 import { jira, readJiraToken } from "./jira.js";
 import { flagsOf, parseWhy } from "./task-data.js";
@@ -17,10 +18,6 @@ const SHOWN = ["summary", "status", "issuetype", "assignee", "issuelinks"]; // i
 const TASKS = "tasks.json"; // { tasks: { <key>: { links: [url] } } }: what Jira doesn't know about a task
 const pages = new Map();    // confluence page id -> { title, ancestors } (null: unknown), once asked
 const above = new Map();    // key -> { data, at }: the parents and epics, asked again after ten minutes
-
-// Programs that queue a message typed while they work; a blocked one shows a dialog that typing could answer.
-const QUEUES = new Set(["claude-code", "codex"]);
-const takesMessage = (a) => a.status !== "blocked" && (a.status !== "working" || QUEUES.has(a.app));
 
 export const moveItems = (list) => list.map((tr) => ({ id: `move:${tr.id}`, label: tr.to || tr.name,
   hint: tr.required.length ? "in Jira ↗" : tr.to && tr.to !== tr.name ? tr.name : undefined }));
@@ -228,17 +225,15 @@ export class TaskBlock {
 
   // The whole task in one message to the agent working in its checkout; without one it goes to the clipboard.
   giveContext(e, cx) {
-    const d = e.data, text = contextMessage({ key: d.key, url: this.url(d.key), summary: d.summary, status: d.status, type: d.type, branch: e.branch, links: this.docs(e), chain: e.chain ?? [] });
-    const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
-    const agent = e.root && agents().filter((a) => inside(cwd.get(a.pane), e.root)).sort((a, b) => Number(b.focused) - Number(a.focused))[0];
-    if (!agent || !takesMessage(agent)) {
-      cx.write_to_clipboard(text);
-      notify({ title: "Copied the task’s context", body: agent ? "The agent here is waiting for an answer: paste it yourself" : "No agent works in this checkout" });
-      return;
-    }
-    cx.spawn(async () => {
-      const r = await exec("hc", ["send", agent.address, text], { timeout: 60000 }).catch((err) => ({ code: 1, stderr: String(err?.message ?? err) }));
-      notify(r.code === 0 ? { title: `Sent ${d.key} to the agent`, body: `${(e.links ?? []).length} links` } : { title: "Couldn’t send to the agent", body: (r.stderr || r.stdout || "").trim(), level: "error" });
+    const d = e.data, docs = this.docs(e);
+    const text = contextMessage({ key: d.key, url: this.url(d.key), summary: d.summary, status: d.status, type: d.type, branch: e.branch, links: docs, chain: e.chain ?? [] });
+    cx.spawn(async (cx) => {
+      try {
+        const how = await sendToAgent(e.root, text, cx);
+        notify({ ...sentNote(how, `${d.key}’s context`), ...(how === "sent" ? { body: `${docs.length} links` } : {}) });
+      } catch (err) {
+        notify({ title: "Couldn’t send to the agent", body: String(err?.message ?? err), level: "error" });
+      }
     });
   }
 

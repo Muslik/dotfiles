@@ -1,4 +1,5 @@
 import { exec } from "herdr";
+import { commitState } from "./builds.js";
 
 export const DEFAULT_SERVER = "https://bitbucket.twiket.com";
 export const DEFAULT_JIRA = "https://jira.twiket.com";
@@ -228,6 +229,20 @@ export function setStatus(server, token, pr, slug, status, commit) {
 }
 
 // My open PRs in one role (AUTHOR or REVIEWER), across all repos: for the task board.
+// The builds of my open PRs' last commits, one state per PR: { "<repo>/<id>": { sha, state, name, url, branch, repo, title, task } }.
+export async function myBuilds(server, token) {
+  const page = await get(server, token, "/rest/api/1.0/dashboard/pull-requests?role=AUTHOR&state=OPEN&limit=100");
+  const out = {};
+  await Promise.all((page.values ?? []).map(async (p) => {
+    const sha = p.fromRef.latestCommit;
+    const builds = await get(server, token, `/rest/build-status/1.0/commits/${sha}`).then((x) => x.values ?? []).catch(() => null);
+    const state = builds && commitState(builds);
+    if (!state) return;
+    out[`${p.fromRef.repository.slug}/${p.id}`] = { sha, ...state, branch: p.fromRef.displayId, repo: p.fromRef.repository.slug, title: p.title, task: taskKey(p.fromRef.displayId, p.title) };
+  }));
+  return out;
+}
+
 export async function myPullRequests(server, token, role) {
   const page = await get(server, token, `/rest/api/1.0/dashboard/pull-requests?role=${role}&state=OPEN&limit=100`);
   return (page.values ?? []).map((p) => {
@@ -264,11 +279,10 @@ export async function whoAmI(server, token) {
   return page.values?.[0]?.author?.user?.displayName ?? null;
 }
 
-const BUILD_RANK = { FAILED: 3, INPROGRESS: 2, SUCCESSFUL: 1 };
 
 // merge / builds are null when their request failed: shown as unknown, never as clean.
 function summarize(pr, merge, builds, others) {
-  const build = builds?.reduce((worst, b) => (!worst || (BUILD_RANK[b.state] ?? 0) > (BUILD_RANK[worst.state] ?? 0) ? b : worst), null) ?? null;
+  const build = builds ? commitState(builds) : null;
   const reviewers = (pr.reviewers ?? []).map((r) => ({ name: r.user.displayName, status: r.status }));
   const needsWork = reviewers.filter((r) => r.status === "NEEDS_WORK").length;
   const conflicted = merge ? Boolean(merge.conflicted) : pr.properties?.mergeResult?.outcome === "CONFLICTED";
