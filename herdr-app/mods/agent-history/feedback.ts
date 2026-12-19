@@ -13,7 +13,8 @@ const lineAt = (offset: number) => markdown.slice(0, offset).split("\n").length;
 
 const annotations = (input.annotations ?? []).map((a: any, n: number) => {
   const base = { id: `herdr-${n}`, type: a.type, text: a.text ?? "", originalText: a.originalText ?? "", createdA: n + 1,
-    ...(a.isQuickLabel ? { isQuickLabel: true, ...(a.quickLabelTip ? { quickLabelTip: a.quickLabelTip } : {}) } : {}) };
+    ...(a.isQuickLabel ? { isQuickLabel: true, ...(a.quickLabelTip ? { quickLabelTip: a.quickLabelTip } : {}) } : {}),
+    ...(a.images?.length ? { images: a.images.map((i: any) => ({ path: i.path, name: i.name })) } : {}) };
   if (a.type === "GLOBAL_COMMENT") return { ...base, blockId: "", startOffset: 0, endOffset: 0 };
   const line = lineAt(a.start ?? 0);
   const block = blocks.filter((b: any) => b.startLine <= line).at(-1) ?? blocks[0];

@@ -5,7 +5,7 @@ import { document, decide, exportFeedback } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
-import { openNote, addNote, DRAFTS, CMD, SIDE } from "./note.js";
+import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
 import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
@@ -16,7 +16,7 @@ import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 // version shows as changes. The browser does the rest.
 
 const VERB = { plan: ["Approve", "Request changes"] };
-const MODES = "reader.modes", ATTACHED = "inbox.attachments", ICONS = "mods/agent-history/icons", PROSE = "Geist";
+const MODES = "reader.modes", ICONS = "mods/agent-history/icons", PROSE = "Geist";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -75,14 +75,6 @@ export class Reader {
     const all = { ...(shared(ATTACHED) ?? {}) };
     if (list.length) all[this.item.id] = list; else delete all[this.item.id];
     setShared(ATTACHED, all);
-  }
-
-  attach(cx) {
-    cx.spawn(async (cx) => {
-      const files = await pickFiles({ prompt: "Pictures for the agent", multiple: true }).catch(() => null);
-      if (files?.length) this.attached = [...this.attached, ...files.filter((f) => !this.attached.some((a) => a.path === f)).map((path) => ({ path, name: path.split("/").at(-1) }))];
-      cx.notify();
-    });
   }
 
   copy() {
@@ -288,7 +280,7 @@ export class Reader {
         .child(pick("rd-m-label", "label", "Quick label", "mode", "label", "Label")))
       .child(div().flex_1())
       .child(h_flex().flex_none().gap(2)
-        .child(this.iconButton(t, "rd-images", "image", "Attach pictures", (_e, cx) => this.attach(cx), { active: this.attached.length > 0 }))
+        .child(this.iconButton(t, "rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "attach"), { active: this.attached.length > 0 }))
         .child(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "global")))
         .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy())));
   }
@@ -299,7 +291,9 @@ export class Reader {
       .px(12).text_size(12).text_color(t.dim).whitespace_normal().text_center().child(got?.error ? `${b.image.alt || "Picture"}: ${got.error}` : "Loading picture…");
     const w = Math.min(max, got.width), h = Math.round(w * got.height / got.width);
     return v_flex().id(`rd-img-${k}`).gap(4)
-      .child(div().rounded(8).overflow_hidden().border_1().border_color(t.border).w(w).h(h).child(image(got.path).w(w).h(h)))
+      .child(div().id(`rd-img-open-${k}`).rounded(8).overflow_hidden().border_1().border_color(t.border).w(w).h(h).cursor_pointer()
+        .on_click(() => openOverlay({ kind: "window", key: "plan-picture", mod: "agent-history", props: { view: "picture", path: got.path, width: got.width, height: got.height, alt: b.image.alt }, width: 0.9, height: 0.9 }))
+        .child(image(got.path).w(w).h(h)))
       .when(Boolean(b.image.alt), (el) => el.child(div().text_size(12).text_color(t.dim).child(b.image.alt)));
   }
 
@@ -359,7 +353,9 @@ export class Reader {
         .child(div().flex_1())
         .child(this.iconButton(t, `rd-card-x-${i}`, "close", "Drop this note", (_e, cx) => { this.notes = this.notes.filter((_, j) => j !== i); cx.notify(); })))
       .when(n.type !== "GLOBAL_COMMENT", (el) => el.child(div().text_size(12.5).text_color(t.dim).child(`“${short(n.originalText, 120)}”`)))
-      .when(Boolean(n.text), (el) => el.child(div().whitespace_normal().child(n.text)));
+      .when(Boolean(n.text), (el) => el.child(div().whitespace_normal().child(n.text)))
+      .when(Boolean(n.images?.length), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(t.dim)
+        .child(svg(`${ICONS}/image.svg`).size(12)).child(n.images.map((x) => x.name).join(", "))));
   }
 
   notesTab(t) {

@@ -1,18 +1,21 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { exec, shared, setShared, props, closeOverlay, openOverlay, home } from "herdr";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
+import { exec, shared, setShared, props, closeOverlay, openOverlay, home, pickFiles } from "herdr";
 import * as fs from "fs/promises";
 import { addQuestion } from "./ai.js";
+import { attachment } from "./images.js";
 
 // The popups of the review reader, as in Plannotator. The reader puts what they are about in shared "reader.ask" and
 // opens one there. Comment: a field, Ask AI (sends the field as a question to the AI tab) and Save. Markup: a small
 // menu first (Comment, Delete, Label, Copy). Label: Plannotator's quick labels. Global: the same field for the whole
-// document, then Add (or the decision it was opened for). Decide: the decision button's menu. Notes are saved straight
+// document, then Add (or the decision it was opened for). Decide: the decision button's menu. Attach: pictures, for
+// the whole review (shared "inbox.attachments") or for the comment being written (it reopens with them). Notes are saved straight
 // into the review's drafts (shared "inbox.drafts"); what the reader must do is shared "reader.cmd".
 
 export const ASK = "reader.ask", DRAFTS = "inbox.drafts", CMD = "reader.cmd", SIDE = "reader.side";
 const ICONS = "mods/agent-history/icons";
-const SIZE = { comment: [440, 214], global: [460, 214], markup: [384, 52], label: [300, 404], decide: [340, 0] };
+const SIZE = { comment: [440, 240], global: [460, 240], markup: [384, 52], label: [300, 404], decide: [340, 0], attach: [360, 290] };
+export const ATTACHED = "inbox.attachments";
 
 // Plannotator's quick labels: the person's own from ~/.plannotator/config.json, else its defaults.
 const FALLBACK = [["❓", "Clarify this"], ["🔍", "Verify this"], ["🔬", "Give me an example"], ["🔄", "Consider alternatives"], ["🚫", "Out of scope"], ["🧪", "Needs tests"], ["👍", "Looks good"]]
@@ -50,16 +53,48 @@ export class NotePopup {
     this.labels = null;
     const m = this.ask?.mode;
     if (m === "comment" || m === "global") {
-      this.state = TextareaState.new({ placeholder: m === "global" ? "Add a global comment…" : "Add a comment…" });
+      this.state = TextareaState.new({ placeholder: m === "global" ? "Add a global comment…" : "Add a comment…", value: this.ask.draft ?? "" });
       this.state.set_auto_grow(3, 8);
       this.state.on("submit", (_e, cx) => this.save(cx));
       this.state.on("change", (_e, cx) => cx.notify());
       this.state.focus();
     }
+    if (m === "attach") {
+      this.path = InputState.new({ placeholder: "Paste path or URL…" });
+      this.path.on("submit", (_e, cx) => this.add(this.path.value().trim(), cx));
+      this.path.on("paste_other", (_e, cx) => this.add("clipboard", cx));
+    }
     if (m === "label") cx.spawn(async (cx) => { this.labels = await quickLabels(); cx.notify(); });
   }
 
-  close() { this.state?.release(); this.state = null; }
+  close() { this.state?.release(); this.path?.release(); this.state = this.path = null; }
+  get images() { return this.ask.images ?? []; }
+
+  // Back to the comment this was opened from, with the pictures; or onto the whole review.
+  attach(list) {
+    const a = this.ask;
+    if (a.back) { this.done(); return openNote({ ...a, images: [...(a.images ?? []), ...list] }, a.at, a.back); }
+    const all = { ...(shared(ATTACHED) ?? {}) };
+    all[a.review] = [...(all[a.review] ?? []), ...list.filter((x) => !(all[a.review] ?? []).some((y) => y.path === x.path))];
+    setShared(ATTACHED, all);
+    this.done();
+  }
+
+  add(from, cx) {
+    if (!from) return;
+    this.error = null;
+    cx.spawn(async (cx) => {
+      try { this.attach([await attachment(from)]); } catch (e) { this.error = String(e?.message ?? e); cx.notify(); }
+    });
+  }
+
+  browse(cx) {
+    cx.spawn(async (cx) => {
+      const files = await pickFiles({ prompt: "Pictures for the agent", multiple: true }).catch(() => null);
+      if (files?.length) this.attach(files.map((path) => ({ path, name: path.split("/").at(-1) })));
+      cx.notify();
+    });
+  }
   done() { closeOverlay(props()?.overlay); }
   note(extra) { const a = this.ask; return { originalText: a.text, source: a.src, start: a.range.start, end: a.range.end, ...extra }; }
   get text() { return this.state?.value().trim() ?? ""; }
@@ -67,13 +102,13 @@ export class NotePopup {
   save() {
     const a = this.ask, text = this.text;
     if (a.mode === "global") {
-      if (text) addNote(a.review, { type: "GLOBAL_COMMENT", text });
+      if (text || this.images.length) addNote(a.review, { type: "GLOBAL_COMMENT", text, ...(this.images.length ? { images: this.images } : {}) });
       if (a.then) command(a.review, a.then);
       else if (!text) return;
       return this.done();
     }
-    if (!text) return;
-    addNote(a.review, this.note({ type: "COMMENT", text }));
+    if (!text && !this.images.length) return;
+    addNote(a.review, this.note({ type: "COMMENT", text, ...(this.images.length ? { images: this.images } : {}) }));
     this.done();
   }
 
@@ -122,16 +157,36 @@ export class NotePopup {
         addNote(a.review, this.note({ type: "COMMENT", text: `${l.emoji} ${l.text}`, isQuickLabel: true, ...(l.tip ? { quickLabelTip: l.tip } : {}) }));
         this.done();
       })));
-    const global = a.mode === "global", typed = Boolean(this.text);
+    if (a.mode === "attach") return shell.p(14).gap(10)
+      .child(v_flex().gap(2).child(div().text_size(14).font_semibold().child("Attachments"))
+        .child(div().text_size(12).text_color(t.dim).child(a.back ? "Add images to this comment" : "Add images to include with your feedback")))
+      .child(v_flex().id("nt-drop").flex_1().gap(4).items_center().justify_center().rounded(10).border_1().border_dashed().border_color(t.input).cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(cx)).on_drop((e, cx) => { this.attach(e.paths.map((path) => ({ path, name: path.split("/").at(-1) }))); cx.notify(); })
+        .child(svg(`${ICONS}/image.svg`).size(20).text_color(t.muted))
+        .child(div().text_size(13).text_color(t.muted).child("Drop image or click to browse"))
+        .child(h_flex().id("nt-clip").gap(4).text_size(11.5).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.add("clipboard", cx); }).child("⌘V or click here to paste from clipboard")))
+      .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.ansi1 ?? t.blocked).child(this.error)))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().h(32).px(8).flex().items_center().rounded(7).border_1().border_color(t.input).bg(t.background).child(Input.new(this.path).w_full().text_size(13)))
+        .child(h_flex().id("nt-add").h(32).px(12).items_center().rounded(7).cursor_pointer().bg(t.accent).text_color(t.accent_foreground).text_size(13).font_medium()
+          .hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.add(this.path.value().trim(), cx)).child("Add")));
+    const global = a.mode === "global", typed = Boolean(this.text) || this.images.length > 0;
     const verb = global ? ({ approve: "Approve", changes: "Request changes", send: "Send" }[a.then] ?? "Add") : "Save";
     return shell
       .child(h_flex().flex_none().h(40).pl(12).pr(4).gap(6).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(global ? "Global Comment" : `“${a.text.replace(/\s+/g, " ").trim()}”`))
         .child(h_flex().id("nt-x").w(30).h(30).justify_center().items_center().rounded(7).cursor_pointer().text_color(t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.done()).child(svg(`${ICONS}/close.svg`).size(15))))
-      .child(div().id("nt-field").flex_1().m(10).px(10).py(8).rounded(8).border_1().border_color(t.accent).bg(t.background).cursor_text()
+      .child(div().id("nt-field").flex_1().m(10).mb(6).px(10).py(8).rounded(8).border_1().border_color(t.accent).bg(t.background).cursor_text()
         .child(Textarea.new(this.state).w_full().text_size(13.5).text_color(t.foreground)))
+      .when(this.images.length > 0, (el) => el.child(h_flex().px(10).pb(6).gap(6).overflow_hidden().children(this.images.map((x, i) =>
+        h_flex().id(`nt-img-${i}`).h(22).px(7).gap(5).items_center().rounded(6).border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
+          .child(svg(`${ICONS}/image.svg`).size(12)).child(div().max_w(120).truncate().child(x.name))))))
       .child(h_flex().flex_none().px(10).pb(10).gap(6).items_center().justify_end()
+        .child(h_flex().id("nt-pic").w(30).h(30).justify_center().items_center().rounded(7).cursor_pointer().text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => { this.done(); openNote({ ...a, draft: this.state?.value() ?? "", back: a.mode }, a.at, "attach"); })
+          .child(svg(`${ICONS}/image.svg`).size(15)))
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("⌘↵"))
         .child(this.button(t, "nt-to-ai", "Ask AI", false, typed, () => this.askAI()))
         .child(this.button(t, "nt-save", verb, true, typed || (global && Boolean(a.then)), (_e, cx) => this.save(cx))));
