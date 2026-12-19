@@ -177,7 +177,7 @@ function browse(it) {
 
 export class InboxPanel {
   constructor() {
-    this.born = Date.now() - 2000;
+    this.born = Date.now() - 15000;
     this.selected = null;
     this.reader = null;
     this.decided = new Decided();

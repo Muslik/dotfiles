@@ -4,14 +4,13 @@ import { exec, shared, setShared, props, closeOverlay, openOverlay, home } from 
 import * as fs from "fs/promises";
 
 // The note popup under the pointer, as in Plannotator: the reader puts what was selected in shared "reader.ask" and
-// opens this as a popup there. Comment: a field and Save. Markup: a small menu first (Comment, Delete, Label, Ask AI,
-// Copy). Label: Plannotator's quick labels. Ask AI: a question about the selection to the review server's AI (its
+// opens this as a popup there. Comment: a field and Save. Markup: a small menu first (Comment, Delete, Label, Copy). Label: Plannotator's quick labels. Ask AI: a question about the selection to the review server's AI (its
 // default, "Ask this session", is the agent itself); the answer can become the comment. A note is saved straight
 // into the review's drafts (shared "inbox.drafts").
 
 export const ASK = "reader.ask", DRAFTS = "inbox.drafts";
 const ICONS = "mods/agent-history/icons";
-const SIZE = { comment: [440, 214], markup: [470, 52], label: [300, 404], ask: [480, 440] };
+const SIZE = { comment: [440, 214], markup: [384, 52], label: [300, 404], ask: [480, 440] };
 
 // Plannotator's quick labels: the person's own from ~/.plannotator/config.json, else its defaults.
 const FALLBACK = [["❓", "Clarify this"], ["🔍", "Verify this"], ["🔬", "Give me an example"], ["🔄", "Consider alternatives"], ["🚫", "Out of scope"], ["🧪", "Needs tests"], ["👍", "Looks good"]]
@@ -146,7 +145,6 @@ export class NotePopup {
       .child(this.item(t, "nt-comment", "comment", "Comment", () => this.switchTo("comment")))
       .child(this.item(t, "nt-delete", "redline", "Delete", () => { addNote(a.review, this.note({ type: "DELETION" })); this.done(); }))
       .child(this.item(t, "nt-label", "label", "Label", () => this.switchTo("label")))
-      .child(this.item(t, "nt-ai", "sparkles", "Ask AI", () => this.switchTo("ask")))
       .child(this.item(t, "nt-copy", "copy", "Copy", () => { exec("sh", ["-c", "printf %s \"$1\" | pbcopy", "sh", a.text]).catch(() => null); this.done(); })));
     if (a.mode === "label") return shell.p(4).gap(1).id("nt-labels").overflow_y_scroll()
       .children((this.labels ?? []).map((l, i) => this.item(t, `nt-l-${i}`, null, `${l.emoji}  ${l.text}`, () => {

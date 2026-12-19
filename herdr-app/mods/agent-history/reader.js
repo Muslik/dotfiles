@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { exec, notify, shared, setShared, openOverlay, settings, pickFiles } from "herdr";
+import { exec, notify, shared, setShared, openOverlay, settings, pickFiles, appHome } from "herdr";
 import { document, decide, exportFeedback } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
@@ -169,13 +169,14 @@ export class Reader {
 
   // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
   select(sel, b, cx) {
+    exec("sh", ["-c", 'printf "%s\\n" "$1" >> "$2"', "sh", JSON.stringify({ at: Date.now(), text: sel?.text?.slice(0, 40), range: sel?.range ?? null, position: sel?.position ?? null, pointer: this.pointer ?? null }), `${appHome()}/data/plans/selection.log`]).catch(() => null);
     if (!sel?.range || !sel.text.trim()) return;
     const range = { start: b.start + sel.range.start, end: b.start + sel.range.end }, line = (o) => this.doc.text.slice(0, o).split("\n").length;
     const [l0, l1] = [line(range.start), line(range.end)], where = [this.item.target, l0 === l1 ? `line ${l0}` : `lines ${l0}-${l1}`].filter(Boolean).join(", ");
     const ask = { review: this.item.id, text: sel.text, src: this.doc.text.slice(range.start, range.end), range, port: this.item.port, mode: this.item.mode, target: this.item.target ?? null, source: where };
     const { mode } = this.modes;
     if (mode === "redline") { addNote(ask.review, { type: "DELETION", originalText: ask.text, source: ask.src, start: ask.range.start, end: ask.range.end }); cx.notify(); return; }
-    openNote(ask, sel.position ?? { x: 200, y: 200 }, mode);
+    openNote(ask, sel.position ?? this.pointer ?? { x: 200, y: 200 }, mode);
   }
 
   send(decision, cx) {
@@ -234,22 +235,24 @@ export class Reader {
     return div().h(20).px(7).flex().flex_none().items_center().rounded(5).bg(t.raised).font_family(mono()).text_size(11).text_color(color ?? t.muted).child(text);
   }
 
+  // Plannotator's toolbar: icons, the chosen one with its word too. One line at any width.
   toolbar(t) {
-    const { input, mode } = this.modes, wordy = !this.width || this.width >= 440, roomy = !this.width || this.width >= 720, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
-    return h_flex().flex_none().flex_wrap().px(this.wide ? 20 : 12).py(8).gap(8).items_center()
+    const { input, mode } = this.modes, words = !this.width || this.width >= 380, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
+    const pick = (id, icon, tip, key, value, word) => this.iconButton(t, id, icon, tip, () => this.setMode(key, value), { active: this.modes[key] === value, text: words && this.modes[key] === value ? word : null });
+    return h_flex().flex_none().px(this.wide ? 20 : 12).py(8).gap(8).items_center().overflow_hidden()
       .child(group()
-        .child(this.iconButton(t, "rd-in-select", "select", "Select text", () => this.setMode("input", "select"), { active: input === "select", text: wordy ? "Select" : null }))
-        .child(this.iconButton(t, "rd-in-pin", "pinpoint", "Pinpoint: click a whole block", () => this.setMode("input", "pinpoint"), { active: input === "pinpoint", text: wordy ? "Pinpoint" : null })))
+        .child(pick("rd-in-select", "select", "Select text", "input", "select", "Select"))
+        .child(pick("rd-in-pin", "pinpoint", "Pinpoint: click a whole block", "input", "pinpoint", "Pinpoint")))
       .child(group()
-        .child(this.iconButton(t, "rd-m-markup", "markup", "Markup: pick what to do with the selection", () => this.setMode("mode", "markup"), { active: mode === "markup" }))
-        .child(this.iconButton(t, "rd-m-comment", "comment", "Comment right away", () => this.setMode("mode", "comment"), { active: mode === "comment" }))
-        .child(this.iconButton(t, "rd-m-redline", "redline", "Redline: mark for removal", () => this.setMode("mode", "redline"), { active: mode === "redline", text: wordy ? "Redline" : null }))
-        .child(this.iconButton(t, "rd-m-label", "label", "Quick label", () => this.setMode("mode", "label"), { active: mode === "label" })))
+        .child(pick("rd-m-markup", "markup", "Markup: pick what to do with the selection", "mode", "markup", "Markup"))
+        .child(pick("rd-m-comment", "comment", "Comment right away", "mode", "comment", "Comment"))
+        .child(pick("rd-m-redline", "redline", "Redline: mark for removal", "mode", "redline", "Redline"))
+        .child(pick("rd-m-label", "label", "Quick label", "mode", "label", "Label")))
       .child(div().flex_1())
       .child(h_flex().flex_none().gap(2)
-        .child(this.iconButton(t, "rd-images", "image", "Attach pictures", (_e, cx) => this.attach(cx), { text: roomy ? "Images" : null, active: this.attached.length > 0 }))
-        .child(this.iconButton(t, "rd-global", "globe", "Global comment", (_e, cx) => { this.write(); cx.notify(); }, { text: roomy ? "Global comment" : null, active: Boolean(this.comment) }))
-        .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy(), { text: roomy ? "Copy" : null })));
+        .child(this.iconButton(t, "rd-images", "image", "Attach pictures", (_e, cx) => this.attach(cx), { active: this.attached.length > 0 }))
+        .child(this.iconButton(t, "rd-global", "globe", "Global comment", (_e, cx) => { this.write(); cx.notify(); }, { active: Boolean(this.comment) }))
+        .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy())));
   }
 
   picture(t, b, k) {
@@ -266,14 +269,16 @@ export class Reader {
     const prev = this.parts[k - 1];
     const top = !k ? 4 : b.kind === "heading" ? (b.level <= 2 ? 22 : 16) : b.kind === "item" && prev?.kind === "item" ? 2 : prev?.kind === "heading" ? 6 : 12;
     const pinning = this.modes.input === "pinpoint", hot = pinning && this.hovered === k;
-    const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(top).when(this.wide, (x) => x.max_w(900))
+    const z = () => settings().zoom || 1;
+    const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(pinning ? Math.max(top, 4) + 16 : top).when(this.wide, (x) => x.max_w(900))
+      .on_mouse_up("left", (e) => { this.pointer = { x: e.position.x / z(), y: e.position.y / z() }; })
       .child(!pinning ? el : div().id(`rd-pin-${k}`).relative().mx(-6).px(5).py(2).rounded(6).border_1().cursor_pointer()
         .border_color(hot ? t.accent : "#00000000").when(hot, (x) => x.bg(tint(t.accent, "14")))
         .on_hover((on, cx) => { if (on) this.hovered = k; else if (this.hovered === k) this.hovered = null; cx.notify(); })
         .on_mouse_down("left", () => { this.pressed = k; })
-        .on_mouse_up("left", (e, cx) => { if (this.pressed !== k) return; this.pressed = null; const z = settings().zoom || 1; this.pin(b, { x: e.position.x / z, y: e.position.y / z }, cx); })
+        .on_mouse_up("left", (e, cx) => { if (this.pressed !== k) return; this.pressed = null; this.pin(b, { x: e.position.x / z(), y: e.position.y / z() }, cx); })
         .child(el)
-        .when(hot, (x) => x.child(div().absolute().top(-11).left(6).h(18).px(6).flex().items_center().rounded(5).bg(t.accent)
+        .when(hot, (x) => x.child(div().absolute().top(-20).left(5).h(17).px(6).flex().items_center().rounded(5).bg(t.accent)
           .font_family(mono()).text_size(10.5).text_color(t.accent_foreground).child(blockLabel(b, 28)))));
     if (b.kind === "image") return wrap(this.picture(t, b, k));
     const end = b.end;
