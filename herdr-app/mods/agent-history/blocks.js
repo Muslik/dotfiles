@@ -8,9 +8,10 @@ const ITEM = /^(\s{0,3})([-*+]|\d{1,9}[.)])\s+/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const TABLE = /^\s*\|/;
 const QUOTE = /^\s{0,3}>/;
+const DIRECTIVE = /^\s{0,3}:::([a-z][a-z-]*)\s*$/, DIRECTIVE_END = /^\s{0,3}:::\s*$/;
 const IMAGE = /^!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)$/;
 
-const LABEL = { heading: "heading", paragraph: "paragraph", item: "list item", code: "code block", table: "table", quote: "quote", rule: "rule", image: "image" };
+const LABEL = { question: "question", directive: "callout", heading: "heading", paragraph: "paragraph", item: "list item", code: "code block", table: "table", quote: "quote", rule: "rule", image: "image" };
 const indent = (line) => line.match(/^\s*/)[0].length;
 const blank = (line) => !line.trim();
 
@@ -20,19 +21,24 @@ export function blocks(md) {
   const out = [];
   const push = (kind, from, to) => {
     const start = at[from], end = at[to - 1] + lines[to - 1].length, text = md.slice(start, end);
-    const block = { start, end, kind, text, label: LABEL[kind] };
+    const block = { start, end, kind, text, label: LABEL[kind], line: from + 1, endLine: to };
     if (kind === "heading") { const h = text.match(HEADING); block.level = h[1].length; block.heading = h[2].replace(/[*_`]/g, "").trim(); }
     const img = kind === "paragraph" && text.trim().match(IMAGE);
     if (img) Object.assign(block, { kind: "image", label: LABEL.image, image: { alt: img[1], src: img[2] } });
     out.push(block);
   };
-  const starts = (line) => FENCE.test(line) || HEADING.test(line) || ITEM.test(line) || RULE.test(line) || TABLE.test(line) || QUOTE.test(line);
+  const starts = (line) => DIRECTIVE.test(line) || FENCE.test(line) || HEADING.test(line) || ITEM.test(line) || RULE.test(line) || TABLE.test(line) || QUOTE.test(line);
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
     const from = i;
-    if (FENCE.test(line)) {
+    if (DIRECTIVE.test(line)) {
+      const name = line.match(DIRECTIVE)[1];
+      for (i++; i < lines.length && !DIRECTIVE_END.test(lines[i]); i++);
+      push(name.startsWith("question") ? "question" : "directive", from, Math.min(i + 1, lines.length));
+      i++;
+    } else if (FENCE.test(line)) {
       const mark = line.trim().match(/^(`{3,}|~{3,})/)[1], close = new RegExp(`^\\s{0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`);
       for (i++; i < lines.length && !close.test(lines[i]); i++);
       push("code", from, Math.min(i + 1, lines.length));

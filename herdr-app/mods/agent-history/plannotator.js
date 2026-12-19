@@ -84,20 +84,34 @@ const SUBJECT = { plan: ["Plan Feedback", "plan"], "annotate-last": ["Message Fe
 
 // What the agent reads, written by Plannotator's own exportAnnotations (feedback.ts under bun), from the notes: a general
 // comment, { type: "COMMENT" | "DELETION", text?, originalText, start, end } on the document's Markdown source and pictures
-// attached to the whole review ({ path, name }).
+// attached to the whole review ({ path, name }), and answers to its `:::question` blocks ({ line, answer } with
+// Plannotator's QuestionAnswer).
 // Resolves { feedback, annotations } in Plannotator's shape, or null when there's nothing to say.
-export async function exportFeedback(r, doc, comment, notes, images = []) {
+export async function exportFeedback(r, doc, comment, notes, images = [], answers = []) {
   const all = [...(comment.trim() ? [{ type: "GLOBAL_COMMENT", text: comment.trim() }] : []), ...notes];
-  if (!all.length && !images.length) return null;
+  if (!all.length && !images.length && !answers.length) return null;
   const [title, subject] = SUBJECT[r.mode] ?? ["File Feedback", "file"];
   const dir = `${appHome()}/data/plans/tmp`, input = `${dir}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.json`;
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all, images }));
+  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all, images, answers }));
   try {
     const res = await exec("bun", [`${appHome()}/mods/agent-history/feedback.ts`, input], { timeout: 20000 });
     if (res.code !== 0) throw new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
     return JSON.parse(res.stdout);
   } finally { await fs.unlink(input).catch(() => null); }
+}
+
+// The document's `:::question` blocks as Plannotator reads them (questions.ts under bun): [{ blockId, line, kind,
+// prompt, context, choices, key, recommendation }]. [] when there are none or bun can't read them.
+export async function questions(markdown) {
+  if (!markdown.includes(":::question")) return [];
+  const dir = `${appHome()}/data/plans/tmp`, input = `${dir}/q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.md`;
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(input, markdown);
+  try {
+    const res = await exec("bun", [`${appHome()}/mods/agent-history/questions.ts`, input], { timeout: 20000 });
+    return res.code === 0 ? JSON.parse(res.stdout) : [];
+  } catch { return []; } finally { await fs.unlink(input).catch(() => null); }
 }
 
 // decision: "approve" | "changes"; out: exportFeedback's answer or null. Resolves "sent", "decided" (someone answered

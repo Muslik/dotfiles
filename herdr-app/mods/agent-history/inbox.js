@@ -136,7 +136,7 @@ export class InboxWatch {
     const n = waiting(items).length;
     if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
     const live = new Set(this.reviews.map((r) => r.id));
-    for (const key of [DRAFTS, "inbox.attachments", "reader.ai", "reader.thread"]) {
+    for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "reader.ai", "reader.thread"]) {
       const kept = shared(key) ?? {};
       if (Object.keys(kept).some((id) => !live.has(id))) setShared(key, Object.fromEntries(Object.entries(kept).filter(([id]) => live.has(id))));
     }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Feedback for a Plannotator review written by Plannotator's own code, so Herdr's Inbox sends exactly what the
 // browser would. Argument: a file holding JSON { markdown, title, subject, annotations: [{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT",
-// text?, originalText?, start?, end?, isQuickLabel?, quickLabelTip? }], images?: [{ path, name }] } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
+// text?, originalText?, start?, end?, isQuickLabel?, quickLabelTip?, images? }], images?: [{ path, name }],
+// answers?: [{ line, answer }] (Plannotator's QuestionAnswer for the `:::question` block at that line) } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
 
 const SRC = process.env.PLANNOTATOR_SRC ?? `${process.env.HOME}/.claude/plugins/marketplaces/plannotator`;
 const { parseMarkdownToBlocks, exportAnnotations } = await import(`${SRC}/packages/ui/utils/parser.ts`);
@@ -11,7 +12,7 @@ const markdown: string = input.markdown ?? "";
 const blocks = parseMarkdownToBlocks(markdown);
 const lineAt = (offset: number) => markdown.slice(0, offset).split("\n").length;
 
-const annotations = (input.annotations ?? []).map((a: any, n: number) => {
+const annotations: any[] = (input.annotations ?? []).map((a: any, n: number) => {
   const base = { id: `herdr-${n}`, type: a.type, text: a.text ?? "", originalText: a.originalText ?? "", createdA: n + 1,
     ...(a.isQuickLabel ? { isQuickLabel: true, ...(a.quickLabelTip ? { quickLabelTip: a.quickLabelTip } : {}) } : {}),
     ...(a.images?.length ? { images: a.images.map((i: any) => ({ path: i.path, name: i.name })) } : {}) };
@@ -22,5 +23,10 @@ const annotations = (input.annotations ?? []).map((a: any, n: number) => {
   return { ...base, blockId: block?.id ?? "", startOffset: at, endOffset: at + base.originalText.length };
 });
 
+const { buildQuestionAnswerAnnotation } = await import(`${SRC}/packages/core/question-block.ts`);
+for (const [n, { line, answer }] of (input.answers ?? []).entries()) {
+  const block = blocks.filter((b: any) => b.startLine <= line).at(-1) ?? blocks[0];
+  annotations.push({ ...buildQuestionAnswerAnnotation(block?.id ?? "", answer, annotations.length + n + 1), type: "COMMENT" });
+}
 const images = (input.images ?? []).map((i: any) => ({ path: i.path, name: i.name }));
 process.stdout.write(JSON.stringify({ feedback: exportAnnotations(blocks, annotations, images, input.title, input.subject), annotations }));

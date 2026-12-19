@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { exec, notify, shared, setShared, openOverlay, settings, pickFiles, appHome } from "herdr";
-import { document, decide, exportFeedback } from "./plannotator.js";
+import { document, decide, exportFeedback, questions } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
@@ -16,7 +16,7 @@ import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 // version shows as changes. The browser does the rest.
 
 const VERB = { plan: ["Approve", "Request changes"] };
-const MODES = "reader.modes", ICONS = "mods/agent-history/icons", PROSE = "Geist";
+const MODES = "reader.modes", ANSWERS = "inbox.answers", ICONS = "mods/agent-history/icons", PROSE = "Geist";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -56,7 +56,6 @@ export class Reader {
     this.label = null;
     if (item.port) cx.spawn(async (cx) => { this.label = await provider(item.port); cx.notify(); });
     this.images = {};
-    this.width = 0;
     this.hovered = null;
     this.scroll = ScrollHandle.new();
     this.load(cx);
@@ -67,6 +66,25 @@ export class Reader {
     const all = { ...(shared(DRAFTS) ?? {}) };
     if (list.length) all[this.item.id] = list; else delete all[this.item.id];
     setShared(DRAFTS, all);
+  }
+
+  // Answers to the document's `:::question` blocks: { [key]: { selected: [], text?, note? } }, kept like the notes.
+  get answers() { return (shared(ANSWERS) ?? {})[this.item.id] ?? {}; }
+  setAnswer(key, change) {
+    const all = { ...(shared(ANSWERS) ?? {}) }, mine = { ...(all[this.item.id] ?? {}) };
+    mine[key] = { selected: [], ...(mine[key] ?? {}), ...change };
+    all[this.item.id] = mine;
+    setShared(ANSWERS, all);
+  }
+  clearAnswers() { const all = { ...(shared(ANSWERS) ?? {}) }; delete all[this.item.id]; setShared(ANSWERS, all); }
+  answered(q) { const a = this.answers[q.key]; return Boolean(a && (a.selected?.length || a.text?.trim())); }
+
+  // The answers in Plannotator's shape, for the feedback.
+  answerList() {
+    return (this.questions ?? []).filter((q) => this.answered(q) || this.answers[q.key]?.note?.trim()).map((q) => {
+      const a = this.answers[q.key] ?? {};
+      return { line: q.line, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: a.selected ?? [], ...(a.text?.trim() ? { text: a.text.trim() } : {}), ...(a.note?.trim() ? { note: a.note.trim() } : {}), sourceLine: q.line } };
+    });
   }
 
   // Pictures attached to the whole review: [{ path, name }], kept like the notes until sent.
@@ -90,7 +108,9 @@ export class Reader {
 
   release() {
     this.aiInput?.release();
+    for (const f of Object.values(this.fields ?? {})) f.release();
     this.aiInput = null;
+    this.fields = {};
   }
 
   // A new version came: each note moves to the copy of its source text nearest where it was; notes whose text is
@@ -115,6 +135,7 @@ export class Reader {
       try {
         this.doc = await document(this.item);
         this.parts = blocks(this.doc.text);
+        this.questions = await questions(this.doc.text).catch(() => []);
         this.pictures(cx);
         this.diff = this.doc.previous != null ? lineDiff(this.doc.previous, this.doc.text) : null;
         if (this.revised) {
@@ -170,20 +191,21 @@ export class Reader {
 
   send(decision, cx) {
     if (this.busy || !this.doc || this.closed) return;
-    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached;
+    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached, answers = discard ? [] : this.answerList();
     if (discard) decision = "approve";
-    if (decision === "changes" && !notes.length && !images.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
+    if (decision === "changes" && !notes.length && !images.length && !answers.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
     this.busy = decision;
     this.error = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const out = await exportFeedback(this.item, this.doc, "", notes, images);
+        const out = await exportFeedback(this.item, this.doc, "", notes, images, answers);
         const result = await decide(this.item, this.doc, decision, out);
         this.busy = null;
         if (result === "stale") { this.revised = true; this.doc = null; this.load(cx); return; }
         this.notes = [];
         this.attached = [];
+        this.clearAnswers();
         clearThread(this.item.id);
         notify({ title: result === "decided" ? "Already decided" : decision === "approve" ? "Approved" : "Changes requested",
           body: this.item.title, level: result === "decided" ? "warning" : "success", timeout: 3000 });
@@ -206,6 +228,12 @@ export class Reader {
     this.send({ send: "changes", "approve-discard-yes": "approve-discard" }[c.action] ?? c.action, cx);
   }
 
+  // The document column's width, from the reader's own (on its root): less the outline and the tabs beside it.
+  get docWidth() {
+    const full = this.full || 480, side = this.split && this.side ? (this.wide ? 340 : 320) : 0;
+    return full - side - (this.wide && this.parts.some((b) => b.kind === "heading") ? 220 : 0);
+  }
+
   // Room for the tabs beside the document: the window, or a panel at least 760 px wide.
   get split() { return this.wide || (this.full ?? 0) >= 760; }
 
@@ -213,7 +241,7 @@ export class Reader {
 
   // The decision button: Approve ▾ with nothing to say, Send Feedback ▾ once there are notes; its menu as Plannotator's.
   decision(t) {
-    const n = this.notes.length + this.attached.length, approvable = this.doc?.gate !== false, plan = this.item.mode === "plan";
+    const n = this.notes.length + this.attached.length + this.answerList().length, approvable = this.doc?.gate !== false, plan = this.item.mode === "plan";
     const good = !n && approvable, label = good ? "Approve" : "Send Feedback", action = good ? "approve" : "changes", many = `${n} annotation${n > 1 ? "s" : ""}`;
     const items = n ? [
       { icon: "send", text: "Send with a note…", sub: `Add an overall note on top of your ${many}`, note: true, action: "changes" },
@@ -266,7 +294,7 @@ export class Reader {
 
   // Plannotator's toolbar: icons, the chosen one with its word too. One line at any width.
   toolbar(t) {
-    const { input, mode } = this.modes, words = !this.width || this.width >= 380, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
+    const { input, mode } = this.modes, words = this.docWidth >= 380, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
     const pick = (id, icon, tip, key, value, word) => this.iconButton(t, id, icon, tip, () => this.setMode(key, value), { active: this.modes[key] === value, text: words && this.modes[key] === value ? word : null });
     return h_flex().id("rd-tools").flex_none().px(this.wide ? 20 : 12).py(8).gap(8).items_center().overflow_hidden()
       .on_mouse_down("left", (e) => { this.pointer = this.at(e); })
@@ -279,6 +307,7 @@ export class Reader {
         .child(pick("rd-m-redline", "redline", "Redline: mark for removal", "mode", "redline", "Redline"))
         .child(pick("rd-m-label", "label", "Quick label", "mode", "label", "Label")))
       .child(div().flex_1())
+      .when(Boolean(this.questions?.length), (el) => el.child(this.progress(t)))
       .child(h_flex().flex_none().gap(2)
         .child(this.iconButton(t, "rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "attach"), { active: this.attached.length > 0 }))
         .child(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "global")))
@@ -286,7 +315,7 @@ export class Reader {
   }
 
   picture(t, b, k) {
-    const got = this.images[b.image.src], max = Math.max(120, Math.min(this.wide ? 820 : 9999, (this.width || 480) - (this.wide ? 80 : 40)));
+    const got = this.images[b.image.src], max = Math.max(120, Math.min(this.wide ? 820 : 9999, this.docWidth - (this.wide ? 80 : 40)));
     if (!got || got.error) return div().id(`rd-img-${k}`).h(120).flex().items_center().justify_center().rounded(8).border_1().border_color(t.border).bg(t.surface)
       .px(12).text_size(12).text_color(t.dim).whitespace_normal().text_center().child(got?.error ? `${b.image.alt || "Picture"}: ${got.error}` : "Loading picture…");
     const w = Math.min(max, got.width), h = Math.round(w * got.height / got.width);
@@ -313,12 +342,60 @@ export class Reader {
         .when(hot, (x) => x.child(div().absolute().top(-20).left(5).h(17).px(6).flex().items_center().rounded(5).bg(t.accent)
           .font_family(mono()).text_size(10.5).text_color(t.accent_foreground).child(blockLabel(b, 28)))));
     if (b.kind === "image") return wrap(this.picture(t, b, k));
+    const q = b.kind === "question" && (this.questions ?? []).find((x) => x.line > b.line && x.line <= b.endLine);
+    if (q) return wrap(this.form(t, q));
     const end = b.end;
     let view = TextView.markdown(`rd-md-${this.item.id}-${k}`, b.text).selectable(!pinning)
       .on_selection_change((sel, cx) => this.select(sel, b, cx));
     const mark = (a, z, color) => { if (z > b.start && a < end) view = view.highlight_range(Math.max(a, b.start) - b.start, Math.min(z, end) - b.start, color); };
     for (const n of this.notes) mark(n.start, n.end, n.type === "DELETION" ? tint(t.ansi1 ?? t.blocked, "40") : tint(t.accent, "40"));
     return wrap(div().font_family(PROSE).text_size(14.5).line_height(1.6).child(view));
+  }
+
+  // A `:::question` block as a form, as Plannotator draws it: the choices to pick, or a field; a note under it.
+  form(t, q) {
+    const a = this.answers[q.key] ?? {}, multi = q.kind === "multi", picked = new Set(a.selected ?? []);
+    const field = (id, value, placeholder, onMake) => stop(div().id(id).px(10).py(7).rounded(8).border_1().border_color(this.fields?.[id] ? t.accent : t.input).bg(t.background).cursor_text().text_size(13)
+      .when(Boolean(this.fields?.[id]), (el) => el.child(Textarea.new(this.fields[id]).w_full().text_color(t.foreground)))
+      .when(!this.fields?.[id], (el) => el.text_color(value ? t.foreground : t.dim).on_click((_e, cx) => { onMake(); cx.notify(); }).child(value || placeholder)));
+    const make = (id, value, placeholder, save) => () => {
+      this.fields ??= {};
+      if (this.fields[id]) return this.fields[id].focus();
+      const st = this.fields[id] = TextareaState.new({ placeholder, value: value ?? "" });
+      st.set_auto_grow(1, 6);
+      st.on("change", () => save(st.value()));
+      st.focus();
+    };
+    return v_flex().id(`rd-q-${q.key}`).p(14).gap(8).rounded(10).border_1().border_color(this.answered(q) ? tint(t.accent, "88") : t.input).bg(t.surface).font_family(PROSE)
+      .child(div().text_size(15).font_semibold().whitespace_normal().child(q.prompt))
+      .when(Boolean(q.context?.trim()), (el) => el.child(div().text_size(13).text_color(t.muted).child(TextView.markdown(`rd-qc-${q.key}`, q.context))))
+      .when(q.kind !== "text", (el) => el.child(v_flex().gap(4).children(q.choices.map((c, i) => {
+        const on = picked.has(c.label) || c.settled;
+        return h_flex().id(`rd-qo-${q.key}-${i}`).px(10).py(8).gap(10).items_start().rounded(8).border_1()
+          .border_color(on ? t.accent : "#00000000").when(on, (x) => x.bg(tint(t.accent, "1a")))
+          .when(!c.settled, (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
+            const next = multi ? (picked.has(c.label) ? [...picked].filter((l) => l !== c.label) : [...picked, c.label]) : picked.has(c.label) ? [] : [c.label];
+            this.setAnswer(q.key, { selected: next });
+            cx.notify();
+          }))
+          .child(div().mt(3).size(15).flex_none().rounded(multi ? 4 : 8).border_1().border_color(on ? t.accent : t.input).when(on, (x) => x.bg(t.accent))
+            .when(on, (x) => x.child(svg(`${ICONS}/check.svg`).size(13).text_color(t.accent_foreground))))
+          .child(v_flex().flex_1().min_w(0).gap(1)
+            .child(h_flex().gap(8).items_center().child(div().text_size(14).whitespace_normal().child(c.label))
+              .when(c.recommended, (x) => x.child(div().h(18).px(6).flex().items_center().rounded(5).bg(tint(t.done, "26")).text_size(11).text_color(t.done).child("recommended")))
+              .when(c.settled, (x) => x.child(div().text_size(11).text_color(t.dim).child("decided"))))
+            .when(Boolean(c.description), (x) => x.child(div().text_size(12.5).text_color(t.dim).whitespace_normal().child(c.description))));
+      }))))
+      .when(q.kind === "text", (el) => el.child(field(`a-${q.key}`, a.text, "Your answer…", make(`a-${q.key}`, a.text, "Your answer…", (v) => this.setAnswer(q.key, { text: v })))))
+      .child(field(`n-${q.key}`, a.note, "Comment on the answer (optional)…", make(`n-${q.key}`, a.note, "Comment on the answer (optional)…", (v) => this.setAnswer(q.key, { note: v }))));
+  }
+
+  // "2/3 answered", in the toolbar of a document with questions.
+  progress(t) {
+    const qs = this.questions ?? [], done = qs.filter((q) => this.answered(q)).length, all = done === qs.length;
+    return h_flex().id("rd-progress").flex_none().child(h_flex().h(26).px(10).gap(6).items_center().rounded(13).border_1().border_color(t.border).text_size(12.5)
+      .child(div().size(12).rounded(6).border_2().border_color(all ? t.done : t.dim).when(all, (x) => x.bg(t.done)))
+      .child(div().text_color(t.foreground).child(`${done}/${qs.length}`)).child(div().text_color(t.dim).child("answered")));
   }
 
   diffView(t) {
@@ -360,10 +437,19 @@ export class Reader {
 
   notesTab(t) {
     const notes = this.notes;
-    if (!notes.length && !this.attached.length) return v_flex().flex_1().pt(48).px(20).gap(4).items_center().text_size(13).text_color(t.dim)
+    if (!notes.length && !this.attached.length && !(this.questions ?? []).some((q) => this.answered(q))) return v_flex().flex_1().pt(48).px(20).gap(4).items_center().text_size(13).text_color(t.dim)
       .child(div().text_color(t.muted).child("No annotations yet")).child("Select text to annotate");
     return v_flex().id("rd-cards").flex_1().min_h(0).overflow_y_scroll().py(10).gap(8)
       .children(notes.map((n, i) => this.card(t, n, i)))
+      .children((this.questions ?? []).filter((q) => this.answered(q)).map((q) => {
+        const a = this.answers[q.key], at = this.parts.findIndex((b) => b.kind === "question" && q.line > b.line && q.line <= b.endLine);
+        return v_flex().id(`rd-ans-card-${q.key}`).flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
+          .cursor_pointer().hover((s) => s.border_color(t.input)).on_click((_e, cx) => { if (!this.split) this.side = null; if (at >= 0) this.scroll.scroll_to_item(at); cx.notify(); })
+          .child(div().text_size(12).font_semibold().text_color(t.accent).child("Answer"))
+          .child(div().text_size(12.5).text_color(t.dim).child(q.prompt))
+          .child(div().whitespace_normal().child([...(a.selected ?? []), a.text?.trim()].filter(Boolean).join(", ")))
+          .when(Boolean(a.note?.trim()), (el) => el.child(div().text_size(12.5).text_color(t.muted).child(`Note: ${a.note.trim()}`)));
+      }))
       .when(this.attached.length > 0, (el) => el.child(v_flex().mx(10).p(10).gap(6).rounded(9).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
         .child(div().text_size(12).font_semibold().text_color(t.muted).child("Images"))
         .children(this.attached.map((a, i) => h_flex().id(`rd-att-${i}`).gap(6).items_center()
@@ -418,7 +504,7 @@ export class Reader {
       .when(count > 0, (el) => el.child(div().h(17).px(6).flex().items_center().rounded(9).bg(t.raised).text_size(11).text_color(t.muted).child(String(count))));
     return v_flex().id("rd-side").size_full().min_h(0).bg(t.background)
       .child(h_flex().flex_none().px(10).py(8).gap(4).items_center().border_b(1).border_color(t.border)
-        .child(tab("notes", null, "Annotations", this.notes.length)).child(tab("ai", "sparkles", "AI", thread(this.item.id).length))
+        .child(tab("notes", null, "Annotations", this.notes.length + (this.questions ?? []).filter((q) => this.answered(q)).length)).child(tab("ai", "sparkles", "AI", thread(this.item.id).length))
         .child(div().flex_1())
         .child(this.iconButton(t, "rd-side-x", "close", this.split ? "Hide" : "Back to the document", (_e, cx) => { this.side = null; cx.notify(); })))
       .child(this.side === "ai" ? this.aiTab(t, cx) : this.notesTab(t));
@@ -483,7 +569,6 @@ export class Reader {
     const ready = Boolean(this.doc) && !this.closed;
     if (ready) ask(this.item, cx);
     const page = stop(div().id("rd-page").flex_1().min_w(0).min_h(0).when(this.split, (el) => el.h_full()).relative()
-      .on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - this.width) > 4) { this.width = w; cx.notify(); } })
       .child(v_flex().id("rd-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(24).children(this.document(t))));
     const measure = (el) => el.on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - this.full) > 4 || !this.full) { this.full = w; cx.notify(); } });
     if (!this.split) return measure(v_flex().id("reader").size_full().min_h(0)).child(this.head(t, ready))
@@ -493,7 +578,7 @@ export class Reader {
       .child(h_flex().flex_1().min_h(0).child(page)
         .when(ready && Boolean(this.side), (el) => el.child(div().w(320).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))))
       .when(ready, (el) => el.child(this.footer(t)));
-    return v_flex().id("reader").size_full().min_h(0).bg(t.background).text_color(t.foreground).child(this.head(t, ready))
+    return measure(v_flex().id("reader").size_full().min_h(0).bg(t.background).text_color(t.foreground)).child(this.head(t, ready))
       .when(Boolean(this.error) && ready, (el) => el.child(div().px(16).py(6).whitespace_normal().text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(this.error)))
       .child(h_flex().flex_1().min_h(0)
         .when(ready && this.parts.some((b) => b.kind === "heading"), (el) => el.child(this.outline(t)))
