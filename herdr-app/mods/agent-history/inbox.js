@@ -9,7 +9,7 @@ import { programIcon, segments, mono } from "./widgets.js";
 import { openInbox, openSide, waiting } from "./panels.js";
 
 // Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
-// or done. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
+// or done. A review Herdr can read opens by itself: the Agents panel shows on its Inbox with the review open. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
 // draws them. shared "agents.segment" says which part of the panel shows: "sessions" | "inbox".
 
 export const ITEMS = "inbox.items", SEGMENT = "agents.segment", OPEN = "inbox.open";
@@ -34,7 +34,8 @@ function where(terminal) {
 }
 
 const tagOf = (r) => r.mode === "plan" ? "plan" : r.mode === "review" ? "diff" : r.kind === "native" ? "md" : "html";
-const titleOf = (r) => r.label || base(Array.isArray(r.target) ? r.target[0] : r.target) || r.project || "Review";
+const targetOf = (r) => Array.isArray(r.target) ? r.target[0] : r.target;
+const titleOf = (r) => r.label === "annotate-last" ? "Last message" : base(targetOf(r)) || r.label || r.project || "Review";
 const subOf = (space, tab, terminal) => [space?.name, tab?.name, terminal].filter(Boolean).join(" · ");
 
 export function inboxItems(reviews) {
@@ -42,7 +43,7 @@ export function inboxItems(reviews) {
   const items = reviews.map((r) => {
     const { space, tab } = where(r.terminal);
     return { id: r.id, kind: "review", terminal: r.terminal ?? null, space: space?.id ?? null, tab: tab?.id ?? null, title: titleOf(r), sub: subOf(space, tab, r.terminal),
-      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.label === "annotate-last" ? "annotate-last" : r.mode, pid: r.pid, port: r.port,
+      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.label === "annotate-last" ? "annotate-last" : r.mode, pid: r.pid, port: r.port, target: targetOf(r) ?? null,
       native: r.kind === "native", worktree: r.kind === "worktree" };
   });
   for (const a of agents()) {
@@ -63,8 +64,8 @@ export function listen(cx) {
     for (;;) {
       const command = await nextCommand();
       const id = (shared(ITEMS) ?? []).filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1)?.id ?? null;
-      if (command === "inbox.latest" && id) setShared(OPEN, { id, at: Date.now() });
-      if (command.startsWith("inbox.open:")) setShared(OPEN, { id: command.slice("inbox.open:".length), at: Date.now() });
+      if (command === "inbox.latest" && id) setShared(OPEN, { id, at: Date.now(), click: true });
+      if (command.startsWith("inbox.open:")) setShared(OPEN, { id: command.slice("inbox.open:".length), at: Date.now(), click: true });
       if (command === "inbox.window" && id) openOverlay({ kind: "window", key: `plan-reader-${id}`, mod: "agent-history", props: { view: "reader", id }, width: 0.8, height: 0.85 });
       if (command === "inbox" || command === "inbox.latest" || command.startsWith("inbox.open:")) showInbox();
       cx.notify();
@@ -150,6 +151,7 @@ export class InboxWatch {
       notify({ title: r.tag === "diff" ? "Diff waiting for review" : r.tag === "html" ? "Page waiting for review" : "Plan waiting for review",
         body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: r.native ? `agent-history.inbox.open:${r.id}` : "agent-history.inbox" } });
       if (!onScreen(r.tab)) playSound("blocked");
+      if (r.native) { setShared(OPEN, { id: r.id, at: Date.now() }); showInbox(); }
     }
     if (changed) localStorage.setItem(NOTIFIED, JSON.stringify([...this.notified]));
   }
@@ -218,13 +220,16 @@ export class InboxPanel {
         .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(age(it.since))));
   }
 
-  // A toast clicked or `agent-history.inbox.latest` run: shared OPEN names the review to read.
+  // A new review, a toast clicked or `agent-history.inbox.latest` run: shared OPEN names the review to read. A review
+  // you are writing in stays open; the new one waits in the list (its toast still opens it).
   follow(cx, items) {
     const ask = shared(OPEN);
     if (!ask?.at || ask.at === this.asked || Date.now() - ask.at > 10000) return;
     this.asked = ask.at;
+    if (this.reader && this.reader.item.id !== ask.id && this.reader.writing && !ask.click) return;
     const it = items.find((i) => i.id === ask.id);
-    if (it) this.open(it, cx);
+    // Opened after this frame: a reader's scroll and text states can't be made while drawing.
+    if (it) cx.spawn(async (cx) => { await cx.sleep(1); this.open(it, cx); cx.notify(); });
   }
 
   render(t, cx, items) {

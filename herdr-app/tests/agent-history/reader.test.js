@@ -1,14 +1,22 @@
 import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/rd-`);
 writeFileSync(`${dir}/r.mjs`, readFileSync(new URL("../../mods/agent-history/reader.js", import.meta.url), "utf8").replace(/^import .*$/gm, ""));
-const { sections, lineDiff } = await import(`${dir}/r.mjs`);
+const { lineDiff } = await import(`${dir}/r.mjs`);
+const { blocks, blockLabel } = await import(new URL("../../mods/agent-history/blocks.js", import.meta.url));
 
-test("sections cut at headings outside code fences and keep source offsets", () => {
-  const md = "# Plan\nintro\n```\n# not a heading\n```\n## Build\n- step\n";
-  const parts = sections(md);
-  assert.deepEqual(parts.map((p) => [p.heading, p.level]), [["Plan", 1], ["Build", 2]]);
-  assert.equal(parts.map((p) => p.text).join(""), md);
-  assert.equal(md.slice(parts[1].start).startsWith("## Build"), true);
+test("blocks keep source offsets and cut what Plannotator annotates", () => {
+  const md = "# Plan\n\nintro line\nsecond\n\n```\n# not a heading\n```\n\n- one\n  - nested\n- two\n\n1. first\n\n   more of first\n2. second\n\n| a | b |\n|---|---|\n\n> quote\n\n![shot](img/a.png)\n\n---\n";
+  const bs = blocks(md);
+  for (const b of bs) assert.equal(md.slice(b.start, b.end), b.text);
+  assert.deepEqual(bs.map((b) => b.kind), ["heading", "paragraph", "code", "item", "item", "item", "item", "table", "quote", "image", "rule"]);
+  assert.equal(bs[3].text, "- one\n  - nested");
+  assert.equal(bs[5].text, "1. first\n\n   more of first");
+  assert.deepEqual(bs[9].image, { alt: "shot", src: "img/a.png" });
+  assert.equal(bs[0].heading, "Plan");
+});
+
+test("blockLabel names a block for Pinpoint", () => {
+  assert.equal(blockLabel(blocks("- Хук `PermissionRequest` срабатывает на всё")[0], 20), "list item: “Хук PermissionReque…”");
 });
 
 test("lineDiff marks added and removed lines", () => {

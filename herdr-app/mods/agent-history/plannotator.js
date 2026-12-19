@@ -138,9 +138,17 @@ const titleOfDecision = (d) => {
   return name(t.filePath) || d.surface;
 };
 
-// The newest decisions Plannotator archived, from any client (browser or Herdr), newest first:
-// { id, at, project, surface, decision, title, notes, record, document }. record and document are files to read.
-export async function history(limit = 30) {
+// Which document a decision was about, so its rounds group: a plan by its slug, a file by its path.
+const docKey = (d, project, ts) => {
+  const t = d.target ?? {};
+  const k = t.slug ? `plan:${t.slug}` : t.documents?.length ? `file:${t.documents[0].path}` : t.filePath && t.filePath !== "last-message" ? `file:${t.filePath}` : t.review?.gitRef ? `review:${t.review.gitRef}` : `one:${ts}`;
+  return `${project}|${k}`;
+};
+
+// Plannotator's decisions since `since` (ms), from any client (browser or Herdr), newest first:
+// { id, key, at, project, surface, decision, title, notes, record, document }. key names the document; record and
+// document are files to read. Plannotator never prunes its archive, so callers ask for a window of time.
+export async function history(since = 0) {
   const projects = await fs.readdir(ARCHIVE()).catch(() => []);
   const all = [];
   await Promise.all(projects.map(async (project) => {
@@ -149,13 +157,13 @@ export async function history(limit = 30) {
       if (!line.trim()) continue;
       try {
         const d = JSON.parse(line), at = Date.parse(d.ts);
-        if (Number.isNaN(at)) continue;
-        all.push({ id: `${project}@${d.ts}#${n}`, at, project: d.project ?? project, surface: d.surface, decision: d.decision, title: titleOfDecision(d),
+        if (Number.isNaN(at) || at < since) continue;
+        all.push({ id: `${project}@${d.ts}#${n}`, key: docKey(d, project, d.ts), at, project: d.project ?? project, surface: d.surface, decision: d.decision, title: titleOfDecision(d),
           notes: d.counts?.annotations ?? 0, feedback: typeof d.feedback === "string" ? d.feedback : null,
           record: d.recordFile ? `${dir}/${d.recordFile}` : null,
           document: d.target?.planVersionFile ?? (d.target?.filePath?.startsWith("/") ? d.target.filePath : null) ?? d.target?.documents?.[0]?.path ?? null });
       } catch { /* a line being written */ }
     }
   }));
-  return all.sort((a, b) => b.at - a.at).slice(0, limit);
+  return all.sort((a, b) => b.at - a.at);
 }
