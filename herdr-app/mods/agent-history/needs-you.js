@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { shared, run, focused, spaces, agents } from "herdr";
+import { shared, setShared, run, focused, spaces, agents, settings } from "herdr";
 import { openReview, REVIEW_PANES } from "./panels.js";
 
 // What waits for the person's decision, at the top of the sidebar's Agents block: "Needs you N" with Plannotator
@@ -44,7 +44,10 @@ export function historyRow(t, narrow) {
   if (narrow) return [];
   return [h_flex().id("agents-history").mt(6).mb(4).h(26).px(8).gap(6).flex_none().items_center().rounded(7).cursor_pointer()
     .text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .tooltip("Past sessions: resume one").on_click(() => run("agent-history.history"))
+    .tooltip("Past sessions: resume one")
+    // Where the row is, so the popover opens beside it, the same spot every time (inbox.js openHistory).
+    .on_mouse_down("left", (e, cx) => { const z = settings().zoom ?? 1, b = e.bounds; if (b) setShared("agent-history.historyAt", { x: b.x / z, y: b.y / z, width: b.width / z, height: b.height / z }); })
+    .on_click(() => run("agent-history.history"))
     .child(div().font_medium().child("History"))
     .child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim))];
 }

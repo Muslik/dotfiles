@@ -84,7 +84,10 @@ export function openHistory() {
   if (historyOpen) { closeOverlay(historyOpen); historyClosed(); return; }
   if (Date.now() - historyClosedAt < 400) return;
   setShared(SEGMENT, "sessions");
-  historyOpen = openOverlay({ kind: "popup", mod: "agent-history", props: { history: true }, width: 460, height: 0.7 });
+  // Right of the sidebar, its bottom at the History row's; without the row's place, at the pointer.
+  const row = shared("agent-history.historyAt"), height = 560;
+  const at = row ? { x: row.x + row.width + 10, y: Math.max(8, row.y + row.height - height) } : "pointer";
+  historyOpen = openOverlay({ kind: "popup", mod: "agent-history", props: { history: true }, width: 460, height, at });
 }
 export function historyClosed() {
   if (!historyOpen) return;
