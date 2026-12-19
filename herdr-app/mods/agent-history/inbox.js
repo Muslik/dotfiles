@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay } from "herdr";
+import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, closeOverlay } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { DRAFTS } from "./note.js";
@@ -77,10 +77,19 @@ export function listen(cx) {
   });
 }
 
-// Past sessions (and the full Inbox) in a window: what the Agents column was.
+// Past sessions (and the full Inbox) in a popover at the pointer: a click beside it closes it, and so does a second
+// click on History (that click first closes the popover as a click beside it, so one closed just now stays closed).
+let historyOpen = null, historyClosedAt = 0;
 export function openHistory() {
+  if (historyOpen) { closeOverlay(historyOpen); historyClosed(); return; }
+  if (Date.now() - historyClosedAt < 400) return;
   setShared(SEGMENT, "sessions");
-  openOverlay({ kind: "window", key: "agent-history", mod: "agent-history", props: {}, width: 520, height: 0.8 });
+  historyOpen = openOverlay({ kind: "popup", mod: "agent-history", props: { history: true }, width: 460, height: 0.7 });
+}
+export function historyClosed() {
+  if (!historyOpen) return;
+  historyOpen = null;
+  historyClosedAt = Date.now();
 }
 export const inboxWatched = () => inLayout("inbox-watch");
 

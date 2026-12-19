@@ -3,7 +3,7 @@ import { props, theme, checking, shared, closeOverlay, run, focused, panes } fro
 import { reviewPane } from "./panels.js";
 import { HistoryPanel } from "./history.js";
 import { Handoff, Rename, menuView, owners } from "./dialogs.js";
-import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS } from "./inbox.js";
+import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS, historyClosed } from "./inbox.js";
 import { Reader } from "./reader.js";
 import { NotePopup } from "./note.js";
 import { pictureView } from "./images.js";
@@ -48,11 +48,13 @@ export default class AgentHistory extends View {
     }
   }
 
-  close() { this.note?.close(); this.panel?.close(); this.inbox?.close(); this.reader?.release(); this.watch?.close(); }
+  close() { if (props()?.history) historyClosed(); this.note?.close(); this.panel?.close(); this.inbox?.close(); this.reader?.release(); this.watch?.close(); }
 
   render(cx) {
     const t = theme(), p = props() ?? {};
     if (this.watch) return div();
+    // The old History window (a kept or left-over window of the whole panel): History is a popover now.
+    if (p.overlay && !p.view && !p.history && !this.retired) { this.retired = true; closeOverlay(p.overlay); return div(); }
     if (this.panel) return agentsPanel(t, cx, this.panel, this.inbox);
     // Floated as a window (panels.js floatPane): presses stay in the reader, only the bar above drags the window.
     if (this.reader) return p.floating ? div().id("rd-float").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(this.reader.render(t, cx)) : this.reader.render(t, cx);
