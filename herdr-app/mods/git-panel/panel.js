@@ -65,7 +65,7 @@ export class GitPanel extends DiffReview {
     this.handle = cx.focus_handle();
     this.search = InputState.new({ placeholder: "Search · @author · path:src/…" });
     this.search.on("change", () => { this.searchAt = Date.now() + 250; });
-    this.message = p.oneLine ? InputState.new({}) : TextareaState.new({ placeholder: "Commit message" });
+    this.message = TextareaState.new({ placeholder: "Commit message" });
     this.message.on("change", (_e, cx) => {
       const filled = Boolean(this.message.value().trim());
       if (filled !== this.filled) { this.filled = filled; this.redraw(cx); }
@@ -662,6 +662,7 @@ export class GitPanel extends DiffReview {
   // Typed on while the hooks ran: that text is the next message.
   async committed(text, push, cx) {
     this.amend = false;
+    this.composing = false; // the Changes pane's message area closes
     if (this.message.value().trim() === text) this.message.set_value("");
     this.filled = Boolean(this.message.value().trim());
     this.keep();

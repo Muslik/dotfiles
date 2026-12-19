@@ -26,3 +26,10 @@ test("staged: fully or partly staged files count, untracked and unstaged don't, 
   assert.deepEqual(s.files.map((f) => [f.path, f.check]), [["staged.js", 1], ["part.js", 2], ["loose.js", 0], ["new.txt", 0], ["both.js", 0]]);
   assert.equal(G.stagedCount(s.files), 2);
 });
+test("the git bar's one action: commit what is staged (push quiet beside it), else pull before pushing, else push, else none", () => {
+  assert.deepEqual(G.barAction({ staged: 4, ahead: 2, behind: 1 }), { main: "commit", quiet: "push" });
+  assert.deepEqual(G.barAction({ staged: 4 }), { main: "commit", quiet: null });
+  assert.deepEqual(G.barAction({ ahead: 3, behind: 2 }), { main: "pull", quiet: null });
+  assert.deepEqual(G.barAction({ ahead: 3 }), { main: "push", quiet: null });
+  assert.deepEqual(G.barAction({}), { main: null, quiet: null });
+});

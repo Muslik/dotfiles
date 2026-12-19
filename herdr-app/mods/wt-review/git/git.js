@@ -366,6 +366,21 @@ export function syncCounts(s, unpushed = 0) {
   return { ahead: s.own ? s.ahead : unpushed, behind: s.upstream ? s.behind : 0 };
 }
 
+// The one action the Changes pane's git bar offers: commit what is staged (push beside it, quiet), else pull what the
+// remote has (before pushing, as git would require), else push; nothing when all is in sync.
+export function barAction({ staged = 0, ahead = 0, behind = 0 } = {}) {
+  if (staged) return { main: "commit", quiet: ahead ? "push" : null };
+  if (behind) return { main: "pull", quiet: null };
+  if (ahead) return { main: "push", quiet: null };
+  return { main: null, quiet: null };
+}
+
+// A fetch nobody waits for (the Changes pane's, every few minutes): never asks for a password, gives up after a minute.
+export async function quietFetch(repo) {
+  const r = await exec("sh", ["-c", "GIT_TERMINAL_PROMPT=0 git fetch --prune --quiet"], { cwd: repo.root, on: repo.on, timeout: 60000 });
+  if (r.code !== 0) throw fail(r, ["fetch"]);
+}
+
 // ---- staging and reverting
 
 export const stagedCount = (files) => files.filter((f) => f.check !== 0).length;

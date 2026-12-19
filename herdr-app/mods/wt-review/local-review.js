@@ -10,7 +10,7 @@ import { gateFor, answer } from "./plannotator.js";
 import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
 import { revertHunk, stagedCount } from "./git/git.js";
 import { checkbox, plural } from "./git/widgets.js";
-import { backToChanges, commitSide, conflictSide, diffBox, gitBlock, gitError, historyBar } from "./git-block.js";
+import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
 // pile up as drafts and go to the agent in one message; its REVIEW: line comes back under each comment.
@@ -816,6 +816,7 @@ export class LocalReview extends DiffReview {
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         if (g?.dialog) g.closeDialog(cx);
+        else if (g?.composing) { g.composing = false; g.amend = false; this.redraw(cx); }
         else if (this.composer) this.closeComposer(cx);
         else if (this.ai?.open || this.start?.open || this.agentMenu) { this.agentMenu = false; if (this.ai) this.ai.open = false; if (this.start) this.start.open = false; this.redraw(cx); }
         else return;
@@ -831,22 +832,24 @@ export class LocalReview extends DiffReview {
             .child(h_flex().w_full().h(g ? "50%" : "32%").flex_none().overflow_hidden().child(left.w_full()))
             .child(div().h(1).w_full().flex_none().bg(t.border))
             .child(h_flex().w_full().flex_1().min_h(0).child(this.rightSide(t, cx)))))
-          .when(!this.narrow, (el) => el.child(left.w(g ? (this.wide ? 330 : 290) : this.wide ? 260 : 210).flex_none())
+          .when(!this.narrow, (el) => el.child(left.w(this.wide ? 280 : 240).flex_none())
             .child(div().w(1).h_full().bg(t.border)).child(h_flex().flex_1().min_w(0).h_full().child(this.rightSide(t, cx))))
           .when(this.wide, (el) => el.child(div().w(1).h_full().bg(t.border)).child(this.sidePanel(t))))
       .when(Boolean(g?.job), (el) => el.child(g.jobBar(t).border_t(1)))
       .when(Boolean(g?.error), (el) => el.child(gitError(g, t)))
+      .when(Boolean(this.state && g?.parts && g.composing), (el) => el.child(composeArea(this, g, t)))
+      .when(Boolean(this.state && g?.parts), (el) => el.child(gitBar(this, g, t)))
       .when(Boolean(this.ai?.open), (el) => el.child(this.aiPanel(t)))
       .when(Boolean(this.start?.open), (el) => el.child(this.startPanel(t)))
       .when(Boolean(g?.dialog), (el) => el.child(g.dialogView(t)));
   }
 
-  // The files, and in the pane what goes to git under them: History ›, then the GIT block.
+  // The files, and in the pane the History under them.
   leftColumn(t) {
     const g = this.git, tree = this.parts ? this.parts.tree : this.fileList(t);
     return v_flex().h_full().min_h(0)
       .child(div().flex_1().min_h(0).w_full().child(tree))
-      .when(Boolean(g?.parts), (el) => el.child(historyBar(this, g, t)).child(gitBlock(this, g, t)));
+      .when(Boolean(g?.parts), (el) => el.child(historyBar(this, g, t)));
   }
 
   // The diff of the file picked, or what git shows instead: a commit of the History, a conflict being resolved.

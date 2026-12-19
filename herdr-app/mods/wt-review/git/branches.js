@@ -89,6 +89,7 @@ export class BranchPopup {
     })
       .child(div().h(32).px(9).flex().items_center().flex_none().rounded(7).border_1().border_color(t.input).child(Input.new(this.filter).w_full().text_color(t.foreground)))
       .child(div().pt(4).flex_none().child(menuRow(t, "gb-new", { label: "New branch from HEAD…", disabled: Boolean(this.owner.op) }, () => this.pick((cx) => this.owner.askBranch("HEAD", cx)))))
+      .child(div().flex_none().child(menuRow(t, "gb-fetch", { label: "Fetch", hint: "git fetch --prune", disabled: this.owner.job?.state === "running" }, () => this.pick((cx) => this.owner.command("Fetching", ["fetch", "--prune"], cx)))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("gb-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).children(children.map((c) => c.flex_shrink_0()))
           .when(!rows.length, (el) => el.child(div().p(9).text_color(this.error ? t.ansi1 : t.dim).child(this.error ?? (this.list ? "No such branch" : "Loading…")))))

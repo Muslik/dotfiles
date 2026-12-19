@@ -7,7 +7,7 @@ import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, op
 import { GitPanel } from "./git/panel.js";
 import { BranchPopup } from "./git/branches.js";
 import { panels } from "./git/registry.js";
-import { initRepo } from "./git/git.js";
+import { initRepo, quietFetch } from "./git/git.js";
 import { button, menuRow, popupClosed } from "./git/widgets.js";
 
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
@@ -28,9 +28,10 @@ export default class WtReview extends View {
     this.note = "";
     // The pane's git is made now: its state can't be made while drawing. The review shown draws it.
     if (this.tab) {
-      this.git = new GitPanel(cx, { cwd: this.source()?.cwd, on: this.remote(), source: () => this.source(), shown: () => true, oneLine: true,
+      this.git = new GitPanel(cx, { cwd: this.source()?.cwd, on: this.remote(), source: () => this.source(), shown: () => true,
         onRedraw: (cx) => this.now?.review.redraw(cx), diffWidth: () => this.now?.review.gitDiffWidth ?? 600 });
       this.git.mount(cx);
+      this.git.message.set_auto_grow(3, 10);
     }
     if (checking()) return;
     cx.spawn(async () => { for (;;) if ((await nextCommand()) === "focus") this.now?.review.handle.focus(); });
@@ -46,6 +47,19 @@ export default class WtReview extends View {
       if (!this.tab && this.now && takeFocus("changes", this)) this.now.review.handle.focus();
     });
     this.follow(cx);
+    if (this.tab) cx.timer.every(30000, (cx) => this.fetchNow(cx));
+  }
+
+  // ↑↓ stay true without a Fetch button: a quiet fetch every five minutes while this pane's tab is shown.
+  fetchNow(cx) {
+    const g = this.git, tab = spaces().find((s) => s.active)?.tabs.find((tb) => tb.active)?.id;
+    if (!g?.repo || window()?.visible === false || tab !== this.tab || this.fetching || Date.now() - (this.fetchedAt ?? 0) < 300000 || !g.free()) return;
+    this.fetching = true;
+    cx.spawn(async (cx) => {
+      try { await quietFetch(g.repo); g.refresh(cx); } catch {} // no network, no remote, a key that asks: the next try
+      this.fetching = false;
+      this.fetchedAt = Date.now();
+    });
   }
 
   // The terminal this is about: the pane's tab's (its focused one, else its first), or the one in use.
