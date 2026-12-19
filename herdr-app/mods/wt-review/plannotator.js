@@ -1,4 +1,5 @@
 import { exec, shared, appHome, panes, terminals } from "herdr";
+import * as fs from "fs/promises";
 import { inside } from "./worktrees-git.js";
 
 // An agent that ran `plannotator review` waits for the answer from Plannotator, not in its terminal. The Inbox
@@ -8,7 +9,7 @@ const cwdOf = (terminal) => panes().find((p) => p.terminal === terminal)?.cwd ??
 
 // The code review an agent working in root waits for, or null.
 export function gateFor(root) {
-  return (shared("inbox.items") ?? []).find((i) => i.kind === "review" && i.mode === "review" && i.port && inside(cwdOf(i.terminal), root)) ?? null;
+  return (shared("inbox.items") ?? []).find((i) => i.kind === "review" && i.worktree && i.port && inside(cwdOf(i.terminal), root)) ?? null;
 }
 
 // wt-review comments as Plannotator's CodeAnnotation.
@@ -16,7 +17,7 @@ export function annotations(list) {
   return list.map((c, n) => ({
     id: c.id ?? `wt-${n}`, type: c.kind === "ask" ? "concern" : "comment", text: c.text.trim(),
     ...(c.path
-      ? { scope: "line", filePath: c.path, lineStart: c.line ?? c.oldLine ?? 1, lineEnd: c.line ?? c.oldLine ?? 1, side: c.line ? "new" : "old" }
+      ? { scope: "line", filePath: c.path, ...(c.oldLine ? { lineStart: c.oldLine, lineEnd: c.oldLine, side: "old" } : { lineStart: c.line ?? 1, lineEnd: c.line ?? 1, side: "new" }) }
       : { scope: "general", filePath: "", lineStart: 0, lineEnd: 0, side: "new" }),
   }));
 }
@@ -33,4 +34,15 @@ export async function answer(gate, list) {
   const res = await fetch(`http://127.0.0.1:${gate.port}/api/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(out?.error ?? `Plannotator answered ${res.status}`);
+  await settle(gate);
+}
+
+// Answered: the review leaves the Inbox now (its file and its terminal's label), not when Plannotator exits.
+async function settle(gate) {
+  const dir = `${appHome()}/data/plans/pending`;
+  for (const name of (await fs.readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json"))) {
+    const rec = await fs.readFile(`${dir}/${name}`, "utf8").then(JSON.parse).catch(() => null);
+    if (rec?.id === gate.id) await fs.unlink(`${dir}/${name}`).catch(() => null);
+  }
+  if (gate.terminal && !gate.terminal.includes("/")) await exec("hc", ["label", gate.terminal, "plannotator.review="], { timeout: 5000 }).catch(() => null);
 }

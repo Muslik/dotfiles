@@ -401,9 +401,8 @@ export class LocalReview extends DiffReview {
     if (!list.length || this.sending) return;
     const gate = gateFor(this.root);
     if (gate) return this.deliver(list, cx, async () => {
-      const before = lastReviewBlock((await readScreen(gate.terminal)) ?? "");
       await answer(gate, list);
-      return { terminal: gate.terminal, before };
+      return { terminal: gate.terminal, quiet: true };
     });
     const agent = this.agent();
     if (!agent) {
@@ -475,7 +474,8 @@ export class LocalReview extends DiffReview {
           Object.assign(c, { status: "sent", sentAt: at, snapshot: tree, sends: (c.sends ?? 0) + 1, terminal: to.terminal, reply: null });
         }
         this.state.snapshots = [{ tree, at }, ...this.state.snapshots].slice(0, 20);
-        this.state.replyWatch = { ...to, at };
+        // Sent through Plannotator: no REVIEW: line comes back, so nothing is awaited.
+        if (!to.quiet) this.state.replyWatch = { ...to, at };
         await this.save();
       } catch (e) {
         this.error = `Couldn't send: ${this.describe(e)}`;

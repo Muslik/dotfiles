@@ -17,9 +17,9 @@ export default class AgentHistory extends View {
     else if (p.view === "handoff") this.dialog = owner && new Handoff(cx, owner, p.session);
     else if (p.view === "rename") this.dialog = owner && new Rename(cx, owner, p.session);
     else if (p.view === "reader") {
-      const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id) ?? { id: p.id, title: "Review", tag: "" };
-      const done = () => closeOverlay(props()?.overlay);
-      this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
+      const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id), done = () => closeOverlay(props()?.overlay);
+      if (item) this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
+      else this.gone = done;
     }
     else if (!p.view) { this.panel = new HistoryPanel(cx); this.inbox = new InboxPanel(); }
   }
@@ -31,6 +31,8 @@ export default class AgentHistory extends View {
     if (this.watch) return div();
     if (this.panel) return agentsPanel(t, cx, this.panel, this.inbox);
     if (this.reader) return this.reader.render(t, cx);
+    if (this.gone) return div().id("rd-gone").size_full().p(20).bg(t.background).text_color(t.dim).text_size(12.5).cursor_pointer()
+      .on_click(() => this.gone()).child("This review is closed. Click to close the window.");
     if (this.dialog) return this.dialog.render(t, cx);
     return p.view === "menu" ? menuView(t, p, owners.get(p.owner)) : div();
   }

@@ -3,7 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
-import { Reader } from "./reader.js";
+import { Reader, DRAFTS } from "./reader.js";
 import { Decided } from "./decided.js";
 import { programIcon, segments, mono } from "./widgets.js";
 import { openInbox, openSide, waiting } from "./panels.js";
@@ -42,7 +42,8 @@ export function inboxItems(reviews) {
   const items = reviews.map((r) => {
     const { space, tab } = where(r.terminal);
     return { id: r.id, kind: "review", terminal: r.terminal ?? null, space: space?.id ?? null, tab: tab?.id ?? null, title: titleOf(r), sub: subOf(space, tab, r.terminal),
-      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.mode, pid: r.pid, port: r.port, native: r.kind === "native" };
+      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.label === "annotate-last" ? "annotate-last" : r.mode, pid: r.pid, port: r.port,
+      native: r.kind === "native", worktree: r.kind === "worktree" };
   });
   for (const a of agents()) {
     if ((a.status !== "blocked" && a.status !== "done") || reviewed.has(a.address)) continue;
@@ -63,8 +64,9 @@ export function listen(cx) {
       const command = await nextCommand();
       const id = (shared(ITEMS) ?? []).filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1)?.id ?? null;
       if (command === "inbox.latest" && id) setShared(OPEN, { id, at: Date.now() });
+      if (command.startsWith("inbox.open:")) setShared(OPEN, { id: command.slice("inbox.open:".length), at: Date.now() });
       if (command === "inbox.window" && id) openOverlay({ kind: "window", key: `plan-reader-${id}`, mod: "agent-history", props: { view: "reader", id }, width: 0.8, height: 0.85 });
-      if (command === "inbox" || command === "inbox.latest") showInbox();
+      if (command === "inbox" || command === "inbox.latest" || command.startsWith("inbox.open:")) showInbox();
       cx.notify();
     }
   });
@@ -131,6 +133,8 @@ export class InboxWatch {
     if (json !== JSON.stringify(shared(ITEMS) ?? null)) setShared(ITEMS, items);
     const n = waiting(items).length;
     if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
+    const drafts = shared(DRAFTS) ?? {}, live = new Set(this.reviews.map((r) => r.id));
+    if (Object.keys(drafts).some((id) => !live.has(id))) setShared(DRAFTS, Object.fromEntries(Object.entries(drafts).filter(([id]) => live.has(id))));
     this.announce(items.filter((i) => i.kind === "review"));
   }
 
@@ -144,7 +148,7 @@ export class InboxWatch {
       changed = true;
       const { agent, space } = where(r.terminal);
       notify({ title: r.tag === "diff" ? "Diff waiting for review" : r.tag === "html" ? "Page waiting for review" : "Plan waiting for review",
-        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: r.native ? "agent-history.inbox.latest" : "agent-history.inbox" } });
+        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: r.native ? `agent-history.inbox.open:${r.id}` : "agent-history.inbox" } });
       if (!onScreen(r.tab)) playSound("blocked");
     }
     if (changed) localStorage.setItem(NOTIFIED, JSON.stringify([...this.notified]));
@@ -175,7 +179,7 @@ export class InboxPanel {
   open(it, cx) {
     this.selected = it.id;
     if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
-    if (it.mode === "review" && it.terminal) return this.review(it, cx);
+    if (it.worktree && it.terminal) return this.review(it, cx);
     if (!it.native) return browse(it);
     this.reader?.release();
     this.reader = new Reader(it, cx, { onBack: (cx) => { this.reader?.release(); this.reader = null; cx.notify(); } });

@@ -39,12 +39,13 @@ export class Decided {
   }
 
   show(entry, cx) {
-    this.open = { entry, part: "feedback", text: null, doc: null };
+    const o = this.open = { entry, part: "feedback", text: null, doc: null };
     cx.spawn(async (cx) => {
       const record = entry.record ? await fs.readFile(entry.record, "utf8").catch(() => null) : null;
-      this.open.text = record ?? entry.feedback ?? (entry.decision === "dismissed" ? "Closed without an answer." : "Approved without notes.");
-      this.open.doc = entry.document ? await fs.readFile(entry.document, "utf8").catch(() => null) : null;
-      cx.notify();
+      const doc = entry.document ? await fs.readFile(entry.document, "utf8").catch(() => null) : null;
+      o.text = record ?? entry.feedback ?? (entry.decision === "dismissed" ? "Closed without an answer." : "Approved without notes.");
+      o.doc = doc;
+      if (this.open === o) cx.notify();
     });
   }
 

@@ -76,7 +76,7 @@ export async function document(r) {
   if (!res.ok) throw new Error(`Plannotator answered ${res.status}`);
   const body = await res.json();
   if (typeof body?.plan !== "string" || typeof body?.serverSession !== "string") throw new Error("Plannotator's answer has no plan");
-  return { text: body.plan, serverSession: body.serverSession, planRevision: typeof body.planRevision === "number" ? body.planRevision : undefined,
+  return { text: body.plan, serverSession: body.serverSession, gate: typeof body.gate === "boolean" ? body.gate : undefined, planRevision: typeof body.planRevision === "number" ? body.planRevision : undefined,
     previous: typeof body.previousPlan === "string" ? body.previousPlan : null };
 }
 
@@ -89,10 +89,14 @@ export async function exportFeedback(r, doc, comment, notes) {
   const all = [...(comment.trim() ? [{ type: "GLOBAL_COMMENT", text: comment.trim() }] : []), ...notes];
   if (!all.length) return null;
   const [title, subject] = SUBJECT[r.mode] ?? ["File Feedback", "file"];
-  const input = JSON.stringify({ markdown: doc.text, title, subject, annotations: all });
-  const res = await exec("bun", [`${appHome()}/mods/agent-history/feedback.ts`, input], { timeout: 20000 });
-  if (res.code !== 0) throw new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
-  return JSON.parse(res.stdout);
+  const dir = `${appHome()}/data/plans/tmp`, input = `${dir}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.json`;
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all }));
+  try {
+    const res = await exec("bun", [`${appHome()}/mods/agent-history/feedback.ts`, input], { timeout: 20000 });
+    if (res.code !== 0) throw new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
+    return JSON.parse(res.stdout);
+  } finally { await fs.unlink(input).catch(() => null); }
 }
 
 // decision: "approve" | "changes"; out: exportFeedback's answer or null. Resolves "sent", "decided" (someone answered
@@ -141,12 +145,12 @@ export async function history(limit = 30) {
   const all = [];
   await Promise.all(projects.map(async (project) => {
     const dir = `${ARCHIVE()}/${project}`, text = await fs.readFile(`${dir}/index.jsonl`, "utf8").catch(() => "");
-    for (const line of text.split("\n")) {
+    for (const [n, line] of text.split("\n").entries()) {
       if (!line.trim()) continue;
       try {
         const d = JSON.parse(line), at = Date.parse(d.ts);
         if (Number.isNaN(at)) continue;
-        all.push({ id: `${project}@${d.ts}`, at, project: d.project ?? project, surface: d.surface, decision: d.decision, title: titleOfDecision(d),
+        all.push({ id: `${project}@${d.ts}#${n}`, at, project: d.project ?? project, surface: d.surface, decision: d.decision, title: titleOfDecision(d),
           notes: d.counts?.annotations ?? 0, feedback: typeof d.feedback === "string" ? d.feedback : null,
           record: d.recordFile ? `${dir}/${d.recordFile}` : null,
           document: d.target?.planVersionFile ?? (d.target?.filePath?.startsWith("/") ? d.target.filePath : null) ?? d.target?.documents?.[0]?.path ?? null });

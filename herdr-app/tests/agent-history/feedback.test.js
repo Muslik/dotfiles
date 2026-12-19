@@ -1,6 +1,6 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { execFileSync } from "node:child_process";
+import { test } from "node:test"; import assert from "node:assert/strict"; import { execFileSync } from "node:child_process"; import { mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const script = new URL("../../mods/agent-history/feedback.ts", import.meta.url).pathname;
-const run = (input) => JSON.parse(execFileSync("bun", [script, JSON.stringify(input)], { encoding: "utf8" }));
+const run = (input) => { const file = `${mkdtempSync(`${tmpdir()}/fb-`)}/in.json`; writeFileSync(file, JSON.stringify(input)); return JSON.parse(execFileSync("bun", [script, file], { encoding: "utf8" })); };
 
 test("notes on the source become Plannotator's feedback, in document order with line labels", () => {
   const markdown = "# Plan\n\nIntro\n\n- step one\n- step two\n", at = markdown.indexOf("step two");

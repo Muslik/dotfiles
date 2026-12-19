@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 // Feedback for a Plannotator review written by Plannotator's own code, so Herdr's Inbox sends exactly what the
-// browser would. Argument: JSON { markdown, title, subject, annotations: [{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT",
+// browser would. Argument: a file holding JSON { markdown, title, subject, annotations: [{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT",
 // text?, originalText?, start?, end? }] } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
 
 const SRC = process.env.PLANNOTATOR_SRC ?? `${process.env.HOME}/.claude/plugins/marketplaces/plannotator`;
 const { parseMarkdownToBlocks, exportAnnotations } = await import(`${SRC}/packages/ui/utils/parser.ts`);
 
-const input = JSON.parse(process.argv[2] ?? "{}");
+const input = JSON.parse(await Bun.file(process.argv[2]).text());
 const markdown: string = input.markdown ?? "";
 const blocks = parseMarkdownToBlocks(markdown);
 const lineAt = (offset: number) => markdown.slice(0, offset).split("\n").length;

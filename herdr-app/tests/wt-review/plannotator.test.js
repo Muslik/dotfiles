@@ -7,7 +7,7 @@ const script = new URL("../../mods/wt-review/feedback-review.ts", import.meta.ur
 test("wt-review comments read as Plannotator's code review feedback", () => {
   const list = annotations([
     { id: "a", kind: "fix", path: "src/a.js", line: 12, text: "Handle null " },
-    { id: "b", kind: "fix", path: "src/a.js", line: null, oldLine: 7, text: "Why removed?" },
+    { id: "b", kind: "fix", path: "src/a.js", line: 13, oldLine: 7, text: "Why removed?" },
     { id: "c", kind: "ask", path: null, text: "Tests?" }]);
   const out = execFileSync("bun", [script, JSON.stringify(list)], { encoding: "utf8" });
   assert.match(out, /^# Code Review Feedback\n/);

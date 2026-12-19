@@ -10,7 +10,7 @@ import { mono } from "./widgets.js";
 // places see them) until sent. A plan's earlier version shows as changes. The browser does the rest.
 
 const VERB = { plan: ["Approve", "Request changes"] };
-const DRAFTS = "inbox.drafts";
+export const DRAFTS = "inbox.drafts";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -59,8 +59,8 @@ export class Reader {
     this.parts = [];
     this.error = null;
     this.busy = null;
-    this.closed = false;
     this.comment = null;
+    this.spent = [];
     this.sel = null;
     this.noting = null;
     this.changes = false;
@@ -75,10 +75,27 @@ export class Reader {
     setShared(DRAFTS, all);
   }
 
+  // Gone from the Inbox: decided elsewhere, or the agent stopped waiting.
+  get closed() { return !this.busy && !(shared("inbox.items") ?? []).some((x) => x.id === this.item.id); }
+
   release() {
     this.comment?.release();
     this.noting?.state.release();
+    for (const s of this.spent) s.release();
     this.comment = this.noting = null;
+    this.spent = [];
+  }
+
+  // A new version came: notes move to where their text is now; those whose text is gone are dropped.
+  reanchor() {
+    const text = this.doc?.text ?? "", kept = [];
+    for (const n of this.notes) {
+      const at = text.indexOf(n.originalText);
+      if (n.originalText && at >= 0) kept.push({ ...n, start: at, end: at + n.originalText.length });
+    }
+    const lost = this.notes.length - kept.length;
+    this.notes = kept;
+    return lost;
   }
 
   load(cx) {
@@ -88,6 +105,11 @@ export class Reader {
         this.doc = await document(this.item);
         this.parts = sections(this.doc.text);
         this.diff = this.doc.previous != null ? lineDiff(this.doc.previous, this.doc.text) : null;
+        if (this.revised) {
+          const lost = this.reanchor();
+          this.error = `A new version came: read it, then decide.${lost ? ` ${lost} note${lost > 1 ? "s" : ""} no longer matched and ${lost > 1 ? "were" : "was"} dropped.` : ""}`;
+          this.revised = false;
+        }
       } catch (e) { this.error = String(e?.message ?? e); }
       cx.notify();
     });
@@ -134,8 +156,9 @@ export class Reader {
     this.cancelNote();
   }
 
+  // Released later, not now: this may run inside the text state's own submit.
   cancelNote() {
-    this.noting?.state.release();
+    if (this.noting) this.spent.push(this.noting.state);
     this.noting = null;
   }
 
@@ -151,8 +174,8 @@ export class Reader {
         const out = await exportFeedback(this.item, this.doc, text, notes);
         const result = await decide(this.item, this.doc, decision, out);
         this.busy = null;
-        if (result === "stale") { this.error = "A new version came: read it, then decide."; this.doc = null; this.load(cx); return; }
-        if (result === "sent") this.notes = [];
+        if (result === "stale") { this.revised = true; this.doc = null; this.load(cx); return; }
+        this.notes = [];
         notify({ title: result === "decided" ? "Already decided" : decision === "approve" ? "Approved" : "Changes requested",
           body: this.item.title, level: result === "decided" ? "warning" : "success", timeout: 3000 });
         this.onDone(cx);
@@ -256,7 +279,7 @@ export class Reader {
   // Notes, the selection's actions, the general comment and the two decisions.
   composer(t, fill) {
     const it = this.item, notes = this.notes, sel = this.selection(t);
-    const [approve, changes] = VERB[it.mode] ?? ["Looks good", "Send feedback"];
+    const [approve, changes] = VERB[it.mode] ?? ["Looks good", "Send feedback"], approvable = this.doc?.gate !== false;
     return v_flex().p(10).gap(8).bg(t.surface).when(fill, (el) => el.flex_1().min_h(0)).when(!fill, (el) => el.flex_none().border_t(1).border_color(t.border))
       .when(notes.length > 0, (x) => x.child(fill ? div().flex_1().min_h(0).child(this.notesList(t, null)) : this.notesList(t, 150)))
       .when(!notes.length && fill, (x) => x.child(div().flex_1()))
@@ -269,12 +292,11 @@ export class Reader {
       .child(h_flex().gap(8).justify_end().items_center()
         .when(notes.length > 0, (x) => x.child(div().flex_1().text_size(11.5).text_color(t.dim).child(`${notes.length} note${notes.length > 1 ? "s" : ""}`)))
         .child(this.button(t, "rd-changes", this.busy === "changes" ? "Sending…" : changes, false, (_e, cx) => this.send("changes", cx), Boolean(this.busy)))
-        .child(this.button(t, "rd-approve", this.busy === "approve" ? "Sending…" : approve, true, (_e, cx) => this.send("approve", cx), Boolean(this.busy))));
+        .when(approvable, (x) => x.child(this.button(t, "rd-approve", this.busy === "approve" ? "Sending…" : approve, true, (_e, cx) => this.send("approve", cx), Boolean(this.busy)))));
   }
 
   render(t, _cx) {
-    const it = this.item, live = (shared("inbox.items") ?? []).some((x) => x.id === it.id);
-    if (!live && !this.busy) this.closed = true;
+    const it = this.item;
     const ready = Boolean(this.doc) && !this.closed;
     const head = h_flex().flex_none().px(10).py(8).gap(6).items_center().border_b(1).border_color(t.border)
       .when(Boolean(this.onBack), (el) => el.child(this.icon(t, "rd-back", this.wide ? "✕" : "←", (_e, cx) => this.onBack(cx))))

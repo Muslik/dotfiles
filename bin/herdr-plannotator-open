@@ -61,13 +61,18 @@ def session(pid):
 
 def native(info):
     mode = info.get("mode") or ""
-    if mode in ("plan", "annotate-last"):
+    if mode == "plan":
         return True
     if mode != "annotate":
         return False
+    if info.get("label") == "annotate-last":
+        return True
     target = info.get("target")
-    targets = target if isinstance(target, list) else [target] if target else []
-    return len(targets) == 1 and isinstance(targets[0], str) and targets[0].lower().endswith(NATIVE_EXT)
+    return isinstance(target, str) and target.lower().endswith(NATIVE_EXT) and os.path.isfile(target)
+
+
+def worktree_review(info):
+    return info.get("mode") == "review" and (info.get("label") or "").startswith("review-")
 
 
 def main(url):
@@ -83,7 +88,8 @@ def main(url):
     is_native = native(info)
     if not is_native and mode not in QUEUED_BROWSER_MODES and not mode.startswith("annotate"):
         browser(url)
-    if not is_native and mode != "review":
+    in_herdr = is_native or worktree_review(info)
+    if not in_herdr:
         subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     pid = info.get("pid") or os.getppid()
@@ -100,7 +106,7 @@ def main(url):
         "reviewId": info.get("reviewId"),
         "terminal": terminal,
         "startedAt": info.get("startedAt"),
-        "kind": "native" if is_native else "browser",
+        "kind": "native" if is_native else "worktree" if worktree_review(info) else "browser",
         "openedAt": int(time.time() * 1000),
     }
     pending = os.path.join(home, "data", "plans", "pending")
@@ -111,7 +117,7 @@ def main(url):
             json.dump(item, f, ensure_ascii=False, indent=1)
         os.replace(tmp, os.path.join(pending, f"{pid}.json"))
     except OSError:
-        if is_native or mode == "review":
+        if in_herdr:
             browser(url)
         return
     quiet([hc, "label", terminal, f"plannotator.review={item['id']}"])
