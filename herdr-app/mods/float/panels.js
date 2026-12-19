@@ -8,7 +8,6 @@ import { run, panes, agents, spaces, openOverlay, notify, shared, setShared, exe
 export const PANELS = [
   { id: "files", name: "Files", icon: "mods/files/file.svg", block: "files" },
   { id: "changes", name: "Changes", icon: "mods/workspace-chrome/git-compare.svg", pane: true },
-  { id: "git", name: "Git", icon: "mods/workspace-chrome/git-branch.svg", pane: true },
   { id: "tasks", name: "Tasks", icon: "mods/bitbucket-pr/icons/list.svg", block: "side-tasks" },
   { id: "pr", name: "Task", icon: "mods/bitbucket-pr/icons/task.svg", block: "pr" },
 ];
@@ -58,7 +57,7 @@ export function sideShown() {
 // Whether a panel is in view: a tab's in the sidebar, a global one in its own column.
 export function panelShown(id) {
   const p = PANELS.find((x) => x.id === id);
-  if (p?.pane) return Boolean(workPane()) && workView() === id;
+  if (p?.pane) return Boolean(workPane());
   if (!p?.global) return sideShown() === id;
   const col = node(layout(), p.block);
   return Boolean(col && !col.hidden);
@@ -71,7 +70,7 @@ const askFocus = (id, tab = inTab().tab) => setShared(FOCUS, { id, tab, at: Date
 
 export function openSide(id, tab) {
   if (GLOBAL.includes(id)) return showGlobal(id);
-  if (PANELS.find((p) => p.id === id)?.pane) return openWork(id);
+  if (id === "git" || PANELS.find((p) => p.id === id)?.pane) return openWork(id);
   noteTerminal();
   if (narrow()) putAside();
   run("layout.select", { stack: "panel-body", child: PANELS.find((p) => p.id === id).block });
@@ -121,7 +120,7 @@ export async function openById(id, under = null) {
     if (r && r.code !== 0 && /not a git repository/i.test(r.stderr))
       return openOverlay({ mod: "wt-review", width: 300, height: 190, ...(under ? { kind: "popup", at: { x: under.x + under.width - 300, y: under.y + under.height + 6 } } : { kind: "dialog" }), props: { view: "init", cwd: from.cwd, on } });
   }
-  if (id === "git") return toggleWork(id);
+  if (id === "git") return openWork("git"); // Changes with its History open: Git has no button of its own
   openSide(id);
 }
 
@@ -223,6 +222,12 @@ export function openReview(item = waiting().find((i) => i.kind === "review" && i
     return run("pane.focus", { pane: known });
   }
   const host = panes().find((p) => p.terminal === item.terminal);
+  // A reader pane already in that tab nobody claimed (it opened while the tab was out of view, so it hasn't started).
+  const there = host && reviewPane(item.id, host.tab);
+  if (there) {
+    if (focus) run("agent.focus", { terminal: item.terminal });
+    return run("pane.focus", { pane: there });
+  }
   if (!host) return openOverlay({ kind: "window", key: `plan-reader-${item.id}`, mod: "agent-history", props: { view: "reader", id: item.id }, width: 0.8, height: 0.85 });
   // The reader in the new pane writes down its pane (reviewPane); until then a second open waits for it.
   if (Date.now() - (opening.get(item.id) ?? 0) < 3000) return;
@@ -271,8 +276,8 @@ export function showInStack(pane) {
   run("pane.zoom", { pane });
 }
 
-// The headless copy, often: a stacked tab with two panes or more shows one; one just opened (a split, a review) comes
-// to the front. seen: Map tab -> the panes it had last time. Closed tabs leave the list.
+// The headless copy, often: a stacked tab with two panes or more shows one; one just opened (a split, a review) or
+// given the focus comes to the front. seen: Map tab -> the panes it had last time. Closed tabs leave the list.
 export function keepStacks(seen) {
   const map = shared(STACK) ?? {}, tabs = new Set(spaces().flatMap((s) => s.tabs.map((tb) => tb.id)));
   for (const tab of Object.keys(map)) {
@@ -280,9 +285,11 @@ export function keepStacks(seen) {
     const list = tabPanes(tab), known = seen.get(tab);
     seen.set(tab, new Set(list.map((p) => p.pane)));
     if (list.length < 2) continue;
-    const zoomed = list.find((p) => p.zoomed), fresh = known && list.find((p) => !known.has(p.pane));
+    const zoomed = list.find((p) => p.zoomed), fresh = known && list.find((p) => !known.has(p.pane)), focus = list.find((p) => p.focused);
     if (fresh && zoomed?.pane !== fresh.pane) showInStack(fresh.pane);
-    else if (!zoomed) run("pane.zoom", { pane: (list.find((p) => p.focused) ?? list[0]).pane });
+    // Focus went to a pane behind the front one (a click in Needs you, pane.go, an agent picked): it comes forward.
+    else if (focus && zoomed && focus.pane !== zoomed.pane) showInStack(focus.pane);
+    else if (!zoomed) run("pane.zoom", { pane: (focus ?? list[0]).pane });
   }
   if (Object.keys(map).some((tab) => !tabs.has(tab))) setShared(STACK, Object.fromEntries(Object.keys(map).filter((tab) => tabs.has(tab)).map((tab) => [tab, true])));
 }
@@ -353,9 +360,9 @@ export function forgetFloat(key) {
   setShared(FLOATS, rest);
 }
 
-// ---- Changes and Git: one pane right of the tab's terminal (wt-review with props.pane), two views inside it.
+// ---- Changes: one pane right of the tab's terminal (wt-review with props.pane), its git at the bottom of it.
 
-export const WORK_VIEW = "panes.work"; // { [tab]: "changes" | "git" }
+export const WORK_VIEW = "panes.work"; // { [tab]: "changes" | "git" }: "git" asks the pane to open its History, once
 export const workView = (tab = tabNow()) => (shared(WORK_VIEW) ?? {})[tab] ?? "changes";
 export function setWorkView(tab, view) { setShared(WORK_VIEW, { ...(shared(WORK_VIEW) ?? {}), [tab]: view }); }
 
@@ -371,12 +378,12 @@ export function openWork(view, tab = tabNow()) {
   if (pane) return stacked(tab) ? showInStack(pane.pane) : run("pane.focus", { pane: pane.pane });
   if ((shared(PANE_ASKED) ?? []).some((a) => a.mod === "wt-review" && a.tab === tab && Date.now() - a.at < 3000)) return;
   const host = panes().find((p) => p.tab === tab && p.focused && p.terminal) ?? panes().find((p) => p.tab === tab && p.terminal);
-  if (host) splitMod(host, "wt-review", { pane: { tab } }, { title: "Changes · Git" });
+  if (host) splitMod(host, "wt-review", { pane: { tab } }, { title: "Changes" });
 }
 
-// The tab row's Changes / Git: shown in that view — close the pane; else open it there.
+// The tab row's Changes: shown — close the pane; else open it.
 export function toggleWork(view, tab = tabNow()) {
   const pane = workPane(tab);
-  if (pane && workView(tab) === view) return run("pane.close", { pane: pane.pane });
+  if (pane) return run("pane.close", { pane: pane.pane });
   openWork(view, tab);
 }

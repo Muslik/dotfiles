@@ -57,7 +57,7 @@ export function sideShown() {
 // Whether a panel is in view: a tab's in the sidebar, a global one in its own column.
 export function panelShown(id) {
   const p = PANELS.find((x) => x.id === id);
-  if (p?.pane) return Boolean(workPane()) && workView() === id;
+  if (p?.pane) return Boolean(workPane());
   if (!p?.global) return sideShown() === id;
   const col = node(layout(), p.block);
   return Boolean(col && !col.hidden);
@@ -276,8 +276,8 @@ export function showInStack(pane) {
   run("pane.zoom", { pane });
 }
 
-// The headless copy, often: a stacked tab with two panes or more shows one; one just opened (a split, a review) comes
-// to the front. seen: Map tab -> the panes it had last time. Closed tabs leave the list.
+// The headless copy, often: a stacked tab with two panes or more shows one; one just opened (a split, a review) or
+// given the focus comes to the front. seen: Map tab -> the panes it had last time. Closed tabs leave the list.
 export function keepStacks(seen) {
   const map = shared(STACK) ?? {}, tabs = new Set(spaces().flatMap((s) => s.tabs.map((tb) => tb.id)));
   for (const tab of Object.keys(map)) {
@@ -285,9 +285,11 @@ export function keepStacks(seen) {
     const list = tabPanes(tab), known = seen.get(tab);
     seen.set(tab, new Set(list.map((p) => p.pane)));
     if (list.length < 2) continue;
-    const zoomed = list.find((p) => p.zoomed), fresh = known && list.find((p) => !known.has(p.pane));
+    const zoomed = list.find((p) => p.zoomed), fresh = known && list.find((p) => !known.has(p.pane)), focus = list.find((p) => p.focused);
     if (fresh && zoomed?.pane !== fresh.pane) showInStack(fresh.pane);
-    else if (!zoomed) run("pane.zoom", { pane: (list.find((p) => p.focused) ?? list[0]).pane });
+    // Focus went to a pane behind the front one (a click in Needs you, pane.go, an agent picked): it comes forward.
+    else if (focus && zoomed && focus.pane !== zoomed.pane) showInStack(focus.pane);
+    else if (!zoomed) run("pane.zoom", { pane: (focus ?? list[0]).pane });
   }
   if (Object.keys(map).some((tab) => !tabs.has(tab))) setShared(STACK, Object.fromEntries(Object.keys(map).filter((tab) => tabs.has(tab)).map((tab) => [tab, true])));
 }
@@ -382,6 +384,6 @@ export function openWork(view, tab = tabNow()) {
 // The tab row's Changes: shown — close the pane; else open it.
 export function toggleWork(view, tab = tabNow()) {
   const pane = workPane(tab);
-  if (pane && workView(tab) === view) return run("pane.close", { pane: pane.pane });
+  if (pane) return run("pane.close", { pane: pane.pane });
   openWork(view, tab);
 }
