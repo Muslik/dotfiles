@@ -74,11 +74,11 @@ CLONES = [
             ),
             (
                 'const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);',
-                'const panelWidths = buttons.reduce((n, p) => n + 33 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 28 + closer);',
+                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 28 + closer);',
             ),
             (
                 'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
-                'const iconWidths = buttons.length * 32 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0) + 28 + closer;',
+                'const iconWidths = buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0) + 28 + closer;',
             ),
             ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
             ('  syncPanel(space, panel, body, enabled, cx) {',
@@ -116,7 +116,7 @@ CLONES = [
             (
                 '.when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))\n'
                 '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
-                '.children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
+                '.gap(3).children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
                 '          p.id === "agents" ? urgent && div().size(7).rounded(4).bg(t.blocked) : p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))\n'
                 '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-wide", svg(`mods/panels/${isWide() ? "narrow" : "widen"}.svg`).size(14), isWide() ? "Back to its width" : "Widen the sidebar", () => toggleWide(rowWidth))))\n'
                 '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-close", svg("mods/workspace-chrome/x.svg").size(14), "Close the sidebar", () => closeSide())))',
