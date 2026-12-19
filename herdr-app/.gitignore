@@ -15,7 +15,7 @@ gpui-kit.d.ts
 jsconfig.json
 data/
 frame/
-icons/
+/icons/
 telemetry
 update-notes*
 installed.json
