@@ -3,6 +3,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared } from "herdr";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./space-icons.js";
 import { ui, icon } from "./ui.js";
+import { toggleOverlay, overlayClosed } from "./toggle.js";
 import { readJson, updateJson, methodsOf, defaultMethodId, normalized, METHOD_FIELDS, EFFORTS, PERMISSIONS, REVIEWERS, agentPrefs, shellWords, shellLine, patternError } from "./workbench-config.js";
 
 import { panelList } from "./panels.js";
@@ -40,6 +41,7 @@ export default class Workbench extends View {
     if (props()?.view === "space-icon") return this.initIcon(cx);
     if (props()?.usage || props()?.view === "usage") return this.initUsage(cx);
     if (props()?.watch) return this.initWatch(cx);
+    if (props()?.gear) return (this.gear = true);
     this.section = props()?.section ?? "worktrees";
     this.handle = cx.focus_handle();
     this.saved = null;
@@ -66,7 +68,11 @@ export default class Workbench extends View {
     cx.spawn(async (cx) => { for (;;) { const command = await nextCommand(); this.keys?.onCommand(command, this.panels.value(), cx); } });
   }
 
-  async close() { if (this.keys?.recording) await clearRecording(); }
+  async close() {
+    if (this.usageMode === "detail") overlayClosed("usage");
+    else if (props()?.overlay && !this.iconSpace) overlayClosed("settings");
+    if (this.keys?.recording) await clearRecording();
+  }
 
   select(id) {
     this.selected = id;
@@ -80,6 +86,7 @@ export default class Workbench extends View {
     this.t = t;
     this.k = ui(t, settings().font ?? "JetBrains Mono");
     if (this.watching) return div();
+    if (this.gear) return this.gearButton(t);
     if (this.iconSpace) return this.iconView(t);
     if (this.usageMode) return this.usageMode === "bar" ? this.usageBar(t) : this.usageDetail(t);
     return h_flex().id("workbench").size_full().track_focus(this.handle).bg(t.background).text_color(t.foreground).text_size(12.5)
@@ -339,28 +346,37 @@ export default class Workbench extends View {
 
   usageBar(t) {
     const shown = this.shownUsage();
-    return h_flex().id("usage-bar").size_full().px(12).gap(10).items_center().bg(t.background).text_size(11.5).text_color(t.muted)
-      .border_t(1).border_color(t.border).cursor_pointer()
-      .on_click(() => openOverlay({ mod: "workbench", kind: "popup", width: 400, height: 90 + shown.length * 64, props: { view: "usage" } }))
-      .children(shown.map(([key, , iconFile]) => {
-        const ws = this.usage[key].windows.map(windowState);
-        return h_flex().gap(6).items_center().flex_none()
-          .child(image(iconFile).size(13))
-          .child(this.bar(t, ws[0].left))
-          .child(div().child(ws.map((w) => `${w.left}%${w.resetIn ? ` ${w.resetIn}` : ""}`).join(" · ")));
-      }))
-      .child(div().flex_1())
+    return h_flex().id("usage-bar").size_full().px(12).items_center().bg(t.background).text_size(11.5).text_color(t.muted)
+      .border_t(1).border_color(t.border)
+      .when(shown.length > 0, (el) => el.child(h_flex().id("usage-open").h(20).px(4).mx(-4).gap(10).items_center().rounded(5).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down("left", (e) => { this.usageAnchor = e.bounds ?? null; })
+        .on_click(() => {
+          const height = 90 + shown.length * 64, a = this.usageAnchor;
+          const at = a ? { x: Math.max(8, a.x - 4), y: Math.max(8, a.y + a.height / 2 - 13 - height - 4) } : "pointer";
+          toggleOverlay("usage", { mod: "workbench", kind: "popup", width: 400, height, at, props: { view: "usage", height } });
+        })
+        .children(shown.map(([key, , iconFile]) => {
+          const ws = this.usage[key].windows.map(windowState);
+          return h_flex().gap(6).items_center().flex_none()
+            .child(image(iconFile).size(13))
+            .child(this.bar(t, ws[0].left))
+            .child(div().child(ws.map((w) => `${w.left}%${w.resetIn ? ` ${w.resetIn}` : ""}`).join(" · ")));
+        }))));
+  }
+
+  gearButton(t) {
+    return h_flex().id("workbench-gear").size_full().items_center().justify_center().bg(t.background).border_t(1).border_color(t.border)
       .child(div().id("workbench-open").size(20).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Workbench settings")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} }); })
+        .on_click(() => toggleOverlay("settings", { mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} }))
         .child(svg("mods/workspace-chrome/settings.svg").size(13)));
   }
 
   usageDetail(t) {
     const shown = this.shownUsage(), k = this.k;
     const ago = (at) => (at ? left(Date.now() - at * 1000) : "?");
-    return v_flex().id("usage-detail").size_full().p(12).gap(10).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("usage-detail").w_full().when(Boolean(props()?.height), (el) => el.h(props().height)).when(!props()?.height, (el) => el.size_full()).p(12).gap(10).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .child(h_flex().items_center().child(div().flex_1().font_semibold().child("Usage"))
         .child(k.iconButton("ud-settings", "gear", "Usage settings", () => { closeOverlay(props()?.overlay); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "usage" } }); })))
       .children(shown.length ? shown.map(([key, name, iconFile]) => {
