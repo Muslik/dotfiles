@@ -1,0 +1,1047 @@
+import { div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
+import { theme, settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
+import { DiffReview, fileTree, icon, hash, IMAGE } from "./review-core.js";
+import { checkoutOf, keyOf } from "./worktrees-git.js";
+import { readJson, updateJson } from "./workbench-config.js";
+import { AgentPicker } from "./agent-picker.js";
+import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
+import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer } from "./agent-link.js";
+
+// The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
+// pile up as drafts and go to the agent in one message; its REVIEW: line comes back under each comment.
+// Everything (drafts, sent comments, snapshots, viewed files) is kept per worktree in
+// data/reviews/<hash>-<folder>.json, so a review goes on where it was left.
+
+const GENERAL = "\u0000general";
+const ELSEWHERE = "\u0000elsewhere";
+const isPseudo = (key) => key === GENERAL || key === ELSEWHERE;
+const STATUS = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"] };
+const SEVERITY = { blocker: "ansi1", major: "ansi3", minor: "ansi4", nit: "dim" };
+const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const stateFile = (root) => `data/reviews/${hash(root).toString(16)}-${root.split("/").at(-1).replace(/[^\w.-]+/g, "_")}.json`;
+const firstLine = (text) => (text ?? "").trim().split("\n")[0];
+const IGNORED = /\/(\.git|node_modules)(\/|$)/;
+
+export function ago(ms) {
+  if (!ms) return "";
+  const m = Math.floor((Date.now() - ms) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
+}
+
+// Numbered lines of a file around one, the commented one marked: what the agent gets as context.
+function numbered(text, line, radius = 3) {
+  const lines = (text ?? "").split("\n");
+  const from = Math.max(1, line - radius), to = Math.min(lines.length, line + radius);
+  const out = [];
+  for (let n = from; n <= to; n++) out.push(`${n === line ? ">" : " "}${String(n).padStart(5)}  ${lines[n - 1]}`);
+  return out.join("\n");
+}
+
+export class LocalReview extends DiffReview {
+  constructor(cx, cwd) {
+    super();
+    this.watchScroll(cx);
+    this.cwd = cwd;
+    this.shown = true; // the one in view, of the worktrees looked at
+    this.root = null;
+    this.branch = null;
+    this.repo = null;
+    this.state = null;
+    this.scopes = {};
+    this.wt = null;
+    this.rev = null;
+    this.fates = new Map();
+    this.composer = null;
+    this.editing = new Map();
+    this.confirmRevert = null;
+    this.showResolved = false;
+    this.focusThread = null;
+    this.pendingScroll = false;
+    this.ai = null;
+    this.agentMenu = false;
+    this.agentPick = null;
+    this.waiting = null;
+    this.sending = false;
+    this.wide = true;
+    this.loading = true;
+    this.error = null;
+    this.dirty = false;
+    this.saveChain = Promise.resolve();
+    this.handle = cx.focus_handle();
+    if (checking() || !this.cwd) {
+      this.loading = false;
+      return;
+    }
+    cx.spawn(async (cx) => this.start(cx));
+    this.clock = cx.timer.every(2000, (cx) => this.tick(cx));
+  }
+
+  async start(cx) {
+    const co = await checkoutOf(this.cwd).catch(() => null);
+    if (!co) {
+      this.error = `${this.cwd} is not in a git repository`;
+      this.loading = false;
+      this.redraw(cx);
+      return;
+    }
+    this.root = co.root;
+    this.branch = co.detached ? `detached @${co.detached}` : co.branch;
+    this.repo = co.repo;
+    this.file = stateFile(this.root);
+    await exec("mkdir", ["-p", `${appHome()}/data/reviews`]).catch(() => null);
+    const { data } = await readJson(this.file);
+    this.load(data);
+    await this.reload(cx);
+    this.watch(cx);
+  }
+
+  // Something of it still goes on, or is being written: it stays, also out of view.
+  get busy() { return Boolean(this.composer || this.editing.size || this.waiting || this.sending || this.state?.replyWatch || this.ai?.running || this.start?.open); }
+
+  load(data) {
+    this.state = { root: this.root, scope: null, selected: null, viewed: {}, nextN: 1, comments: [], suggestions: [], snapshots: [], collapsed: [], replyWatch: null, ...data };
+    this.collapsed = new Set(this.state.collapsed);
+    this.selected = this.state.selected;
+  }
+
+  save() {
+    if (!this.state || this.closed) return this.saveChain; // another object may have the file by now
+    this.state.selected = this.selected;
+    this.state.collapsed = [...this.collapsed];
+    const snapshot = JSON.parse(JSON.stringify(this.state));
+    this.saveChain = this.saveChain.then(() => updateJson(this.file, () => snapshot)).catch((e) => { this.error = `Couldn't save the review: ${String(e?.message ?? e)}`; });
+    return this.saveChain;
+  }
+
+  describe(e) {
+    return String(e?.message ?? e);
+  }
+
+  // File changes mark the review stale; the timer reloads it (git's own writes don't count).
+  watch(cx) {
+    cx.spawn(async () => {
+      while (!this.closed) {
+        this.watching = watchFolder(this.root);
+        const changed = await this.watching.catch(() => null);
+        if (changed === null) {
+          this.unwatched = true;
+          return;
+        }
+        if (changed.some((p) => !IGNORED.test(p))) this.dirty = true;
+      }
+    });
+  }
+
+  tick(cx) {
+    if (!this.state || (!this.shown && !this.waiting && !this.state.replyWatch)) return;
+    const now = Date.now();
+    if ((this.dirty || (this.unwatched && now - (this.lastLoad ?? 0) > 10000)) && !this.reloading && now - (this.lastLoad ?? 0) > 1500) {
+      cx.spawn(async (cx) => this.reload(cx));
+    }
+    if (this.waiting) {
+      const a = this.agent();
+      if (!a) this.waiting = null;
+      else if (takesMessage(a)) {
+        const list = this.state.comments.filter((c) => this.waiting.ids.includes(c.id));
+        this.waiting = null;
+        this.sendComments(list, cx);
+      }
+    }
+    this.pollReplies(cx);
+  }
+
+  liveKey() {
+    return `${Date.now() - (this.startedAt ?? 0) < 20000} ` + this.agentList().map((a) => `${a.address}:${a.status}:${a.title}:${a.pane_name}`).join(" ");
+  }
+
+  scopeLabel(id) {
+    if (id === "since") return "Since last review";
+    if (id === "uncommitted") return "Uncommitted";
+    return `Branch vs ${(this.rev?.base ?? "base").replace(/^origin\//, "")}`;
+  }
+
+  async reload(cx) {
+    if (this.reloading) {
+      this.dirty = true;
+      return;
+    }
+    this.reloading = true;
+    this.dirty = false;
+    try {
+      const [wt, rev] = await Promise.all([worktreeTree(this.root), revisions(this.root)]);
+      const snap = this.state.snapshots[0]?.tree ?? null;
+      const froms = { since: snap && await exists(this.root, snap) ? snap : null, uncommitted: rev.head, branch: rev.mergeBase };
+      const scopes = {};
+      await Promise.all(Object.entries(froms).map(async ([id, from]) => {
+        scopes[id] = { from, files: !from ? null : from === wt ? [] : await changedFiles(this.root, from, wt) };
+      }));
+      const changed = wt !== this.wt || scopes[this.state.scope]?.from !== this.scopes[this.state.scope]?.from;
+      this.wt = wt;
+      this.rev = rev;
+      this.scopes = scopes;
+      if (!this.state.scope || !scopes[this.state.scope]?.files) this.state.scope = this.defaultScope();
+      this.applyScope(changed);
+      this.ensureDiff(this.selected, cx);
+      this.loading = false;
+      this.redraw(cx);
+      await this.updateFates();
+    } catch (e) {
+      this.error = this.describe(e);
+    }
+    this.loading = false;
+    this.reloading = false;
+    this.lastLoad = Date.now();
+    this.redraw(cx);
+  }
+
+  defaultScope() {
+    const has = (id) => this.scopes[id]?.files?.length;
+    return has("since") ? "since" : has("uncommitted") ? "uncommitted" : this.scopes.branch?.files ? "branch" : "uncommitted";
+  }
+
+  applyScope(force) {
+    if (force) {
+      this.gen++;
+      this.diffs.clear();
+    }
+    this.files = this.scopes[this.state.scope]?.files ?? [];
+    this.tree = fileTree(this.files);
+    this.treeCache = null;
+    if (!isPseudo(this.selected) && !this.files.some((f) => f.path === this.selected)) this.selected = this.files[0]?.path ?? null;
+  }
+
+  setScope(id, cx) {
+    if (!this.scopes[id]?.files || this.state.scope === id) return;
+    this.state.scope = id;
+    this.applyScope(true);
+    this.ensureDiff(this.selected, cx);
+    this.save();
+    this.redraw(cx);
+  }
+
+  // For each sent comment: where its line is now, and whether the code around it changed since sending.
+  async updateFates() {
+    for (const c of this.state.comments) {
+      if (c.status !== "sent" || !c.path || !c.line || !c.snapshot) continue;
+      const known = this.fates.get(c.id);
+      if (known?.wt === this.wt && known.sentAt === c.sentAt) continue;
+      const m = await mapLine(this.root, c.snapshot, this.wt, c.path, c.line);
+      let fate;
+      if (!m) fate = { line: null, changed: true, gone: true };
+      else if (m.gone) fate = { line: m.line, changed: true, gone: false };
+      else fate = { line: m.line, changed: hash(around(await fileText(this.root, this.wt, c.path), m.line)) !== c.hash, gone: false };
+      this.fates.set(c.id, { ...fate, wt: this.wt, sentAt: c.sentAt });
+    }
+  }
+
+  async fetchDiff(path) {
+    const file = this.files.find((f) => f.path === path);
+    return fileDiff(this.root, this.scopes[this.state.scope].from, this.wt, file);
+  }
+
+  onDiff(path, diff, cx) {
+    if (!diff.binary || !IMAGE.test(path)) return;
+    const file = this.files.find((f) => f.path === path), entry = { before: null, after: null, error: null };
+    this.images.set(path, entry);
+    const sides = [["before", file.type !== "ADD" && this.scopes[this.state.scope].from, file.from ?? path], ["after", file.type !== "DELETE" && this.wt, path]];
+    for (const [side, tree, name] of sides) if (tree) cx.spawn(async (cx) => {
+      try {
+        entry[side] = await imageFile(this.root, tree, name);
+      } catch (e) {
+        entry.error = `Couldn’t read the ${side} image: ${this.describe(e)}`;
+      }
+      this.redraw(cx);
+    });
+  }
+
+  // ---- comments
+
+  comments() {
+    return (this.state?.comments ?? []).filter((c) => this.showResolved || c.status !== "resolved");
+  }
+
+  drafts() {
+    return (this.state?.comments ?? []).filter((c) => c.status === "draft");
+  }
+
+  lineOf(c) {
+    return c.status === "sent" ? this.fates.get(c.id)?.line ?? c.line : c.line;
+  }
+
+  threadsFor(path) {
+    const list = this.comments().filter((c) => c.path === path).map((c) => {
+      const old = c.status === "draft" && c.oldLine;
+      const line = old ? c.oldLine : this.lineOf(c);
+      return { id: c.id, line, fileType: old ? "FROM" : "TO", orphaned: line == null, comment: c };
+    });
+    for (const s of this.state.suggestions) if (s.path === path) list.push({ id: s.id, line: s.line, fileType: "TO", orphaned: s.line == null, suggestion: s });
+    return list;
+  }
+
+  generalComments() {
+    return this.comments().filter((c) => !c.path);
+  }
+
+  // Comments and suggestions on files this scope doesn't show (fixed back to the base, or another scope's).
+  elsewhere() {
+    const shown = new Set((this.files ?? []).map((f) => f.path));
+    return [...this.comments().filter((c) => c.path && !shown.has(c.path)).map((c) => ({ id: c.id, path: c.path, line: this.lineOf(c), comment: c })),
+      ...(this.state?.suggestions ?? []).filter((s) => s.path && !shown.has(s.path)).map((s) => ({ id: s.id, path: s.path, line: s.line, suggestion: s }))];
+  }
+
+  // The anchor of a diff line: its new-side line (a removed line takes its neighbour's), the old line
+  // when removed, and the diff rows around it as the agent's context.
+  anchorFor(key, l) {
+    const m = /^h(\d+)l(\d+)$/.exec(key);
+    const hi = Number(m?.[1]), li = Number(m?.[2]);
+    const lines = this.diffs.get(this.selected)?.diff?.hunks[hi]?.lines ?? [];
+    let line = l.destination;
+    if (l.type === "REMOVED") {
+      const next = lines.slice(li).find((x) => x.destination != null) ?? lines.slice(0, li).reverse().find((x) => x.destination != null);
+      line = next?.destination ?? null;
+    }
+    const from = Math.max(0, li - 3);
+    const snippet = lines.slice(from, li + 4).map((x, i) => `${from + i === li ? ">" : " "}${String(x.destination ?? x.source).padStart(5)} ${x.type === "ADDED" ? "+" : x.type === "REMOVED" ? "-" : " "} ${x.text}`).join("\n");
+    return { path: this.selected, line, oldLine: l.type === "REMOVED" ? l.source : null, snippet };
+  }
+
+  openComposer(key, l, cx, extra = {}) {
+    if (this.composer?.key === key && this.composer.anchor.path === (l ? this.selected : null) && !extra.reply) return;
+    this.composer?.state.release();
+    const state = TextareaState.new({ placeholder: "Comment for the agent…  ⌘↵ adds a draft" });
+    state.set_auto_grow(3, 12);
+    state.on("submit", (_e, cx) => this.submitComposer(false, cx));
+    state.focus();
+    const anchor = extra.anchor ?? (l ? this.anchorFor(key, l) : { path: null, line: null, oldLine: null, snippet: null });
+    this.composer = { key, anchor, state, kind: extra.kind ?? "fix", parent: extra.parent ?? null, afterThread: extra.afterThread ?? null };
+    this.redraw(cx);
+  }
+
+  closeComposer(cx) {
+    this.composer?.state.release();
+    this.composer = null;
+    this.redraw(cx);
+  }
+
+  submitComposer(sendNow, cx) {
+    const c = this.composer;
+    const text = c?.state.value().trim();
+    if (!text) return;
+    const comment = { id: newId("c"), n: null, status: "draft", kind: c.kind, ...c.anchor, text, parent: c.parent, created: Date.now(), sends: 0, reply: null };
+    this.state.comments.push(comment);
+    this.closeComposer(cx);
+    this.save();
+    if (sendNow) this.sendComments([comment], cx);
+  }
+
+  startEdit(c, cx) {
+    if (this.editing.has(c.id)) return;
+    const state = TextareaState.new({ value: c.text });
+    state.set_auto_grow(2, 12);
+    state.on("submit", (_e, cx) => this.saveEdit(c, cx));
+    state.focus();
+    this.editing.set(c.id, state);
+    this.redraw(cx);
+  }
+
+  cancelEdit(c, cx) {
+    this.editing.get(c.id)?.release();
+    this.editing.delete(c.id);
+    this.redraw(cx);
+  }
+
+  saveEdit(c, cx) {
+    const text = this.editing.get(c.id)?.value().trim();
+    if (!text) return;
+    c.text = text;
+    this.cancelEdit(c, cx);
+    this.save();
+  }
+
+  change(c, patch, cx) {
+    Object.assign(c, patch);
+    this.save();
+    this.redraw(cx);
+  }
+
+  remove(c, cx) {
+    this.state.comments = this.state.comments.filter((x) => x !== c);
+    this.save();
+    this.redraw(cx);
+  }
+
+  // An answered question goes on: another question on the same line, or the same thing as a fix.
+  replyTo(c, cx) {
+    this.openComposer(`reply-${c.id}`, null, cx, { reply: true, kind: "ask", parent: c.n, afterThread: c.id, anchor: { path: c.path, line: this.lineOf(c), oldLine: null, snippet: c.snippet } });
+  }
+
+  turnIntoFix(c, cx) {
+    this.state.comments.push({ id: newId("c"), n: null, status: "draft", kind: "fix", path: c.path, line: this.lineOf(c), oldLine: null, snippet: c.snippet,
+      text: c.text, parent: c.n, created: Date.now(), sends: 0, reply: null });
+    c.status = "resolved";
+    this.save();
+    this.redraw(cx);
+  }
+
+  // ---- the agent
+
+  agentList() {
+    return this.root ? agentsIn(this.root) : [];
+  }
+
+  agent() {
+    const list = this.agentList();
+    return list.find((a) => a.address === this.agentPick) ?? list[0] ?? null;
+  }
+
+  // One message with these comments; they become "sent" with the tree they were sent against.
+  sendComments(list, cx) {
+    if (!list.length || this.sending) return;
+    const agent = this.agent();
+    if (!agent) {
+      this.error = "No agent works in this worktree";
+      this.redraw(cx);
+      return;
+    }
+    if (!takesMessage(agent)) {
+      this.waiting = { ids: [...new Set([...(this.waiting?.ids ?? []), ...list.map((c) => c.id)])] };
+      this.redraw(cx);
+      return;
+    }
+    this.deliver(list, cx, async () => {
+      // Still waiting for an earlier answer: one that is on the screen but not read yet stays new.
+      const w = this.state.replyWatch;
+      const before = w?.terminal === agent.address ? w.before : lastReviewBlock((await readScreen(agent.address)) ?? "");
+      await send(agent.address, message(list, this.branch));
+      return { terminal: agent.address, before };
+    });
+  }
+
+  // Numbers the comments, refreshes the lines of resent ones, hands them over and marks them sent.
+  // handOver returns who answers: { terminal, before } or, for an agent just started, { terminal: null, known }.
+  deliver(list, cx, handOver) {
+    this.sending = true;
+    this.waiting = null;
+    this.redraw(cx);
+    cx.spawn(async (cx) => {
+      try {
+        const tree = await worktreeTree(this.root);
+        for (const c of list) {
+          if (c.n == null) c.n = this.state.nextN++;
+          if (c.status === "sent" && c.path) {
+            const fate = this.fates.get(c.id);
+            if (fate?.line) {
+              c.line = fate.line;
+              c.snippet = numbered(await fileText(this.root, tree, c.path), c.line);
+            }
+          }
+        }
+        const to = await handOver();
+        const at = Date.now();
+        for (const c of list) {
+          c.hash = c.path && c.line ? hash(around(await fileText(this.root, tree, c.path), c.line)) : null;
+          Object.assign(c, { status: "sent", sentAt: at, snapshot: tree, sends: (c.sends ?? 0) + 1, terminal: to.terminal, reply: null });
+        }
+        this.state.snapshots = [{ tree, at }, ...this.state.snapshots].slice(0, 20);
+        this.state.replyWatch = { ...to, at };
+        await this.save();
+      } catch (e) {
+        this.error = `Couldn't send: ${this.describe(e)}`;
+      }
+      this.sending = false;
+      this.redraw(cx);
+      await this.reload(cx);
+    });
+  }
+
+  // ---- starting an agent here, with the drafts as its first message
+
+  toggleStart(cx) {
+    const open = !this.start?.open;
+    this.start = { ...(this.start ?? {}), open, error: null };
+    if (open) this.start.picker = new AgentPicker(cx, { allowCommand: false, agentsOnly: true, sessions: pastSessions(this.root), cwd: this.root });
+    if (this.ai) this.ai.open = false;
+    this.redraw(cx);
+  }
+
+  startAgent(cx) {
+    const list = this.drafts(), picker = this.start.picker;
+    if (!picker.agent()) {
+      this.start.error = "Pick an agent";
+      this.redraw(cx);
+      return;
+    }
+    const open = (argv) => run("tab.new", { space: focused()?.space, name: keyOf(this.branch) || this.branch, folder: this.root, argv, focus: !list.length });
+    this.start.open = false;
+    this.startedAt = Date.now();
+    if (!list.length) {
+      open(picker.argv());
+      this.redraw(cx);
+      return;
+    }
+    const known = agents().map((a) => a.address);
+    // A continued session may remember paths of another checkout.
+    const here = picker.session ? `Работай в этой папке, в истории сессии могла быть другая: ${this.root}\n\n` : "";
+    // In its arguments, not typed: a new folder's first screen may be the agent's trust question.
+    this.deliver(list, cx, async () => {
+      open(picker.argv(here + message(list, this.branch)));
+      return { terminal: null, known, before: null };
+    });
+  }
+
+  // Sent, not answered yet, and the watched agent has it (several messages can be on their way).
+  awaits(c) {
+    const w = this.state.replyWatch;
+    return Boolean(w) && !c.reply && (c.sentAt === w.at || (Boolean(w.terminal) && c.terminal === w.terminal && Date.now() - c.sentAt < 6 * 3600 * 1000));
+  }
+
+  // The agent's REVIEW: line, read from its screen. While it works the line may still be being
+  // written: then it counts once two reads agree.
+  pollReplies(cx) {
+    const w = this.state.replyWatch;
+    if (!w || this.polling) return;
+    const awaiting = this.state.comments.filter((c) => this.awaits(c));
+    if (!awaiting.length || Date.now() - w.at > 6 * 3600 * 1000) {
+      this.state.replyWatch = null;
+      this.save();
+      return;
+    }
+    if (!w.terminal) {
+      w.terminal = this.agentList().find((x) => !w.known.includes(x.address))?.address ?? null;
+      if (!w.terminal) return;
+      for (const c of awaiting) c.terminal = w.terminal;
+      this.save();
+    }
+    const a = this.agentList().find((x) => x.address === w.terminal);
+    const busy = a && BUSY.has(a.status);
+    if (!a || a.status === "blocked" || (busy && Date.now() - (this.polledAt ?? 0) < 3000)) return;
+    this.polledAt = Date.now();
+    this.polling = true;
+    cx.spawn(async (cx) => {
+      const block = lastReviewBlock((await readScreen(w.terminal)) ?? "");
+      this.polling = false;
+      if (!block || block === w.before) return;
+      const settled = !busy || block === this.lastBlock;
+      this.lastBlock = block;
+      if (!settled) return;
+      const replies = parseReview(block);
+      let got = false;
+      for (const c of awaiting) {
+        const r = replies[String(c.n)];
+        if (!r) continue;
+        c.reply = { ...r, at: Date.now() };
+        got = true;
+      }
+      w.before = block;
+      if (got) {
+        this.save();
+        this.redraw(cx);
+      }
+    });
+  }
+
+  // ---- files
+
+  isViewed(f) {
+    return this.state.viewed[f.path] === f.blob;
+  }
+
+  toggleViewed(f, cx) {
+    if (this.isViewed(f)) delete this.state.viewed[f.path];
+    else this.state.viewed[f.path] = f.blob;
+    this.save();
+    this.redraw(cx);
+  }
+
+  revert(f, cx) {
+    if (this.confirmRevert !== f.path) {
+      this.confirmRevert = f.path;
+      this.redraw(cx);
+      return;
+    }
+    this.confirmRevert = null;
+    const base = this.scopes[this.state.scope]?.from;
+    cx.spawn(async (cx) => {
+      try {
+        await revertFile(this.root, base, f);
+        delete this.state.viewed[f.path];
+        await this.reload(cx);
+      } catch (e) {
+        this.error = `Revert failed: ${this.describe(e)}`;
+        this.redraw(cx);
+      }
+    });
+  }
+
+  jump(path, id, cx) {
+    this.selected = !path ? GENERAL : (this.files ?? []).some((f) => f.path === path) ? path : ELSEWHERE;
+    this.ensureDiff(this.selected, cx);
+    this.focusThread = id;
+    this.pendingScroll = true;
+    this.redraw(cx);
+  }
+
+  // ---- AI pre-review
+
+  toggleAi(cx) {
+    if (this.ai?.open) {
+      this.ai.open = false;
+    } else {
+      this.ai = { ...(this.ai ?? {}), open: true, error: null };
+      this.ai.picker ??= new AgentPicker(cx, { reviewer: true, placeholder: "What to look at (optional)" });
+      if (this.start) this.start.open = false;
+    }
+    this.redraw(cx);
+  }
+
+  runAi(cx) {
+    const argv = this.ai.picker.argv();
+    if (!argv || argv.error) {
+      this.ai.error = "Pick Claude or Codex";
+      this.redraw(cx);
+      return;
+    }
+    const scope = this.scopes[this.state.scope];
+    if (!scope?.from || !scope.files?.length) {
+      this.ai.error = "Nothing to review in this scope";
+      this.redraw(cx);
+      return;
+    }
+    Object.assign(this.ai, { open: false, running: true, error: null, note: null, who: this.ai.picker.summary() });
+    this.redraw(cx);
+    const label = this.scopeLabel(this.state.scope), wt = this.wt, focus = this.ai.picker.prompt.value().trim();
+    cx.spawn(async (cx) => {
+      try {
+        const [rules, diff] = await Promise.all([projectRules(this.root), wholeDiff(this.root, scope.from, wt)]);
+        const list = await runReviewer(this.root, argv, reviewPrompt({ root: this.root, scope: label.toLowerCase(), rules, diff, focus }));
+        const known = new Set(scope.files.map((f) => f.path));
+        this.state.suggestions.push(...list.map((s) => (s.path && known.has(s.path) ? { ...s, id: newId("s") }
+          : { ...s, id: newId("s"), path: null, line: null, text: s.path ? `${s.path}${s.line ? `:${s.line}` : ""} — ${s.text}` : s.text })));
+        this.ai.note = list.length ? `${list.length} suggestion${list.length > 1 ? "s" : ""}` : "Nothing found";
+        this.save();
+      } catch (e) {
+        this.ai.error = `AI review failed: ${this.describe(e)}`;
+      }
+      this.ai.running = false;
+      this.redraw(cx);
+    });
+  }
+
+  accept(s, cx) {
+    this.state.suggestions = this.state.suggestions.filter((x) => x !== s);
+    const comment = { id: newId("c"), n: null, status: "draft", kind: s.kind, path: s.path, line: s.line, oldLine: null, snippet: null, text: s.text, parent: null, created: Date.now(), sends: 0, reply: null };
+    this.state.comments.push(comment);
+    this.redraw(cx);
+    cx.spawn(async (cx) => {
+      if (s.path && s.line) comment.snippet = numbered(await fileText(this.root, this.wt, s.path), s.line);
+      this.save();
+      this.redraw(cx);
+    });
+  }
+
+  dismiss(s, cx) {
+    this.state.suggestions = this.state.suggestions.filter((x) => x !== s);
+    this.save();
+    this.redraw(cx);
+  }
+
+  async close() {
+    const saved = this.save();
+    this.closed = true;
+    for (const task of [this.clock, this.drawClock, this.watching]) task?.cancel();
+    await saved;
+  }
+
+  // ---- render
+
+  render(cx) {
+    const t = theme();
+    this.t = t;
+    this.mono = settings().font ?? "JetBrains Mono";
+    if (this.state) this.ensureDiff(this.selected, cx);
+    const stop = (_e, cx) => cx.stop_propagation();
+    return v_flex().id("wt-review").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
+      .on_size_change((size, cx) => {
+        const width = size.width / (settings().zoom ?? 1), wide = width >= 1100, narrow = width < 700;
+        if (wide !== this.wide || narrow !== this.narrow) {
+          this.wide = wide;
+          this.narrow = narrow;
+          this.redraw(cx);
+        }
+      })
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        if (this.composer) this.closeComposer(cx);
+        else if (this.ai?.open || this.start?.open || this.agentMenu) { this.agentMenu = false; if (this.ai) this.ai.open = false; if (this.start) this.start.open = false; this.redraw(cx); }
+        else return;
+        cx.stop_propagation();
+      })
+      .child(this.topBar(t))
+      .when(Boolean(this.error), (el) => el.child(this.errorBar(t)))
+      .child(!this.state
+        ? div().p(16).text_color(t.dim).child(this.loading ? "Loading…" : this.cwd ? "" : "No folder to review")
+        : h_flex().id("wr-body").flex_1().min_h(0).on_mouse_down("left", stop)
+          .when(Boolean(this.narrow), (el) => el.child(v_flex().size_full().min_w(0)
+            .child(h_flex().w_full().h("32%").flex_none().overflow_hidden().child(this.treePart(t, "100%")))
+            .child(div().h(1).w_full().flex_none().bg(t.border))
+            .child(h_flex().w_full().flex_1().min_h(0).child(this.diffPart(t, cx)))))
+          .when(!this.narrow, (el) => el.child(this.treePart(t, this.wide ? 260 : 210)).child(div().w(1).h_full().bg(t.border)).child(this.diffPart(t, cx)))
+          .when(this.wide, (el) => el.child(div().w(1).h_full().bg(t.border)).child(this.sidePanel(t))))
+      .when(Boolean(this.ai?.open), (el) => el.relative().child(this.aiPanel(t)))
+      .when(Boolean(this.start?.open), (el) => el.relative().child(this.startPanel(t)))
+      .when(this.agentMenu, (el) => el.relative().child(this.agentMenuView(t)));
+  }
+
+  tag(t, text, color, tint) {
+    return div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5)
+      .when(Boolean(tint), (el) => el.bg(`${tint}24`)).when(!tint, (el) => el.border_1().border_color(t.input))
+      .text_color(color ?? t.muted).child(text);
+  }
+
+  sendButton(t) {
+    const agent = this.agent(), list = this.agentList(), drafts = this.drafts().length;
+    const who = agent ? `${appName(agent.app)}${keyOf(this.branch) ? ` · ${keyOf(this.branch)}` : ""}` : "";
+    const base = h_flex().id("wr-send").h(28).px(11).gap(6).items_center().rounded(7).text_size(12).flex_none()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+    const mark = agent?.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(13) : image(agent.program.icon).size(13)) : null;
+    let button;
+    const starting = !agent && Date.now() - (this.startedAt ?? 0) < 20000;
+    if (!agent && !this.sending) {
+      button = starting ? base.bg(t.raised).text_color(t.muted).child("Starting the agent…")
+        : base.cursor_pointer().tooltip("No agent works in this worktree")
+          .map((el) => drafts ? el.bg(t.solid).text_color(t.solid_foreground).font_medium().hover((s) => s.opacity(0.9)) : el.bg(t.raised).border_1().border_color(t.input).hover((s) => s.bg(t.hover)))
+          .on_click((_e, cx) => this.toggleStart(cx))
+          .child(svg(icon("play")).size(11)).child(drafts ? `Start agent with ${drafts} comment${drafts > 1 ? "s" : ""}` : "Start agent");
+    } else if (this.sending) button = base.bg(t.raised).text_color(t.muted).child("Sending…");
+    else if (this.waiting) {
+      button = base.cursor_pointer().bg(t.raised).border_1().border_color(t.input).text_color(t.muted)
+        .tooltip(agent.status === "blocked" ? "The agent asks you something in its terminal: sends once you answer. Click to cancel." : "Sends when the agent is free. Click to cancel.")
+        .on_click((_e, cx) => { this.waiting = null; this.redraw(cx); })
+        .child(div().child("◐").frames(["◐", "◓", "◑", "◒"], 160)).child(agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`);
+    } else if (!drafts) button = base.bg(t.raised).border_1().border_color(t.input).text_color(t.dim).when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who}`);
+    else {
+      button = base.cursor_pointer().bg(t.solid).text_color(t.solid_foreground).font_medium().hover((s) => s.opacity(0.9))
+        .tooltip(!takesMessage(agent) ? "Sends when the agent is free" : agent.status === "working" ? "One message with every draft. The agent works now and takes it as its next message" : "One message with every draft")
+        .on_click((_e, cx) => this.sendComments(this.drafts(), cx))
+        .when(Boolean(mark), (el) => el.child(mark)).child(`Send ${drafts} to ${who}`);
+    }
+    return h_flex().gap(2).items_center().child(button)
+      .when(list.length > 1, (el) => el.child(this.iconButton("wr-agents", "down", "Choose the agent", (_e, cx) => { this.agentMenu = !this.agentMenu; this.redraw(cx); })));
+  }
+
+  topBar(t) {
+    const scope = this.state?.scope;
+    const seg = (id) => {
+      const files = this.scopes[id]?.files;
+      const on = scope === id;
+      return div().id(`wr-scope-${id}`).px(9).py(3).rounded(5).text_size(12).flex_none()
+        .when(on, (el) => el.bg(t.raised).text_color(t.foreground))
+        .when(!on, (el) => el.text_color(files ? t.muted : t.dim))
+        .when(Boolean(files), (el) => el.cursor_pointer().on_click((_e, cx) => this.setScope(id, cx)))
+        .when(!files && id === "since", (el) => el.tooltip("Nothing sent to the agent yet"))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(`${this.scopeLabel(id)} · ${files ? files.length : "—"}`);
+    };
+    const files = this.files ?? [];
+    const viewed = this.state ? files.filter((f) => this.isViewed(f)).length : 0;
+    const drafts = this.drafts().length;
+    const ai = this.ai;
+    return v_flex().flex_none().border_b(1).border_color(t.border)
+      .child(h_flex().h(34).px(12).gap(8).items_center()
+        .child(div().font_semibold().child("Changes"))
+        .child(div().text_color(t.muted).flex_none().child(this.repo ?? ""))
+        .when(Boolean(this.branch), (el) => el.child(h_flex().gap(5).min_w(0).items_center().text_color(t.dim)
+          .child(svg(icon("branch")).size(12).flex_none()).child(div().min_w(0).truncate().font_family(this.mono).text_size(11.5).child(this.branch))))
+        .child(div().flex_1())
+        .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
+          .child(div().child("✦").loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
+        .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`AI: ${ai.note}`)))
+        .when(Boolean(this.state), (el) => el.child(this.textButton("wr-ai", "AI review", "star", (_e, cx) => this.toggleAi(cx), { disabled: Boolean(ai?.running) })))
+        .child(this.iconButton("wr-refresh", "refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx)))))
+      .when(Boolean(this.state), (el) => el.child(h_flex().min_h(38).px(10).py(4).gap(8).items_center().flex_wrap()
+        .child(h_flex().p(2).rounded(7).bg(t.surface).children(["since", "uncommitted", "branch"].map(seg)))
+        .child(div().text_size(12).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`))
+        .child(div().flex_1())
+        .when(drafts > 0, (el) => el.child(this.tag(t, `${drafts} draft${drafts > 1 ? "s" : ""}`, t.ansi3, t.ansi3)))
+        .child(this.sendButton(t))));
+  }
+
+  fileList(t) {
+    if (!this.state) return div();
+    const files = this.files ?? [];
+    const counts = new Map();
+    for (const c of this.comments()) if (c.path) counts.set(c.path, (counts.get(c.path) ?? 0) + 1);
+    for (const s of this.state.suggestions) if (s.path) counts.set(s.path, (counts.get(s.path) ?? 0) + 1);
+    const badge = (n) => n ? h_flex().gap(3).items_center().flex_none().text_size(11).text_color(t.ansi3).child(svg(icon("comment")).size(12)).child(String(n)) : null;
+    const row = (f, i, indent) => {
+      const viewed = this.isViewed(f), b = badge(counts.get(f.path) ?? 0), st = STATUS[f.type];
+      return h_flex().id(`wr-file-${i}`).h(26).pl(indent).pr(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+        .when(this.selected === f.path, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.selected = f.path; this.focusThread = null; this.confirmRevert = null; this.ensureDiff(f.path, cx); this.redraw(cx); })
+        .child(div().id(`wr-viewed-${i}`).size(14).flex_none().rounded(4).border_1().border_color(viewed ? t.accent : t.input).cursor_pointer()
+          .flex().items_center().justify_center().when(viewed, (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background).child(svg(icon("check")).size(10)))
+          .tooltip(viewed ? "Viewed" : "Mark as viewed")
+          .on_click((_e, cx) => { cx.stop_propagation(); this.toggleViewed(f, cx); }))
+        .when(Boolean(st), (el) => el.child(div().flex_none().text_size(11).font_semibold().text_color(t[st[1]]).child(st[0])))
+        .child(div().flex_1().min_w(0).truncate().text_color(viewed ? t.muted : t.foreground).child(f.path.split("/").pop()))
+        .when(Boolean(b), (el) => el.child(b))
+        .child(h_flex().flex_none().gap(4).font_family(this.mono).text_size(11)
+          .when(f.binary, (el) => el.child(div().text_color(t.dim).child("bin")))
+          .when(f.added > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${f.added}`)))
+          .when(f.removed > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${f.removed}`))));
+    };
+    const items = [...this.treeRows(new Set(files.map((f) => f.path)))];
+    const draw = (r) => r.el ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12);
+    if (!files.length) items.push({ key: "x1", el: () => div().p(8).text_color(t.dim).whitespace_normal()
+      .child(this.loading ? "Loading…" : this.state.scope === "since" ? "Nothing changed since the last review" : "No changes") });
+    const general = this.generalComments().length, elsewhere = this.elsewhere().length;
+    if (elsewhere) {
+      items.push({ key: "x2", el: () => div().px(8).pt(12).pb(4).text_size(10.5).text_color(t.dim).child("NOT IN THIS SCOPE") });
+      items.push({ key: "x3", el: () => h_flex().id("wr-elsewhere").h(26).px(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+        .when(this.selected === ELSEWHERE, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.selected = ELSEWHERE; this.redraw(cx); })
+        .child(div().flex_1().min_w(0).truncate().child("Comments on other files")).child(badge(elsewhere)) });
+    }
+    items.push({ key: "x4", el: () => div().px(8).pt(12).pb(4).text_size(10.5).text_color(t.dim).child("GENERAL") });
+    items.push({ key: "x5", el: () => h_flex().id("wr-general").h(26).px(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+      .when(this.selected === GENERAL, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.selected = GENERAL; this.redraw(cx); })
+      .child(div().flex_1().child("General comments")).when(general > 0, (el) => el.child(badge(general))) });
+    return this.scrollBox("wr-files", this.near(this.treeScroll, items, draw), { p: 6, scroll: this.treeScroll }).w(this.wide ? 260 : 210).flex_none();
+  }
+
+  fileHeader(t, file) {
+    const parts = file.path.split("/"), name = parts.pop();
+    const confirm = this.confirmRevert === file.path;
+    const base = this.state.scope === "uncommitted" ? "HEAD" : this.state.scope === "since" ? "the last review" : (this.rev?.base ?? "base").replace(/^origin\//, "");
+    return h_flex().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.background)
+      .child(div().font_medium().flex_none().child(name))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(parts.join("/")))
+      .when(Boolean(file.from && file.from !== file.path), (el) => el.child(div().text_color(t.dim).text_size(11.5).truncate().child(`from ${file.from}`)))
+      .child(this.textButton("wr-viewed", this.isViewed(file) ? "Viewed" : "Mark viewed", this.isViewed(file) ? "check" : null, (_e, cx) => this.toggleViewed(file, cx)))
+      .when(confirm, (el) => el.child(this.textButton("wr-revert-no", "Cancel", null, (_e, cx) => { this.confirmRevert = null; this.redraw(cx); })))
+      .child(this.textButton("wr-revert", confirm ? `Revert to ${base}?` : "↶ Revert file", null, (_e, cx) => this.revert(file, cx))
+        .when(confirm, (el) => el.text_color(t.ansi1)));
+  }
+
+  diffView(t) {
+    this.drawn.delete(this.scroll); // only near() lists need a redraw on scroll
+    this.tops = new Map();
+    if (!this.state) return div();
+    const box = (children) => this.scrollBox("wr-diff", children, { scroll: this.scroll, pb: 40 });
+    const note = (text) => div().p(16).text_color(t.dim).whitespace_normal().child(text);
+    if (this.selected === GENERAL) {
+      const cards = this.generalComments().map((c) => this.commentCard(t, c));
+      const composer = this.composer && !this.composer.anchor.path ? [this.composerCard(t)] : [];
+      return box([h_flex().h(34).px(12).items_center().border_b(1).border_color(t.border).child(div().font_medium().child("General comments")),
+        ...cards, ...composer,
+        ...(composer.length ? [] : [h_flex().mx(12).ml(116).my(8).child(this.textButton("wr-general-add", "General comment", "comment", (_e, cx) => this.openComposer("general", null, cx)))])]);
+    }
+    if (this.selected === ELSEWHERE) {
+      const where = (x) => div().mx(12).ml(116).mt(10).font_family(this.mono).text_size(11.5).text_color(t.muted).child(`${x.path}${x.line ? `:${x.line}` : ""}`);
+      return box([h_flex().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border).child(div().font_medium().child("Comments on other files"))
+        .child(div().text_color(t.dim).child("their files have no changes in this scope")),
+        ...this.elsewhere().flatMap((x) => [where(x), x.suggestion ? this.suggestionCard(t, x.suggestion) : this.commentCard(t, x.comment)])]);
+    }
+    if (!this.selected) return box([note(this.loading ? "Loading…" : "Pick a file")]);
+    const file = this.files.find((f) => f.path === this.selected);
+    if (!file) return box([note("Pick a file")]);
+    const header = this.fileHeader(t, file);
+    const entry = this.diffs.get(this.selected) ?? { loading: true };
+    if (entry.loading) return box([header, note("Loading diff…")]);
+    if (entry.error) return box([header, note(entry.error)]);
+    const diff = { ...entry.diff, threads: this.threadsFor(this.selected) };
+    const card = (th) => th.suggestion ? this.suggestionCard(t, th.suggestion) : this.commentCard(t, th.comment);
+    if (diff.binary && IMAGE.test(file.path)) return box([header, this.imagePreview(t, file.path), ...diff.threads.map(card)]);
+    if (diff.binary || !diff.hunks.length) {
+      return box([header, note(diff.binary ? "Binary file." : file.from && file.from !== file.path ? `Moved from ${file.from}, no content changes.` : "No content changes."),
+        ...diff.threads.map(card)]);
+    }
+    const rows = [{ h: 34, kind: "header" }, ...this.rowsOf(entry, diff.threads)];
+    if (this.composer) {
+      const at = this.composer.afterThread
+        ? rows.findIndex((r) => r.kind === "thread" && r.thread.id === this.composer.afterThread)
+        : this.composer.anchor.path === this.selected ? rows.findIndex((r) => r.kind === "line" && r.key === this.composer.key) : -1;
+      if (at >= 0) rows.splice(at + 1, 0, { kind: "composer", key: "composer" });
+    }
+    const threads = new Map(diff.threads.map((th) => [th.id, th]));
+    const drawn = this.near(this.scroll, rows, (r) => r.kind === "line" ? this.lineRow(t, r) : r.kind === "hunk" ? this.hunkRow(t, r)
+      : r.kind === "header" ? header : r.kind === "composer" ? this.composerCard(t) : card(threads.get(r.thread.id)));
+    if (this.pendingScroll && this.focusThread) {
+      const at = this.children.get(`t${this.focusThread}`);
+      if (at != null) this.scroll.scroll_to_item(at);
+      this.pendingScroll = false;
+    }
+    return box([...drawn, this.plusPart(t)]);
+  }
+
+  cardFrame(t, id, border) {
+    return v_flex().id(id).mx(12).ml(116).my(8).rounded(9).overflow_hidden().font_family(settings().ui_font ?? "Inter")
+      .bg(t.surface).border_1().border_color(border);
+  }
+
+  commentCard(t, c) {
+    const draft = c.status === "draft", sent = c.status === "sent", resolved = c.status === "resolved";
+    const fate = sent ? this.fates.get(c.id) : null;
+    const focused = this.focusThread === c.id;
+    const editing = this.editing.get(c.id);
+    const link = (id, label, onClick) => this.textButton(`wr-${id}-${c.id}`, label, null, onClick);
+    const actions = [];
+    if (draft) {
+      actions.push(link("kind", c.kind === "ask" ? "Make it a fix" : "Make it a question", (_e, cx) => this.change(c, { kind: c.kind === "ask" ? "fix" : "ask" }, cx)));
+      actions.push(link("edit", "Edit", (_e, cx) => this.startEdit(c, cx)));
+      actions.push(link("del", "Delete", (_e, cx) => this.remove(c, cx)));
+      if (this.waiting?.ids.includes(c.id)) actions.push(link("unqueue", "Don’t send", (_e, cx) => {
+        const ids = this.waiting.ids.filter((id) => id !== c.id);
+        this.waiting = ids.length ? { ids } : null;
+        this.redraw(cx);
+      }));
+      else actions.push(link("now", "Send now", (_e, cx) => this.sendComments([c], cx)));
+    } else if (sent) {
+      if (c.kind === "ask" && c.reply) {
+        actions.push(link("reply", "Reply", (_e, cx) => this.replyTo(c, cx)));
+        actions.push(link("tofix", "Turn into fix", (_e, cx) => this.turnIntoFix(c, cx)));
+      }
+      actions.push(link("resolve", "Resolve", (_e, cx) => this.change(c, { status: "resolved" }, cx)));
+      if (c.kind !== "ask") actions.push(link("again", "Send again", (_e, cx) => this.sendComments([c], cx)));
+    } else actions.push(link("reopen", "Reopen", (_e, cx) => this.change(c, { status: c.sentAt ? "sent" : "draft" }, cx)));
+    const reply = c.reply;
+    const verdict = reply && { fixed: ["fixed", t.ansi2], "not fixed": ["not fixed", t.ansi1], answer: ["answer", t.ansi4] }[reply.verdict];
+    return this.cardFrame(t, `wr-card-${c.id}`, focused ? t.accent : draft ? `${t.ansi3}73` : t.input).when(resolved && !focused, (el) => el.opacity(0.7))
+      .child(v_flex().px(12).py(10).gap(6)
+        .child(h_flex().gap(6).items_center().flex_wrap()
+          .child(div().font_semibold().child("you"))
+          .when(c.n != null, (el) => el.child(div().font_family(this.mono).text_size(11).text_color(t.dim).child(`#${c.n}`)))
+          .child(this.tag(t, c.kind === "ask" ? "ask" : "fix", c.kind === "ask" ? t.ansi4 : t.muted))
+          .when(draft, (el) => el.child(this.tag(t, this.waiting?.ids.includes(c.id) ? "waiting to send" : "draft", t.ansi3, t.ansi3)))
+          .when(sent || resolved, (el) => el.child(this.tag(t, resolved ? "resolved" : `sent ${ago(c.sentAt)}`, resolved ? t.ansi2 : t.muted)))
+          .when(Boolean(fate) && c.kind !== "ask", (el) => el.child(this.tag(t, fate.gone ? "file gone" : fate.changed ? "code changed since" : "unchanged", fate.changed ? t.ansi2 : t.ansi3)
+            .tooltip(fate.changed ? "Probably fixed: check it and resolve" : "Probably not fixed: send it again")))
+          .when(c.sends > 1, (el) => el.child(div().text_size(11).text_color(t.dim).child(`sent ${c.sends}×`)))
+          .child(div().flex_1())
+          .when(!editing, (el) => el.children(actions)))
+        .child(editing
+          ? v_flex().gap(6)
+            .child(div().id(`wr-edit-${c.id}`).p(8).rounded(7).border_1().border_color(t.accent).bg(t.background).cursor_text()
+              .child(Textarea.new(editing).w_full().text_size(12.5).text_color(t.foreground)))
+            .child(h_flex().gap(6).justify_end()
+              .child(link("edit-cancel", "Cancel", (_e, cx) => this.cancelEdit(c, cx)))
+              .child(this.textButton(`wr-edit-save-${c.id}`, "Save", "check", (_e, cx) => this.saveEdit(c, cx), { strong: true })))
+          : TextView.markdown(`wr-md-${c.id}`, c.text).selectable(true)))
+      .when(Boolean(reply), (el) => el.child(v_flex().px(12).py(8).gap(4).border_t(1).border_color(t.border).bg(`${t.background}80`)
+        .child(h_flex().gap(6).items_center()
+          .child(svg(icon("agent")).size(13).text_color(t.muted))
+          .child(div().font_semibold().text_color(t.muted).child("agent"))
+          .child(this.tag(t, verdict[0], verdict[1], verdict[1]))
+          .child(div().text_size(11).text_color(t.dim).child(ago(reply.at))))
+        .when(Boolean(reply.text), (el) => el.child(TextView.markdown(`wr-reply-${c.id}`, reply.text).selectable(true)))))
+      .when(sent && this.awaits(c), (el) => el.child(div().px(12).pb(8).text_size(11).text_color(t.dim)
+        .child("Waiting for the agent's REVIEW: line…")));
+  }
+
+  suggestionCard(t, s) {
+    return this.cardFrame(t, `wr-sug-${s.id}`, `${t.accent}66`)
+      .child(v_flex().px(12).py(10).gap(6)
+        .child(h_flex().gap(6).items_center()
+          .child(div().font_semibold().text_color(t.muted).child("✦ AI"))
+          .child(this.tag(t, s.severity, t[SEVERITY[s.severity]] ?? t.muted))
+          .child(this.tag(t, s.kind === "ask" ? "ask" : "fix", t.muted))
+          .child(div().flex_1())
+          .child(this.textButton(`wr-dismiss-${s.id}`, "Dismiss", null, (_e, cx) => this.dismiss(s, cx)))
+          .child(this.textButton(`wr-accept-${s.id}`, "Accept", "check", (_e, cx) => this.accept(s, cx), { strong: true })))
+        .child(TextView.markdown(`wr-sug-md-${s.id}`, s.text).selectable(true)));
+  }
+
+  composerCard(t) {
+    const c = this.composer, busy = this.sending;
+    const kindSeg = (value, label) => div().id(`wr-kind-${value}`).px(8).py(2).rounded(5).cursor_pointer().text_size(11.5)
+      .when(c.kind === value, (el) => el.bg(t.raised).text_color(t.foreground)).when(c.kind !== value, (el) => el.text_color(t.muted))
+      .on_click((_e, cx) => { c.kind = value; this.redraw(cx); }).child(label);
+    const where = c.anchor.path ? `${c.anchor.oldLine ? `removed line ${c.anchor.oldLine}` : `line ${c.anchor.line}`}` : "general";
+    return this.cardFrame(t, "wr-composer", t.accent)
+      .child(div().id("wr-composer-input").m(10).p(8).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
+        .child(Textarea.new(c.state).w_full().text_size(12.5).text_color(t.foreground)))
+      .child(h_flex().px(10).pb(10).gap(6).items_center()
+        .child(h_flex().p(2).rounded(7).bg(t.background).child(kindSeg("fix", "Fix")).child(kindSeg("ask", "Ask")))
+        .child(div().text_size(11.5).text_color(t.dim).child(c.kind === "ask" ? `${where} · the agent answers, code stays` : where))
+        .child(div().flex_1())
+        .child(this.textButton("wr-composer-cancel", "Cancel", null, (_e, cx) => this.closeComposer(cx)))
+        .child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() }))
+        .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true })));
+  }
+
+  sidePanel(t) {
+    const list = (this.state?.comments ?? []).filter((c) => c.status !== "resolved");
+    const resolved = (this.state?.comments ?? []).length - list.length;
+    const order = { draft: 0, sent: 1 };
+    const items = [h_flex().px(4).pb(8).items_center().child(div().flex_1().font_semibold().child("Comments"))
+      .child(this.textButton("wr-side-general", "General", "comment", (_e, cx) => { this.selected = GENERAL; this.openComposer("general", null, cx); }))];
+    for (const c of [...list].sort((a, b) => order[a.status] - order[b.status] || a.created - b.created)) {
+      const fate = c.status === "sent" ? this.fates.get(c.id) : null;
+      const status = c.status === "draft" ? "draft" : `sent${c.reply ? ` · agent: ${c.reply.verdict}` : fate ? ` · ${fate.changed ? "changed since" : "unchanged"}` : ""}`;
+      const line = this.lineOf(c);
+      items.push(v_flex().id(`wr-side-${c.id}`).p(8).mb(6).gap(3).rounded(7).border_1().border_color(t.border).cursor_pointer()
+        .when(c.status !== "draft", (el) => el.opacity(0.75)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.jump(c.path, c.id, cx))
+        .child(div().text_size(11).text_color(t.dim).truncate()
+          .child(`${c.path ? `${c.path.split("/").pop()}${line ? `:${line}` : ""}` : "General"} · ${c.kind === "ask" ? "ask · " : ""}${status}`))
+        .child(div().text_size(12).truncate().child(firstLine(c.text))));
+    }
+    const sugg = this.state?.suggestions ?? [];
+    if (sugg.length) {
+      items.push(div().px(4).pt(6).pb(4).text_size(10.5).text_color(t.dim).child(`AI SUGGESTIONS · ${sugg.length}`));
+      for (const s of sugg) items.push(v_flex().id(`wr-side-${s.id}`).p(8).mb(6).gap(3).rounded(7).border_1().border_color(`${t.accent}55`).cursor_pointer()
+        .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.jump(s.path, s.id, cx))
+        .child(div().text_size(11).text_color(t.dim).truncate().child(`${s.path ? `${s.path.split("/").pop()}${s.line ? `:${s.line}` : ""}` : "General"} · ${s.severity}`))
+        .child(div().text_size(12).truncate().child(firstLine(s.text))));
+    }
+    if (!list.length && !sugg.length) items.push(div().px(4).py(6).text_color(t.dim).whitespace_normal().child("Hover a diff line and press + to comment."));
+    if (resolved) items.push(this.textButton("wr-show-resolved", this.showResolved ? `Hide resolved (${resolved})` : `Show resolved (${resolved})`, null,
+      (_e, cx) => { this.showResolved = !this.showResolved; this.redraw(cx); }));
+    items.push(div().px(4).pt(8).text_size(11).text_color(t.dim).whitespace_normal()
+      .child("The agent gets one message: path:line, the code around it and each comment; questions are marked “answer, don't change code”."));
+    return this.scrollBox("wr-side", items, { p: 10 }).w(280).flex_none();
+  }
+
+  aiPanel(t) {
+    const ai = this.ai;
+    return div().id("wr-ai-layer").on_scroll_wheel((_e, cx) => cx.stop_propagation()).absolute().top(36).right(12).w(440).p(14).rounded(10).bg(t.popover).border_1().border_color(t.input).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(v_flex().gap(12)
+        .child(div().text_size(13.5).font_semibold().child("AI review"))
+        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
+          .child(`A second agent reads ${this.scopeLabel(this.state.scope).toLowerCase()} with the project's AGENTS.md / CLAUDE.md, read-only and without a UI. Its remarks come back as suggestions to accept or dismiss.`))
+        .child(ai.picker.render(t, "wr-ai"))
+        .when(Boolean(ai.error), (el) => el.child(div().text_color(t.ansi1).whitespace_normal().child(ai.error)))
+        .child(h_flex().gap(8).justify_end()
+          .child(this.textButton("wr-ai-cancel", "Cancel", null, (_e, cx) => { ai.open = false; this.redraw(cx); }))
+          .child(this.textButton("wr-ai-run", "Run review", "play", (_e, cx) => this.runAi(cx), { strong: true }))));
+  }
+
+  startPanel(t) {
+    const n = this.drafts().length;
+    return div().id("wr-start-layer").on_scroll_wheel((_e, cx) => cx.stop_propagation()).absolute().top(72).right(12).w(500).p(14).rounded(10).bg(t.popover).border_1().border_color(t.input).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(v_flex().gap(12)
+        .child(div().text_size(13.5).font_semibold().child("Start an agent in this worktree"))
+        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
+          .child(n ? `It opens in a new tab and gets your ${n} comment${n > 1 ? "s" : ""} as its first message.` : "It opens in a new tab. The review finds it by itself."))
+        .child(this.start.picker.render(t, "wr-start"))
+        .when(Boolean(this.start.error), (el) => el.child(div().text_color(t.ansi1).child(this.start.error)))
+        .child(h_flex().gap(8).justify_end()
+          .child(this.textButton("wr-start-cancel", "Cancel", null, (_e, cx) => this.toggleStart(cx)))
+          .child(this.textButton("wr-start-go", n ? `Start with ${n} comment${n > 1 ? "s" : ""}` : "Start", "play", (_e, cx) => this.startAgent(cx), { strong: true }))));
+  }
+
+  agentMenuView(t) {
+    return v_flex().id("wr-agent-menu").on_scroll_wheel((_e, cx) => cx.stop_propagation()).absolute().top(72).right(12).w(300).p(5).rounded(9).bg(t.popover).border_1().border_color(t.input).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .children(this.agentList().map((a, i) => h_flex().id(`wr-agent-${i}`).h(30).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agentPick = a.address; this.agentMenu = false; this.redraw(cx); })
+        .child(div().w(12).text_color(t.accent).child(this.agent()?.address === a.address ? "✓" : ""))
+        .child(div().flex_1().min_w(0).truncate().child(a.pane_name || a.title || appName(a.app)))
+        .child(div().text_size(11).text_color(t.dim).child(`${a.address} · ${a.status}`))));
+  }
+}

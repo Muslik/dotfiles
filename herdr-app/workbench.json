@@ -1,0 +1,65 @@
+{
+  "defaultAgent": "claude",
+  "agents": {
+    "claude": {
+      "permission": "full",
+      "models": [
+        "opus",
+        "fable",
+        "sonnet",
+        "haiku"
+      ]
+    },
+    "codex": {
+      "models": []
+    },
+    "pi": {
+      "models": []
+    },
+    "opencode": {
+      "models": []
+    },
+    "cursor": {
+      "models": []
+    },
+    "amp": {
+      "models": []
+    },
+    "gemini": {
+      "models": []
+    },
+    "grok": {
+      "models": []
+    },
+    "antigravity": {
+      "models": []
+    },
+    "crush": {
+      "models": []
+    },
+    "dsh-tui": {
+      "models": []
+    },
+    "goose": {
+      "models": []
+    },
+    "hermes": {
+      "models": []
+    },
+    "kimi": {
+      "models": []
+    },
+    "kiro": {
+      "models": []
+    },
+    "omp": {
+      "models": []
+    },
+    "pig": {
+      "models": []
+    },
+    "qoder": {
+      "models": []
+    }
+  }
+}

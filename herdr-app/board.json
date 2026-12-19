@@ -1,0 +1,45 @@
+{
+  "defaultView": "sprint-860",
+  "columnsBoard": 860,
+  "agent": "claude",
+  "firstMessage": "Задача {key} — {url}. Прочитай задачу и работай по регламенту AI-агентов (ai-task-artifacts).",
+  "views": [
+    {
+      "id": "my-work",
+      "name": "My work",
+      "source": "jql",
+      "jql": "(assignee = currentUser() OR Reviewer = currentUser() OR \"Test Engineer\" = currentUser()) AND statusCategory != Done ORDER BY updated DESC",
+      "prs": [],
+      "columns": "board",
+      "hide": [
+        "Backlog",
+        "Production"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "In review for me",
+      "source": "jql",
+      "jql": "Reviewer = currentUser() AND statusCategory != Done ORDER BY updated DESC",
+      "prs": [
+        "REVIEWER"
+      ],
+      "columns": "board",
+      "hide": [
+        "Backlog",
+        "Production"
+      ]
+    },
+    {
+      "id": "sprint-860",
+      "name": "Sprint · 860",
+      "source": "board",
+      "board": 860,
+      "quickFilter": 4153,
+      "prs": [],
+      "columns": "board",
+      "hide": [],
+      "jql": ""
+    }
+  ]
+}

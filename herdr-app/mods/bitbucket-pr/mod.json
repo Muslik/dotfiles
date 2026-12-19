@@ -1,0 +1,21 @@
+{
+  "place": "none",
+  "title": "Bitbucket PR",
+  "palette": [
+    {
+      "title": "Review PR changes",
+      "command": "bitbucket-pr.review",
+      "words": "diff threads pull request"
+    },
+    {
+      "title": "Bitbucket PR settings",
+      "command": "bitbucket-pr.settings",
+      "words": "token pull request"
+    },
+    {
+      "title": "Refresh Bitbucket PR",
+      "command": "bitbucket-pr.refresh",
+      "words": "pull request"
+    }
+  ]
+}

@@ -1,0 +1,582 @@
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
+import { spaces, panes, focused, theme, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify } from "herdr";
+import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen } from "./bitbucket.js";
+import { ReviewView } from "./review.js";
+import { BoardView } from "./board.js";
+import { renderMenu, seenMenuChoices, takeMenuChoice } from "./ui.js";
+import { TaskBlock } from "./task.js";
+import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
+import { sideShown } from "./panels.js";
+
+const icon = (name) => `mods/bitbucket-pr/icons/${name}.svg`;
+const INTERVALS = [30, 60, 120, 300];
+// Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
+const KEY = {
+  view: "bitbucket-pr.view",
+  ask: "bitbucket-pr.ask",
+  token: "bitbucket-pr.token-version",
+  settings: "bitbucket-pr.open-settings",
+  goto: "bitbucket-pr.review-goto",
+  config: "bitbucket-pr.config",
+  summary: (space) => `bitbucket-pr.${space}`,
+};
+
+// Shared state, not per-copy storage: the poller and the panel have different props.
+const config = () => ({ server: DEFAULT_SERVER, jira: DEFAULT_JIRA, interval: 60, reviewBot: DEFAULT_SCRIPT, ...(shared(KEY.config) ?? {}) });
+const jiraUrl = (key) => `${config().jira.replace(/\/+$/, "")}/browse/${key}`;
+const saveConfig = (next) => setShared(KEY.config, { ...config(), ...next });
+const setIfChanged = (key, value) => {
+  if (JSON.stringify(shared(key) ?? null) !== JSON.stringify(value ?? null)) setShared(key, value);
+};
+
+// The repo is a terminal's folder: the focused pane's, or — when a mod pane (the review) has focus —
+// the first terminal in the tab. The space's own folder is only a last resort: it is where the space
+// was opened, not necessarily the checkout its terminals work in.
+function location() {
+  const space = spaces().find((s) => s.active), f = focused();
+  const tab = space?.tabs.find((tb) => tb.active)?.id;
+  const pane = (f?.pane && panes().find((p) => p.pane === f.pane && p.cwd)) ?? panes().find((p) => p.tab === tab && p.cwd) ?? null;
+  return { space: space?.id ?? null, on: space?.machine ?? null, branch: pane?.branch ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null };
+}
+// cwd is left out: a cd inside the same checkout needs no refetch.
+const sameRepoView = (a, b) => Boolean(a && b) && a.space === b.space && a.on === b.on && a.branch === b.branch;
+
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+const initials = (name) => name.split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+
+const REVIEW = {
+  APPROVED: { label: "Approved", tone: "ok" },
+  NEEDS_WORK: { label: "Needs work", tone: "warn" },
+  UNAPPROVED: { label: "Not reviewed", tone: null },
+};
+const BUILD = {
+  SUCCESSFUL: { label: "Passed", tone: "ok", icon: "check" },
+  FAILED: { label: "Failed", tone: "bad", icon: "x" },
+  INPROGRESS: { label: "Running", tone: "warn", icon: "spin" },
+};
+
+export function avatar(t, name, tone, tones, size = 22) {
+  const palette = [t.ansi6, t.ansi3, t.ansi5, t.ansi4, t.ansi2];
+  return div().size(size).flex_none().relative().rounded_full().flex().items_center().justify_center()
+    .bg(palette[hash(name) % palette.length]).text_color(t.background).text_size(Math.round(size * 0.45)).font_semibold()
+    .child(initials(name))
+    .when(Boolean(tone), (el) => el.child(div().absolute().right(-3).bottom(-3).size(11).rounded_full().border_2().border_color(t.background).bg(tones[tone])));
+}
+
+// The review opens as a window over the workspace, one per tab (its key): minimizing closes it and
+// leaves the tab as it was; opening it again restores the file and filters it showed.
+function openReview(pr, target) {
+  const tab = spaces().find((s) => s.active)?.tabs.find((tb) => tb.active)?.id;
+  const meta = { ref: pr.ref, url: pr.url, title: pr.title, from: pr.from, to: pr.to, id: pr.id };
+  setShared(`${KEY.goto}.${tab}`, { ref: pr.ref, meta, path: target?.path ?? null, comment: target?.id ?? null, at: Date.now() });
+  openOverlay({ mod: "bitbucket-pr", kind: "window", key: `bitbucket-pr-review-${tab}`, width: 0.94, height: 0.92,
+    props: { view: "review", pr: { ...meta, tab } } });
+}
+
+// Headless copy: in the layout from the start, so the tab button is live before the panel is ever opened.
+class Poller {
+  constructor(cx) {
+    this.loc = null;
+    this.cache = new Map();
+    this.gen = 0;
+    this.lastPoll = 0;
+    this.token = null;
+    this.ask = shared(KEY.ask);
+    this.tokenVersion = shared(KEY.token);
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "refresh") this.refresh(cx);
+        if (command === "review") {
+          const pr = shared(KEY.view)?.result?.pr;
+          if (pr?.ref) openReview(pr, null);
+        }
+        if (command === "settings") {
+          run("layout.select", { stack: "panel-body", child: "pr" });
+          run("layout.show", { id: "panel" });
+          setShared(KEY.settings, Date.now());
+        }
+      }
+    });
+    cx.timer.every(5000, (cx) => {
+      if (window()?.visible === false) return;
+      if (Date.now() - this.lastPoll >= config().interval * 1000) this.refresh(cx);
+      else this.check(cx);
+    });
+  }
+
+  check(cx) {
+    if (shared(KEY.token) !== this.tokenVersion) {
+      this.tokenVersion = shared(KEY.token);
+      this.token = null;
+      this.refresh(cx);
+    } else if (shared(KEY.ask) !== this.ask) {
+      this.ask = shared(KEY.ask);
+      this.refresh(cx);
+    } else if (!sameRepoView(location(), this.loc)) {
+      this.refresh(cx);
+    }
+  }
+
+  refresh(cx) {
+    const loc = location(), gen = ++this.gen, cacheKey = `${loc.space}|${loc.on}|${loc.branch}`;
+    // Show what this space had last time while it refreshes: only the header spinner says it is loading.
+    const keep = this.cache.get(cacheKey) ?? null;
+    this.loc = loc;
+    this.lastPoll = Date.now();
+    setShared(KEY.view, { loading: true, result: keep });
+    cx.spawn(async () => {
+      let result;
+      try {
+        const { server } = config();
+        if (!this.token) this.token = await readToken(server);
+        if (!this.token) result = { kind: "disconnected" };
+        else if (!loc.cwd) result = { kind: "no-folder" };
+        else result = await loadPullRequest({ server, token: this.token, cwd: loc.cwd, on: loc.on, branch: loc.branch });
+      } catch (e) {
+        result = { kind: "error", message: String(e?.message ?? e) };
+      }
+      if (gen !== this.gen) return;
+      if (result.kind === "error" && keep?.kind === "pr") result = keep;
+      this.cache.set(cacheKey, result);
+      setShared(KEY.view, { loading: false, result });
+      if (loc.space && result.kind !== "error") {
+        const bb = !["not-bitbucket", "no-folder"].includes(result.kind);
+        setIfChanged(KEY.summary(loc.space), result.kind === "pr"
+          ? { bb, id: result.pr.id, tone: result.pr.tone, open: result.pr.open, drafts: result.pr.drafts || 0 }
+          : { bb });
+      }
+    });
+  }
+}
+
+export default class BitbucketPr extends View {
+  init(_props, cx) {
+    if (props()?.view === "menu") {
+      this.menu = true;
+      return;
+    }
+    if (props()?.view === "review") {
+      this.review = new ReviewView(cx, { key: KEY, config, ago }).mount(cx);
+      return;
+    }
+    if (props()?.view === "board") {
+      this.boardView = new BoardView(cx, { key: KEY, config, ago, openReview: (p) => openReview({ ref: p.ref, url: p.url, title: p.title, from: p.branch, to: p.to, id: p.id }, null) });
+      return;
+    }
+    this.headless = props()?.headless === true;
+    if (this.headless) {
+      if (!checking()) this.poller = new Poller(cx);
+      return;
+    }
+    this.screen = "pr";
+    this.settingsSeen = shared(KEY.settings);
+    // Opened by the palette's settings command just now: this copy did not exist yet when it was asked.
+    if (Date.now() - (this.settingsSeen ?? 0) < 3000) this.screen = "settings";
+    this.note = null;
+    this.saving = false;
+    this.copied = false;
+    this.serverInput = InputState.new({ placeholder: DEFAULT_SERVER, value: config().server });
+    this.jiraInput = InputState.new({ placeholder: DEFAULT_JIRA, value: config().jira });
+    this.botInput = InputState.new({ placeholder: "Empty: not shown", value: config().reviewBot });
+    this.tokenInput = InputState.new({ placeholder: "Paste token" });
+    this.tokenInput.set_masked(true);
+    if (!checking()) this.bot = new ReviewBot(cx, {
+      script: () => config().reviewBot,
+      current: () => { const r = shared(KEY.view)?.result; return sideShown() === "pr" && r?.kind === "pr" ? r.pr : null; },
+      changed: (cx) => cx.notify(),
+      done: () => this.askRefresh(),
+    });
+    this.menuSeen = seenMenuChoices("task");
+    this.task = new TaskBlock(cx, {
+      config, save: saveConfig, ago,
+      current: () => { const r = shared(KEY.view)?.result; return sideShown() === "pr" && r?.kind === "pr" ? r.pr.task : null; },
+      pr: () => shared(KEY.view)?.result?.pr?.id,
+      editing: () => this.screen === "settings" && sideShown() === "pr",
+      why: async (key) => this.bot?.found.get(this.bot.path()) ? this.bot.call(["why", key]) : null,
+      changed: (cx) => cx.notify(),
+    });
+    if (!checking()) cx.spawn(async (cx) => {
+      for (;;) {
+        if (await nextCommand() !== "menu") continue;
+        const choice = takeMenuChoice(this, "task");
+        if (choice) this.task.onMenu(choice, cx);
+      }
+    });
+  }
+
+  askRefresh() {
+    setShared(KEY.ask, Date.now());
+  }
+
+  saveSettings(cx) {
+    if (this.saving) return;
+    const server = this.serverInput.value().trim().replace(/\/+$/, "") || DEFAULT_SERVER;
+    const typed = this.tokenInput.value().trim();
+    const jira = this.jiraInput.value().trim().replace(/\/+$/, "") || DEFAULT_JIRA;
+    if (!hostOf(server) || !hostOf(jira)) return this.setNote("bad", "Servers must be http(s) addresses", cx);
+    saveConfig({ jira, reviewBot: this.botInput.value().trim() });
+    this.saving = true;
+    this.note = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        this.note = await this.connect(server, typed);
+      } catch (e) {
+        this.note = { tone: "bad", text: "Couldn’t check the token", detail: String(e?.message ?? e) };
+      }
+      this.saving = false;
+      cx.notify();
+    });
+  }
+
+  async connect(server, typed) {
+    const token = typed || await readToken(server);
+    if (!token) return { tone: "bad", text: "Paste an HTTP access token" };
+    let name;
+    try {
+      name = await whoAmI(server, token);
+    } catch (e) {
+      return e?.status === 401
+        ? { tone: "bad", text: "Bitbucket rejected the token (401)" }
+        : { tone: "bad", text: "Can’t reach Bitbucket", detail: String(e?.message ?? e) };
+    }
+    try {
+      if (typed) await saveToken(server, token);
+    } catch (e) {
+      return { tone: "bad", text: "Couldn’t save the token to Keychain", detail: String(e?.message ?? e) };
+    }
+    saveConfig({ server });
+    this.tokenInput.set_value("");
+    setShared(KEY.token, Date.now());
+    return { tone: "ok", text: name ? `Connected as ${name}` : "Connected", detail: "Token is stored in macOS Keychain" };
+  }
+
+  disconnect(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        await deleteToken(config().server);
+        this.note = { tone: null, text: "Token removed from Keychain" };
+        setShared(KEY.token, Date.now());
+      } catch (e) {
+        this.note = { tone: "bad", text: "Couldn’t remove the token", detail: String(e?.message ?? e) };
+      }
+      cx.notify();
+    });
+  }
+
+  setNote(tone, text, cx) {
+    this.note = { tone, text };
+    cx.notify();
+  }
+
+  openSettings(cx) {
+    this.screen = "settings";
+    this.note = null;
+    this.serverInput.set_value(config().server);
+    this.jiraInput.set_value(config().jira);
+    this.botInput.set_value(config().reviewBot);
+    cx.notify();
+  }
+
+  copy(url, cx) {
+    cx.write_to_clipboard(url);
+    this.copied = true;
+    cx.timer.after(1500, (cx) => {
+      this.copied = false;
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  render(cx) {
+    if (this.menu) return renderMenu(theme());
+    if (this.review) return div().size_full().child(this.review);
+    if (this.boardView) return this.boardView.render(cx);
+    if (this.headless) {
+      this.poller?.check(cx);
+      return div();
+    }
+    if (shared(KEY.settings) !== this.settingsSeen) {
+      this.settingsSeen = shared(KEY.settings);
+      this.screen = "settings";
+      this.note = null;
+    }
+    const view = shared(KEY.view);
+    this.result = view?.result ?? null;
+    this.loading = view?.loading ?? true;
+    this.hasToken = Boolean(this.result) && this.result.kind !== "disconnected";
+    const t = theme();
+    const tones = { ok: t.ansi2, bad: t.ansi1, warn: t.ansi3 };
+    this.ui = { t, tones };
+    return v_flex().id("bitbucket-pr").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
+      .children(this.screen === "settings" ? this.settings(t) : this.main(t));
+  }
+
+  iconButton(id, name, label, onClick, { spin = false, color } = {}) {
+    const { t } = this.ui;
+    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+      .text_color(color ?? t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .accessibility_label(label).tooltip(label).on_click(onClick)
+      .child(svg(icon(name)).size(14).when(spin, (el) => el.spin(900)));
+  }
+
+  button(id, label, onClick, { name, primary = false, danger = false, grow = false } = {}) {
+    const { t } = this.ui;
+    return h_flex().id(id).h(30).px(12).gap(7).items_center().justify_center().rounded(7).cursor_pointer().text_size(12.5).font_medium()
+      .when(grow, (el) => el.flex_1())
+      .when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground))
+      .when(!primary, (el) => el.bg(t.raised).border_1().border_color(danger ? `${t.ansi1}66` : t.input).text_color(danger ? t.ansi1 : t.foreground).hover((s) => s.bg(t.hover)))
+      .on_click(onClick)
+      .when(Boolean(name), (el) => el.child(svg(icon(name)).size(14)))
+      .child(label);
+  }
+
+  header(t, title, actions, back) {
+    return h_flex().h(32).flex_none().px(back ? 8 : 14).gap(6).items_center().text_size(12.5)
+      .when(Boolean(back), (el) => el.child(this.iconButton("pr-back", "back", "Back", back)))
+      .when(!back, (el) => el.child(svg(icon("pr")).size(14).text_color(t.muted)))
+      .child(div().font_medium().child(title))
+      .child(div().flex_1())
+      .children(actions);
+  }
+
+  main(t) {
+    const r = this.result;
+    const pr = r?.kind === "pr" ? r.pr : null;
+    const actions = [
+      this.iconButton("pr-settings", "gear", "Bitbucket settings", (_e, cx) => this.openSettings(cx)),
+      this.iconButton("pr-refresh", this.loading ? "spin" : "refresh", "Refresh", () => { this.bot?.stale(); this.task.stale(); this.askRefresh(); }, { spin: this.loading }),
+    ];
+    if (pr?.url) {
+      actions.push(
+        this.iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => this.copy(pr.url, cx), { color: this.copied ? t.ansi2 : undefined }),
+        this.iconButton("pr-open", "ext", "Open in Bitbucket", (_e, cx) => cx.open_url(pr.url)));
+    }
+    const body = !r ? [this.skeleton(t)] : pr ? this.details(t, pr) : [this.empty(t, r)];
+    return [this.header(t, "Pull request", actions), ...body];
+  }
+
+  scroll(id, children) {
+    return [div().flex_1().min_h(0).relative()
+      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().px(16).pt(10).pb(16).children(children.map((c) => c.flex_shrink_0())))
+      .child(Scrollbar.vertical(id).absolute().inset_0())];
+  }
+
+  section(t, title, aside, rows) {
+    return v_flex().mt(18).gap(2)
+      .child(h_flex().mb(4).justify_between().text_size(11).text_color(t.dim)
+        .child(title.toUpperCase()).when(Boolean(aside), (el) => el.child(aside.toUpperCase())))
+      .children(rows);
+  }
+
+  row(t, id, lead, title, sub, right, onClick) {
+    return h_flex().id(id).min_h(32).px(8).mx(-8).gap(10).items_center().rounded(7)
+      .when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(onClick))
+      .child(lead)
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(title))
+        .when(Boolean(sub), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(sub))))
+      .child(right);
+  }
+
+  details(t, pr) {
+    const { tones } = this.ui;
+    const build = pr.build && (BUILD[pr.build.state] ?? { label: pr.build.state, tone: null, icon: "dot-pending" });
+    const approved = pr.reviewers.filter((r) => r.status === "APPROVED").length;
+    const status = (tone, text, link) => h_flex().gap(6).items_center().text_size(12).text_color(tone ? tones[tone] : t.muted)
+      .child(text).when(Boolean(link), (el) => el.child(svg(icon("ext")).size(12).text_color(t.muted)));
+    const mark = (tone, name) => svg(icon(name)).size(16).text_color(tone ? tones[tone] : t.dim).when(name === "spin", (el) => el.spin(900));
+    const stat = (value, label, tone) => v_flex().flex_1().px(10).py(9).rounded(8).bg(t.raised)
+      .child(div().text_size(16).font_semibold().text_color(tone ? tones[tone] : t.foreground).child(String(value)))
+      .child(div().text_size(11.5).text_color(t.muted).child(label));
+    const code = (text) => div().px(6).py(1).rounded(5).bg(t.raised).text_color(t.foreground).child(text);
+
+    const content = [
+      h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
+        .child(div().px(8).py(1).rounded(10).text_size(11.5).font_semibold()
+          .bg(pr.draft ? `${t.muted}29` : `${t.ansi2}24`).text_color(pr.draft ? t.muted : t.ansi2).child(pr.draft ? "Draft" : "Open"))
+        .child(`#${pr.id}`).child("·").child(`updated ${ago(pr.updated)}`)
+        .when(pr.others === "25+" || pr.others > 0, (el) => el.child("·").child(div().text_color(t.ansi3).child(`+${pr.others} more open`))),
+      div().mt(10).mb(8).text_size(14.5).line_height("20px").font_semibold().whitespace_normal().child(pr.title),
+      h_flex().gap(6).items_center().font_family(settings().font ?? "JetBrains Mono").text_size(12).text_color(t.muted)
+        .child(code(pr.from)).child("→").child(code(pr.to)),
+      ...(pr.task ? [this.task.render(t, tones, pr.task, this.taskLink(t, pr.task))] : []),
+    ];
+    if (pr.blockers.length) {
+      const alert = pr.tone === "bad" ? t.ansi1 : t.ansi3;
+      content.push(h_flex().mt(14).p(10).gap(10).items_start().rounded(8).bg(`${alert}17`).border_1().border_color(`${alert}47`)
+        .child(svg(icon("x")).size(16).text_color(alert))
+        .child(v_flex().flex_1().min_w(0).line_height("17px")
+          .child(div().font_semibold().child("Merge blocked"))
+          .children(pr.blockers.map((b) => div().mt(2).whitespace_normal().text_color(t.muted).child(b)))));
+    }
+    if (pr.threads) content.push(this.threadsSection(t, pr));
+    content.push(h_flex().mt(14).child(this.button("pr-review", "Review changes", () => openReview(pr, null), { name: "diff", grow: true })));
+    content.push(this.section(t, "Checks", null, [
+      build
+        ? this.row(t, "pr-build", mark(build.tone, build.icon), "Build", pr.build.name, status(build.tone, build.label, pr.build.url),
+          pr.build.url ? (_e, cx) => cx.open_url(pr.build.url) : null)
+        : this.row(t, "pr-build", mark(null, "dot-pending"), "Build", pr.buildUnknown ? "Couldn’t load build status" : "No builds reported", status(null, pr.buildUnknown ? "Unknown" : "—")),
+      pr.mergeUnknown
+        ? this.row(t, "pr-merge", mark(null, "dot-pending"), "Merge", "Couldn’t load merge status", status(null, "Unknown"))
+        : this.row(t, "pr-merge", mark(pr.conflicted ? "bad" : pr.vetoed ? "warn" : "ok", pr.conflicted || pr.vetoed ? "x" : "check"), "Merge",
+          pr.conflicted ? `Conflicts with ${pr.to}` : pr.vetoed ? "Blocked by merge checks" : `No conflicts with ${pr.to}`,
+          status(pr.conflicted ? "bad" : pr.vetoed ? "warn" : "ok", pr.conflicted ? "Conflicted" : pr.vetoed ? "Blocked" : "Clean")),
+      ...this.botRows(t, pr, mark, status),
+    ]));
+    if (pr.reviewers.length) {
+      content.push(this.section(t, "Reviewers", `${approved} of ${pr.reviewers.length} approved`, pr.reviewers.map((r, i) => {
+        const review = REVIEW[r.status] ?? { label: r.status, tone: null };
+        return this.row(t, `pr-reviewer-${i}`, avatar(t, r.name, review.tone, tones), r.name, null, status(review.tone, review.label));
+      })));
+    }
+    content.push(this.section(t, "Activity", null, [h_flex().gap(8)
+      .child(stat(pr.comments, pr.comments === 1 ? "comment" : "comments"))
+      .child(stat(pr.openTasks, pr.openTasks === 1 ? "open task" : "open tasks", pr.openTasks ? "warn" : null))]));
+    if (pr.author) {
+      content.push(h_flex().mt(18).justify_between().text_size(12).child(div().text_color(t.muted).child("Author")).child(pr.author));
+    }
+    return this.scroll("pr-details", content);
+  }
+
+  // The company's AI reviewer: its last verdict, and a start that is confirmed first.
+  botRows(t, pr, mark, status) {
+    const e = this.bot?.entry(pr);
+    if (!e) return [];
+    const s = e.data ? botState(e, Date.now()) : null, waits = !s && !e.error;
+    const sub = e.error ?? (waits ? "Looking in Jenkins…" : `code_review_bot${s?.at ? ` · ${ago(s.at)}` : ""}`);
+    const small = (id, text, onClick, strong) => h_flex().id(id).h(24).px(9).items_center().flex_none().rounded(6).cursor_pointer().text_size(12)
+      .map((el) => strong ? el.bg(t.solid).text_color(t.solid_foreground) : el.bg(t.raised).border_1().border_color(t.input).text_color(t.foreground).hover((x) => x.bg(t.hover)))
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(text);
+    const right = h_flex().gap(10).items_center().flex_none()
+      .when(Boolean(s), (el) => el.child(status(s.tone, s.label, s.url)))
+      .when(Boolean(s) && !s.busy && !e.confirm, (el) => el.child(e.sending ? div().text_size(12).text_color(t.muted).child("Starting…")
+        : small("pr-bot-run", s.at ? "Run again" : "Run", (cx) => { e.confirm = true; cx.notify(); })));
+    const rows = [this.row(t, "pr-bot", mark(e.error ? "bad" : s?.tone, e.error ? "x" : s?.icon ?? "spin"), "AI review", sub, right,
+      s?.url ? (_e, cx) => cx.open_url(s.url) : null)];
+    if (e.confirm) {
+      const red = pr.build?.state !== "SUCCESSFUL";
+      rows.push(v_flex().mt(4).p(10).gap(9).rounded(8).bg(t.raised).border_1().border_color(t.input)
+        .child(div().whitespace_normal().line_height("17px").child(`The bot will comment in PR #${pr.id}, everyone sees it. If it rejects the changes, ${e.key} moves to Reopened.`))
+        .when(red, (el) => el.child(div().whitespace_normal().text_color(t.ansi3).child("The build hasn’t passed yet.")))
+        .child(h_flex().gap(8).justify_end()
+          .child(small("pr-bot-cancel", "Cancel", (cx) => { e.confirm = false; cx.notify(); }))
+          .child(small("pr-bot-go", "Run AI review", (cx) => this.bot.run(e, cx), true))));
+    }
+    return rows;
+  }
+
+  taskLink(t, key) {
+    return h_flex().id("pr-task").mt(10).gap(6).items_center().self_start().cursor_pointer().text_size(12.5).text_color(t.accent)
+      .hover((s) => s.text_color(t.foreground)).tooltip(`Open ${key} in Jira`)
+      .on_click((_e, cx) => cx.open_url(jiraUrl(key)))
+      .child(div().text_color(t.muted).child("Jira")).child(key).child(svg(icon("ext")).size(12));
+  }
+
+  threadsSection(t, pr) {
+    const open = pr.threads.filter(countsAsOpen);
+    const resolved = pr.threads.filter((th) => th.resolved).length;
+    const shown = open.slice(0, 5);
+    const where = (th) => th.path ? `${th.path.split("/").slice(-2).join("/")}${th.line ? `:${th.line}` : ""}` : "General";
+    const rows = shown.map((th) => h_flex().id(`pr-thread-${th.id}`).gap(9).py(6).px(8).mx(-8).items_start().rounded(7).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click(() => openReview(pr, th))
+      .child(avatar(t, th.author, null, this.ui.tones, 20))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().font_family(settings().font ?? "JetBrains Mono").text_size(11.5).text_color(t.muted).child(where(th)))
+        .child(div().truncate().child(th.text.split("\n")[0])))
+      .when(th.replies.length > 0, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`${th.replies.length} repl${th.replies.length === 1 ? "y" : "ies"}`))));
+    if (open.length > shown.length) {
+      rows.push(div().id("pr-thread-more").pl(29).py(4).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+        .on_click(() => openReview(pr, null)).child(`+${open.length - shown.length} more`));
+    }
+    if (!open.length) rows.push(div().text_color(t.dim).child(resolved ? `All ${resolved} threads resolved` : "No threads yet"));
+    if (pr.drafts) {
+      rows.push(h_flex().id("pr-drafts").mt(6).px(10).py(7).gap(8).items_center().rounded(7).cursor_pointer().bg(`${t.ansi3}17`).text_color(t.ansi3)
+        .hover((s) => s.bg(`${t.ansi3}29`)).on_click(() => openReview(pr, null))
+        .child(`✎ ${pr.drafts} pending in your review`).child(div().flex_1()).child(div().text_color(t.muted).child("Continue →")));
+    }
+    return this.section(t, "Threads", open.length ? `${open.length} unresolved` : null, rows);
+  }
+
+  empty(t, r) {
+    const { server } = config();
+    const open = (_e, cx) => this.openSettings(cx);
+    const states = {
+      none: { name: "pr", title: "No open pull request", text: `Branch ${r.branch} in ${r.repo}\nhas no open pull request.`,
+        action: this.button("pr-create", "Create in Bitbucket", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" }) },
+      disconnected: { name: "pr", title: "Connect Bitbucket", text: "Add an HTTP access token to see\npull requests for your branches.",
+        action: this.button("pr-connect", "Open settings", open, { primary: true }) },
+      unauthorized: { name: "x", tone: "bad", title: "Token rejected", text: "Bitbucket answered 401.\nThe token may have expired or been revoked.",
+        action: this.button("pr-connect", "Open settings", open, { primary: true }) },
+      "not-bitbucket": { name: "pr", title: "Not a Bitbucket repository", text: `origin is not on ${hostOf(server)}` + (r.remote ? `\n${r.remote}` : ""),
+        action: this.button("pr-connect", "Open settings", open) },
+      detached: { name: "pr", title: "No branch", text: "HEAD is detached: check out a branch\nto see its pull request." },
+      "no-folder": { name: "pr", title: "No folder", text: "This space has no folder to look in." },
+      error: { name: "x", tone: "bad", title: "Can’t reach Bitbucket", text: r.message ?? "",
+        action: this.button("pr-retry", "Retry", () => this.askRefresh(), { name: "refresh" }) },
+    };
+    const s = states[r.kind] ?? states.error;
+    if (r.kind === "none" && r.task) s.extra = this.taskLink(t, r.task);
+    return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24).text_color(t.muted)
+      .child(svg(icon(s.name)).size(28).text_color(s.tone ? this.ui.tones[s.tone] : t.dim))
+      .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(s.title))
+      .child(v_flex().items_center().gap(2).children(s.text.split("\n").filter(Boolean).map((line) => div().text_center().max_w(320).truncate().child(line))))
+      .when(Boolean(s.action), (el) => el.child(div().mt(6).child(s.action)))
+      .when(Boolean(s.extra), (el) => el.child(h_flex().justify_center().child(s.extra)));
+  }
+
+  skeleton(t) {
+    const bar = (w, h = 12, mt = 8) => div().w(w).h(h).mt(mt).rounded(6).bg(t.raised);
+    return v_flex().flex_1().px(16).pt(14)
+      .child(bar(140)).child(bar(300, 16, 14)).child(bar(200, 16)).child(bar(160))
+      .child(bar(336, 32, 22)).child(bar(336, 32));
+  }
+
+  settings(t) {
+    const { tones } = this.ui;
+    const { interval } = config();
+    const label = (text) => div().mt(16).mb(6).text_size(11).text_color(t.dim).child(text.toUpperCase());
+    const field = (id, state, mono) => div().id(id).h(32).px(10).flex().items_center().rounded(7).bg(t.raised).border_1().border_color(t.input).cursor_text()
+      .when(mono, (el) => el.font_family(settings().font ?? "JetBrains Mono").text_size(12))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(Input.new(state).h_full().w_full().text_color(t.foreground));
+    const note = this.note;
+    const content = [
+      label("Bitbucket server").mt(4),
+      field("pr-server", this.serverInput, true),
+      label("Jira server"),
+      field("pr-jira", this.jiraInput, true),
+      label("AI review script"),
+      field("pr-bot", this.botInput, true),
+      label("HTTP access token"),
+      field("pr-token", this.tokenInput, false),
+      div().mt(8).text_size(11.5).line_height("17px").text_color(t.muted).whitespace_normal()
+        .child(this.hasToken ? "A token is saved in Keychain. Paste a new one to replace it, or press Check & save to test it." : "Bitbucket → Profile → Manage account → HTTP access tokens. Read access is enough."),
+      h_flex().mt(16).child(this.button("pr-save", this.saving ? "Checking…" : "Check & save", (_e, cx) => this.saveSettings(cx), { primary: true, grow: true })),
+    ];
+    if (note) {
+      content.push(h_flex().mt(14).px(10).py(7).gap(10).items_center().rounded(7).bg(note.tone ? `${tones[note.tone]}14` : t.surface)
+        .when(Boolean(note.tone), (el) => el.child(svg(icon(note.tone === "ok" ? "check" : "x")).size(16).text_color(tones[note.tone])))
+        .child(v_flex().flex_1().min_w(0).child(div().whitespace_normal().child(note.text))
+          .when(Boolean(note.detail), (el) => el.child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(note.detail)))));
+    }
+    content.push(label("Task fields"), ...this.task.settingsRows(t));
+    content.push(this.section(t, "Refresh", null, [this.row(t, "pr-interval", div(), "Poll every", null,
+      h_flex().gap(4).text_color(t.foreground).child(`${interval} s`).child(div().text_color(t.muted).child("⌄")),
+      (_e, cx) => { saveConfig({ interval: INTERVALS[(INTERVALS.indexOf(interval) + 1) % INTERVALS.length] }); cx.notify(); })]));
+    if (this.hasToken) {
+      content.push(h_flex().mt(18).child(this.button("pr-disconnect", "Disconnect", (_e, cx) => this.disconnect(cx), { danger: true, grow: true })));
+    }
+    return [this.header(t, "Bitbucket settings", [], (_e, cx) => { this.screen = "pr"; cx.notify(); }), ...this.scroll("pr-settings", content)];
+  }
+}

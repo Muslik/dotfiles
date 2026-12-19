@@ -1,0 +1,59 @@
+import { View, div } from "gpui-kit";
+import { nextCommand, checking, exec, focused, notify, run, setShared, shared, spaces, window } from "herdr";
+import { PANELS, activeSpace, gitSource, noteTerminal, openById, placeOf } from "./panels.js";
+
+// Headless, always in the layout: takes the panels' commands (panels.git, panels.agents, …) from keys and the palette,
+// and counts changed files for the tab row. mod.json's palette is written by Workbench > Panels, with the chosen names.
+export default class Panels extends View {
+  init(_props, cx) {
+    if (checking()) return;
+    cx.spawn(async () => {
+      for (;;) {
+        const command = await nextCommand();
+        if (PANELS.some((p) => p.id === command)) openById(command);
+      }
+    });
+    cx.timer.every(100, () => { if (window()?.visible) noteTerminal(); });
+    cx.timer.every(250, (cx) => {
+      if (!window()?.visible) return;
+      const asked = shared("panels.toAgent");
+      if (asked) { setShared("panels.toAgent", null); cx.spawn((cx) => this.toAgent(asked, cx)); }
+      const place = `${activeSpace()?.id}|${gitSource()?.cwd}`;
+      if (place === this.place && Date.now() - this.countedAt < 10000) return;
+      this.place = place;
+      this.countedAt = Date.now();
+      cx.spawn(() => this.count());
+    });
+  }
+
+  // A terminal's selection into an agent's prompt. Copy and paste follow the keyboard, which comes a moment after the
+  // focus command, so each waits for it: text must never land in another terminal.
+  async toAgent({ from, to }, cx) {
+    const there = async (pane) => { for (let i = 0; i < 20; i++) { if (focused()?.pane === pane) return true; await cx.sleep(50); } return false; };
+    run("pane.focus", { pane: from });
+    if (await there(from)) {
+      run("terminal.copy");
+      await cx.sleep(100);
+      run("space.select", { id: to.space });
+      run("tab.select", { id: to.tab });
+      run("pane.focus", { pane: to.pane });
+      if (await there(to.pane)) return run("terminal.paste");
+    }
+    notify({ title: "Not pasted", body: "The agent's pane didn't get the keyboard.", level: "warning", timeout: 4000 });
+  }
+
+  async count() {
+    const space = activeSpace(), from = gitSource();
+    if (!space || !from || this.counting) return;
+    this.counting = true;
+    try {
+      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames"], { cwd: from.cwd, on: space.machine });
+      const next = { repo: r.code === 0, n: r.code === 0 ? r.stdout.split("\0").filter(Boolean).length : 0 }, was = placeOf(space), all = shared("panels.places") ?? {};
+      if (all[space.id] && was.repo === next.repo && was.n === next.n) return;
+      const known = new Set(spaces().map((s) => s.id));
+      setShared("panels.places", { ...Object.fromEntries(Object.entries(all).filter(([id]) => known.has(id))), [space.id]: next });
+    } catch {} finally { this.counting = false; }
+  }
+
+  render() { return div(); }
+}

@@ -1,0 +1,21 @@
+{
+  "methods": [
+    {
+      "id": "wt",
+      "name": "wt",
+      "create": "wt -b {branch} --base {base}",
+      "attach": "wt {branch}",
+      "path": "wt path {branch}",
+      "remove": "wt rm {path}",
+      "forceRemove": "wt rm {path} --force",
+      "pattern": "^[A-Z][A-Z0-9]*-\\d+-.+$"
+    }
+  ],
+  "default": "wt",
+  "repos": {
+    "/Users/dzhabrail/Projects/work/front-tlive": {
+      "method": "wt",
+      "base": "master"
+    }
+  }
+}

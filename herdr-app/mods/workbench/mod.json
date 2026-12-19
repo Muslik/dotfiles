@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Workbench",
+  "overlay": { "kind": "dialog", "width": 880, "height": 620 },
+  "palette": [
+    { "title": "Workbench settings", "command": "mod.open", "args": { "name": "workbench" }, "words": "worktree wt git agents models effort settings" }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "place": "none",
+  "title": "Panels",
+  "palette": [
+    {
+      "title": "Files",
+      "command": "panels.files",
+      "words": "panel files"
+    },
+    {
+      "title": "Changes",
+      "command": "panels.changes",
+      "words": "panel changes"
+    },
+    {
+      "title": "Git",
+      "command": "panels.git",
+      "words": "panel git"
+    },
+    {
+      "title": "Tasks",
+      "command": "panels.tasks",
+      "words": "panel tasks"
+    },
+    {
+      "title": "Agents",
+      "command": "panels.agents",
+      "words": "panel agents"
+    },
+    {
+      "title": "PR",
+      "command": "panels.pr",
+      "words": "panel pr"
+    }
+  ]
+}

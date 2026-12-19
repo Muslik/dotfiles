@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""Rebuild my copies of Herdr's shipped mods and layout from the current shipped ones:
+
+  mods/sheet-tabs  -> mods/my-sheet-tabs   (PR button next to Files / Changes)
+  mods/sheet-side  -> mods/my-sheet-side   (Work / Personal sections, space menu, agents grouping)
+  layouts/main.json -> layouts/my-main.json (uses both, plus the PR panel and the headless helpers)
+
+Run after every Herdr update. Every anchor is checked before anything is written: if Herdr changed
+a spot a patch relies on, it stops and the live copies stay as they were.
+"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+HOME = Path.home() / ".config/herdr-app"
+SRC_LAYOUT, DST_LAYOUT = HOME / "layouts/main.json", HOME / "layouts/my-main.json"
+APP_WRITTEN = {"gpui-kit.d.ts", "jsconfig.json"}
+
+
+def renames(src, dst):
+    return [(f"mods/{src}/", f"mods/{dst}/"), (f'mod: "{src}"', f'mod: "{dst}"')]
+
+
+CLONES = [
+    {
+        "src": "sheet-tabs", "dst": "my-sheet-tabs", "title": "Sheet tabs + PR + Git",
+        "extra": {"panels.js": HOME / "mods/panels/panels.js", "side-keeper.js": HOME / "mods/panels/side-keeper.js", "keymap.js": HOME / "mods/panels/keymap.js", "worktrees-entry.js": HOME / "mods/worktrees/worktrees-entry.js",
+                  "worktree-tabs.js": HOME / "mods/worktrees/worktree-tabs.js"},
+        "patches": {"main.js": [
+            (
+                '} from "./sidebar.js";',
+                '} from "./sidebar.js";\nimport { closeSide, isWide, openById, panelList, placeOf, sideShown, sideWidth, toggleWide } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
+            ),
+            # The row shows the tabs of one worktree at a time; keys and the wheel stay among them.
+            ('    this.pressed = null;\n    this.scroll = ScrollHandle.new();', '    if (!checking()) watchTabs(cx);\n    this.pressed = null;\n    this.scroll = ScrollHandle.new();'),
+            ('      if (e.delta_lines.y) run(e.delta_lines.y > 0 ? "tab.prev" : "tab.next");', '      if (e.delta_lines.y) stepTab(e.delta_lines.y > 0 ? -1 : 1);'),
+            ('    run(e.delta.y > 0 ? "tab.prev" : "tab.next");', '    stepTab(e.delta.y > 0 ? -1 : 1);'),
+            # A tab's color, picked in its menu.
+            ('        .child(div().min_w(0).max_w(170).truncate().child(name))\n        .when(!squeeze && Boolean(c.zoomed)',
+             '        .when(Boolean(t[shared("tabs.color")?.[c.id]]), el => el.child(div().size(7).rounded(4).flex_none().bg(t[shared("tabs.color")[c.id]])))\n'
+             '        .child(div().min_w(0).max_w(170).truncate().child(name))\n        .when(!squeeze && Boolean(c.zoomed)'),
+            ('const shown = space?.tabs ?? [];', 'const shown = placeTabs(space);'),
+            ('run("tab.move", { id: from, index: i + 1 });', 'run("tab.move", { id: from, index: space.tabs.findIndex(tab => tab.id === c.id) + 1 });'),
+            (
+                'openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })',
+                'openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 543 })',
+            ),
+            (
+                'const enabled = shared("workspace.panels") ?? ["files", "changes"];',
+                '    const prSummary = space ? shared(`bitbucket-pr.${space.id}`) : null;\n'
+                '    const workSpace = (shared("contexts.of")?.[space?.id] ?? "work") === "work";\n'
+                '    const place = placeOf(space), changed = place.n;\n'
+                '    // The buttons, as chosen in Workbench > Panels, with what each needs: Changes a repository here, Tasks and PR a Work space.\n'
+                '    const prLabel = prSummary?.id ? ` #${prSummary.id}${prSummary.open ? ` · ${prSummary.open}` : ""}${prSummary.drafts ? ` · ✎${prSummary.drafts}` : ""}` : "";\n'
+                '    const can = { changes: place.repo && !space?.machine, tasks: workSpace, pr: workSpace && (prSummary?.bb || prSummary?.id) };\n'
+                '    // The open panel always has its button, so it can be closed wherever you go with it.\n'
+                '    const open = sideShown(), closer = open ? 28 : 0;\n'
+                '    const buttons = panelList().filter(p => p.id === open || (!p.hidden && can[p.id] !== false && (p.id !== "pr" || can.pr)))\n'
+                '      .map(p => ({ ...p, label: p.name + (p.id === "changes" && changed ? ` ${changed}` : p.id === "pr" ? prLabel : "") }));\n'
+                '    // What has a use here; an open panel without one steps aside.\n'
+                '    const enabled = ["files", "agents", ...(place.repo ? ["git"] : []), ...(can.changes ? ["changes"] : []), ...(workSpace ? ["tasks"] : []), ...(workSpace && (!prSummary || can.pr) ? ["pr"] : [])];',
+            ),
+            (
+                'const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);',
+                'const panelWidths = buttons.reduce((n, p) => n + 33 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0), 28 + closer);',
+            ),
+            (
+                'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
+                'const iconWidths = buttons.length * 32 + (prLabel ? 13 : 0) + 28 + closer;',
+            ),
+            ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
+            ('  syncPanel(space, panel, body, enabled, cx) {',
+             '  // Every tab has its own sidebar: open or not, which panel, how wide (side-keeper.js).\n'
+             '  keepPanel(space, enabled, cx) {\n'
+             '    const keeper = this.keeper ??= new SideKeeper(shared("panels.tabs") ?? {});\n'
+             '    const todo = keeper.step({ tab: space?.tabs.find(tab => tab.active)?.id, now: sideShown(), px: sideWidth(), enabled,\n'
+             '      asked: shared("panels.focus"), time: Date.now(), known: new Set(spaces().flatMap(s => s.tabs.map(tab => tab.id))) });\n'
+             '    if (keeper.changed) cx.timer.after(1, () => setShared("panels.tabs", keeper.sides));\n'
+             '    if (!todo) return;\n'
+             '    cx.timer.after(700, cx => cx.notify());\n'
+             '    if (todo.hide) {\n'
+             '      run("layout.hide", { id: "panel" });\n'
+             '      if (isWide()) toggleWide(0); // the next one opened starts at the usual width\n'
+             '      return;\n'
+             '    }\n'
+             '    run("layout.select", { stack: "panel-body", child: panelList().find(p => p.id === todo.show).block });\n'
+             '    run("layout.resize", { id: "panel", px: todo.px });\n'
+             '    run("layout.show", { id: "panel" });\n'
+             '  }\n\n'
+             '  syncPanel(space, panel, body, enabled, cx) {'),
+            ('const on = panel && !panel.hidden && body?.active === id;', 'const on = sideShown() === id, key = panelHint(id);'),
+            ('.accessibility_label(label).when(!panelLabels, el => el.tooltip(label))', '.accessibility_label(label).tooltip([!panelLabels && label, key].filter(Boolean).join("  ") || label)'),
+            ('.hover(s => s.bg(t.hover)).on_mouse_down("left", stop)\n        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx))',
+             '.hover(s => s.bg(t.hover)).on_mouse_down("left", (e, cx) => { cx.stop_propagation(); const z = settings().zoom ?? 1, b = e.bounds; this.pressedBox = b ? { x: b.x / z, y: b.y / z, width: b.width / z, height: b.height / z } : null; })\n        .on_click(() => openById(id, this.pressedBox))'),
+            ('const panelButton = (id, label, icon) => {', 'const panelButton = (id, label, icon, extra) => {'),
+            (
+                ".child(svg(icon).size(14)).when(panelLabels, el => el.child(label));",
+                ".child(svg(icon).size(14)).when(panelLabels, el => el.child(label)).when(Boolean(extra), el => el.child(extra));",
+            ),
+            (
+                '.when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))\n'
+                '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
+                '.children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
+                '          p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))\n'
+                '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-wide", svg(`mods/panels/${isWide() ? "narrow" : "widen"}.svg`).size(14), isWide() ? "Back to its width" : "Widen the sidebar", () => toggleWide(rowWidth))))\n'
+                '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-close", svg("mods/workspace-chrome/x.svg").size(14), "Close the sidebar", () => closeSide())))',
+            ),
+        ]},
+        "renames": renames("sheet-tabs", "my-sheet-tabs") + [('mod: "new-menu"', 'mod: "my-new-menu"'), ('openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab"', 'openOverlay({ mod: "ctx-menu", kind: "popup", width: 270, height: 600, props: { tab: "tab"')],
+    },
+    {
+        "src": "sheet-side", "dst": "my-sheet-side", "title": "Sheet side + contexts",
+        "extra": {"contexts-ui.js": HOME / "mods/contexts/sidebar-ui.js", "worktrees-tree.js": HOME / "mods/worktrees/sidebar-tree.js",
+                  "worktrees-git.js": HOME / "mods/worktrees/worktrees-git.js", "worktrees-entry.js": HOME / "mods/worktrees/worktrees-entry.js",
+                  "space-icons.js": HOME / "mods/workbench/space-icons.js", "panels.js": HOME / "mods/panels/panels.js"},
+        "patches": {
+            "spaces.js": [
+                (
+                    # A space is a project: a terminal going into a worktree must not move it under another space.
+                    '    const nested = (r) => r.g?.linked && mains.has(r.g.repo);',
+                    '    const nested = () => false;',
+                ),
+                (
+                    'import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";',
+                    'import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";\n'
+                    'import { contextSections } from "./contexts-ui.js";',
+                ),
+                (
+                    '''      if (loading(null) && !rows.length) return [loadingRow(null)];
+      this.activeAt = rows.findIndex(r => r.w.active);
+      return rows.map(draw);''',
+                    '''      if (loading(null) && !rows.length) return [loadingRow(null)];
+      return contextSections(this, t, collapsed, rows, draw);''',
+                ),
+                (
+                    '          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))\n'
+                    '          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))\n'
+                    '          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()',
+                    '          .when(!tree, el => el.child(this.worktreeTree?.chevron(t, w) ?? div().w(12)))\n'
+                    '          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))\n'
+                    '          .when(!tree && Boolean(spaceTile(t, spaceIcon(w.id))), el => el.child(spaceTile(t, spaceIcon(w.id), 18)))\n'
+                    '          .when(!tree && !spaceTile(t, spaceIcon(w.id)) && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))\n'
+                    '          .when(!tree && !spaceTile(t, spaceIcon(w.id)) && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()',
+                ),
+                (
+                    '          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),',
+                    '          .child(g && (tree || !this.worktreeTree?.shows(w)) ? this.gitTail(g, tree, w.name, t) : div().flex_1())\n'
+                    '          .child(tree ? div() : this.worktreeTree?.mark(t, w) ?? div()),',
+                ),
+                (
+                    'import { contextSections } from "./contexts-ui.js";',
+                    'import { contextSections } from "./contexts-ui.js";\nimport { WorktreeTree } from "./worktrees-tree.js";\nimport { spaceIcon, spaceTile } from "./space-icons.js";',
+                ),
+                (
+                    'kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id }',
+                    'kind: "popup", width: 236, height: 480, props: { menu: "space", space: w.id }',
+                ),
+                (
+                    '    cx.timer.every(250, cx => { if (window()?.visible) this.checkNew(cx); });',
+                    '    cx.timer.every(250, cx => { if (window()?.visible) this.checkNew(cx); });\n    this.worktreeTree = new WorktreeTree(cx);',
+                ),
+                (
+                    '      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);',
+                    '      if (collapsed) return this.compact(r, t, fill);\n'
+                    '      const row = this.row(r, t, fill, fromIndex, sp);\n'
+                    '      const tree = r.tree ? [] : this.worktreeTree.rows(t, r.w);\n'
+                    '      return tree.length ? v_flex().id(`space-tree-${r.w.id}`).flex_none().child(row).children(tree) : row;',
+                ),
+            ],
+            "menus.js": [
+                (
+                    '      ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),\n'
+                    '      ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),\n',
+                    '',
+                ),
+                (
+                    'export function icon(name, size) {',
+                    'import { contextItems, askRemoveProject } from "./contexts-ui.js";\nimport { spaceMenuItems } from "./worktrees-entry.js";\n\nexport function icon(name, size) {',
+                ),
+                (
+                    '      { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },',
+                    '      ...contextItems(id),\n'
+                    '      ...spaceMenuItems(id, () => closeOverlay(props().overlay)),\n'
+                    '      { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },',
+                ),
+                (
+                    '      { ...command("Close", "x", "space.close"), separated: true },',
+                    '      { label: "Remove project\u2026", icon: "x", separated: true, action: () => { closeOverlay(props().overlay); const s = spaces().find(s => s.id === id); if (s) askRemoveProject(s); } },',
+                ),
+            ],
+            "agents.js": [
+                (
+                    'slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));',
+                    'slot.child(div().size(8).rounded_full().border(2).border_color(t.working).loop("opacity", { from: 0.45, to: 1, period: 1600 }));',
+                ),
+                (
+                    'export const groupedBySpace = () => shared("agents.sort") === "grouped";',
+                    'export const groupedBySpace = () => shared("agents.sort") === "grouped";\n'
+                    'import { contextOf, contextRank, contextLabel } from "./contexts-ui.js";',
+                ),
+                (
+                    '    const byPriority = !groupedBySpace();\n    if (byPriority) top.sort(',
+                    '    const byContext = shared("agents.sort") === "context";\n'
+                    '    const byPriority = !groupedBySpace() && !byContext;\n'
+                    '    if (byPriority || byContext) top.sort(',
+                ),
+                (
+                    '      || b.agent.seq - a.agent.seq);',
+                    '      || b.agent.seq - a.agent.seq);\n'
+                    '    if (byContext) top.sort((a, b) => contextRank(a.agent.space) - contextRank(b.agent.space));',
+                ),
+                (
+                    '      const id = byPriority ? `status-${section}` : `space-${agent.space}`;',
+                    '      const id = byContext ? `ctx-${contextOf(agent.space)}` : byPriority ? `status-${section}` : `space-${agent.space}`;',
+                ),
+                (
+                    'label: byPriority ? sections[section] : agent.space_name,',
+                    'label: byContext ? contextLabel(agent.space) : byPriority ? sections[section] : agent.space_name,',
+                ),
+            ],
+            "main.js": [
+                (
+                    'openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } })',
+                    'openOverlay({ mod: "contexts", kind: "popup", width: 220, height: 112, props: { sortMenu: true } })',
+                ),
+            ],
+        },
+        "renames": renames("sheet-side", "my-sheet-side"),
+    },
+    {
+        "src": "picker", "dst": "my-picker", "title": "Go to + agent names",
+        "extra": {"space-icons.js": HOME / "mods/workbench/space-icons.js"},
+        "patches": {"main.js": [
+            ('import { View, div, svg } from "gpui-kit";', 'import { View, div, svg, image } from "gpui-kit";\nimport { spaceIcon, spaceTile } from "./space-icons.js";'),
+            (
+                '.filter((c) => !f || [w.name, c.ctx.name, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase().includes(f));',
+                '.filter((c) => !f || [w.name, c.ctx.name, ...c.mine.map((a) => `${a.program?.name ?? ""} ${a.title ?? ""}`)].join(" ").toLowerCase().includes(f));',
+            ),
+            (
+                '          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))',
+                '          .child(spaceTile(t, spaceIcon(r.w.id), 18) ?? h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))',
+            ),
+            (
+                '.when(here, (d) => d.font_semibold()).child(r.ctx.name))',
+                '.when(here, (d) => d.font_semibold()).child(r.mine[0]?.title || r.ctx.name))',
+            ),
+            (
+                '        .child(div().text_size(11).text_color(t.dim).child(who + (r.team ? `  +${r.team}` : "")));',
+                '        .child(h_flex().gap(4).items_center().flex_none().children(r.mine.map((a) => (a.program?.icon ? (a.program.tint ? svg(a.program.icon).size(14).text_color(t.foreground) : image(a.program.icon).size(14)) : div().text_size(11).text_color(t.dim).child(a.program?.name ?? "agent"))))\n'
+                '          .when(Boolean(r.team), (el) => el.child(div().text_size(11).text_color(t.dim).child(`+${r.team}`))));',
+            ),
+        ]},
+        "renames": renames("picker", "my-picker"),
+    },
+    {
+        "src": "new-menu", "dst": "my-new-menu", "title": "New menu + worktrees",
+        "extra": {"worktrees-entry.js": HOME / "mods/worktrees/worktrees-entry.js", "workbench-config.js": HOME / "mods/workbench/workbench-config.js"},
+        "patches": {"main.js": [
+            (
+                'import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";',
+                'import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";\n'
+                'import { addWorktree, openWorktreeMenu, tabFolder } from "./worktrees-entry.js";\n'
+                'import { readJson, agentPrefs, agentArgv } from "./workbench-config.js";',
+            ),
+            (
+                'run("tab.new", { space: space?.id }), shortcut("tab.new")',
+                'run("tab.new", { space: space?.id, folder: tabFolder(space) }), shortcut("tab.new")',
+            ),
+            (
+                'h(Math.min(491, 167 +',
+                'h(Math.min(522, 198 +',
+            ),
+            (
+                '        this.agents = await knownAgents({ on: machine });',
+                '        this.bench = (await readJson("workbench.json")).data;\n'
+                '        this.agents = (await knownAgents({ on: machine })).filter(a => agentPrefs(this.bench, a.key).enabled);',
+            ),
+            (
+                '    const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });',
+                '    const startAgent = agent => { const pr = agentPrefs(this.bench, agent.key); run("tab.new", { space: space?.id, folder: tabFolder(space), argv: agentArgv(agent, { effort: pr.effort, permission: pr.permission }) }); };\n'
+                '    const options = (agent) => openOverlay({ mod: "worktrees", kind: "popup", width: 420, height: 330, props: { view: "launch", agent: agent.key, space: space?.id } });\n'
+                '    const more = (a, i) => h_flex().gap(6).items_center().child(i < 9 ? String(i + 1) : "")\n'
+                '      .child(div().id(`more-${a.key}`).size(20).rounded(5).flex().items_center().justify_center().text_color(t.muted).hover(s => s.bg(t.raised).text_color(t.foreground))\n'
+                '        .tooltip("Model, effort, permissions, prompt").on_mouse_down("left", (_e, cx) => cx.stop_propagation())\n'
+                '        .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(props().overlay); options(a); }).child("›"));',
+            ),
+            (
+                '          () => startAgent(a), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))',
+                '          () => startAgent(a), a.installed ? more(a, i) : "not installed", a.installed)))',
+            ),
+            (
+                'openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } })',
+                'addWorktree(space?.id, panes().find(p => p.focused)?.cwd)',
+            ),
+            (
+                'openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } })',
+                'openWorktreeMenu(space?.id, panes().find(p => p.focused)?.cwd)',
+            ),
+            (
+                '"Open worktree\\u2026", () => openWorktreeMenu(space?.id, panes().find(p => p.focused)?.cwd), "", Boolean(space)));',
+                '"Open worktree\\u2026", () => openWorktreeMenu(space?.id, panes().find(p => p.focused)?.cwd), "", Boolean(space)))\n'
+                '      .child(this.row("agent-settings", svg("mods/bitbucket-pr/icons/gear.svg").size(14), "Agent settings\\u2026", () => openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "agents" } })));',
+            ),
+        ]},
+        "renames": renames("new-menu", "my-new-menu"),
+    },
+]
+
+
+def find(node, node_id):
+    if node.get("id") == node_id:
+        return node
+    for child in node.get("children", []):
+        if found := find(child, node_id):
+            return found
+    return None
+
+
+def blocks(node):
+    yield node
+    for child in node.get("children", []):
+        yield from blocks(child)
+
+
+def helper(node_id, mod, props):
+    return {"id": node_id, "type": "block", "size": {"px": 1}, "content": {"mod": mod, "props": props}}
+
+
+def patch_layout(layout):
+    body, bottom = find(layout, "panel-body"), find(layout, "work-bottom")
+    if not body or not bottom:
+        raise SystemExit("layout main changed: no 'panel-body' stack or 'work-bottom' row")
+    seen = set()
+    for b in blocks(layout):
+        mod = (b.get("content") or {}).get("mod")
+        if mod in ("sheet-tabs", "sheet-side"):
+            b["content"]["mod"] = f"my-{mod}"
+            seen.add(mod)
+    if seen != {"sheet-tabs", "sheet-side"}:
+        raise SystemExit(f"layout main changed: expected sheet-tabs and sheet-side blocks, found {sorted(seen)}")
+    # The sidebar: every panel of panels.js, its width up to almost the whole window.
+    panel, terminals = find(layout, "panel"), find(layout, "main")
+    if not panel or not terminals:
+        raise SystemExit("layout main changed: no 'panel' column or 'main' block")
+    panel["max"], terminals["min"] = 4000, 240
+    body["children"] = [c for c in body["children"] if c.get("id") == "files"] + [
+        {"id": node_id, "type": "block", "content": {"mod": mod, "props": props}}
+        for node_id, mod, props in (("side-changes", "wt-review", {}), ("side-git", "git-panel", {}), ("side-tasks", "bitbucket-pr", {"view": "board"}),
+                                    ("side-agents", "agent-history", {}), ("pr", "bitbucket-pr", {"bare": True}))]
+    # Headless helpers: always shown, so they start with the window, not when something is first opened.
+    helpers = [helper("pr-poller", "bitbucket-pr", {"headless": True}), helper("prefix-launcher", "prefix-keys", {"launcher": True}),
+               helper("contexts", "contexts", {"headless": True}), helper("panels", "panels", {"headless": True})]
+    ids = {h["id"] for h in helpers} | {"usage", "workbench-watch"}
+    bottom["size"] = {"px": 26}
+    helpers.append(helper("workbench-watch", "workbench", {"watch": True}))
+    helpers.insert(0, {"id": "usage", "type": "block", "size": {"weight": 1}, "content": {"mod": "workbench", "props": {"usage": True}}})
+    bottom["children"] = [c for c in bottom.get("children", []) if c.get("id") not in ids] + helpers
+    layout.get("options", {}).pop("worktree_tool", None)
+    layout["terminal_menu"] = "ctx-menu"
+    return layout
+
+
+def skipped(rel):
+    parts = rel.split("/")
+    return rel in APP_WRITTEN or "node_modules" in parts or any(p.startswith(".") for p in parts)
+
+
+def apply(text, reps, name, exact=True):
+    for old, new in reps:
+        count = text.count(old)
+        if count == 0 or (exact and count > 1):
+            raise SystemExit(f"{name} changed: anchor found {count} times:\n  {old[:120]}")
+        text = text.replace(old, new)
+    return text
+
+
+def build_clone(clone):
+    src = HOME / "mods" / clone["src"]
+    files = {}
+    for f in src.rglob("*"):
+        rel = f.relative_to(src).as_posix()
+        if f.is_file() and not skipped(rel):
+            files[rel] = f.read_bytes()
+    for rel, reps in clone["patches"].items():
+        if rel not in files:
+            raise SystemExit(f"{clone['src']}/{rel} is gone")
+        files[rel] = apply(files[rel].decode(), reps, f"{clone['src']}/{rel}").encode()
+    # Self-references point at the copy, in every file (a menu opening its own mod, its assets).
+    for rel in files:
+        if rel.endswith(".js"):
+            text = files[rel].decode()
+            for old, new in clone.get("renames", []):
+                text = text.replace(old, new)
+            files[rel] = text.encode()
+    for rel, path in clone.get("extra", {}).items():
+        files[rel] = Path(path).read_bytes()
+    meta = json.loads(files["mod.json"])
+    files["mod.json"] = (json.dumps({**meta, "place": "none", "title": clone["title"]}) + "\n").encode()
+    return HOME / "mods" / clone["dst"], files
+
+
+def write_atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+# Shared modules: one source, copied where a mod needs them (a mod imports only its own files).
+COPIES = [
+    ("mods/bitbucket-pr/ui.js", "mods/worktrees/ui.js"),
+    ("mods/bitbucket-pr/ui.js", "mods/workbench/ui.js"),
+    ("mods/workbench/workbench-config.js", "mods/worktrees/workbench-config.js"),
+    ("mods/bitbucket-pr/jira.js", "mods/worktrees/jira.js"),
+    ("mods/bitbucket-pr/task-data.js", "mods/worktrees/task-data.js"),
+    ("mods/workbench/workbench-config.js", "mods/bitbucket-pr/workbench-config.js"),
+    ("mods/worktrees/worktrees-git.js", "mods/bitbucket-pr/worktrees-git.js"),
+    # The worktree review window: the review core of the PR window, and its entry points elsewhere.
+    ("mods/bitbucket-pr/review-core.js", "mods/wt-review/review-core.js"),
+    ("mods/bitbucket-pr/highlight.js", "mods/wt-review/highlight.js"),
+    ("mods/workbench/workbench-config.js", "mods/wt-review/workbench-config.js"),
+    ("mods/worktrees/worktrees-git.js", "mods/wt-review/worktrees-git.js"),
+    ("mods/worktrees/agent-picker.js", "mods/wt-review/agent-picker.js"),
+    ("mods/worktrees/widgets.js", "mods/wt-review/widgets.js"),
+    # The Git panel: the review core's file tree and diff rows, and its entry point for the prefix keys.
+    ("mods/bitbucket-pr/review-core.js", "mods/git-panel/review-core.js"),
+    ("mods/bitbucket-pr/highlight.js", "mods/git-panel/highlight.js"),
+    ("mods/worktrees/worktrees-entry.js", "mods/ctx-menu/worktrees-entry.js"),
+    # The panels list and the key map.
+    *[("mods/panels/panels.js", f"mods/{mod}/panels.js") for mod in ("git-panel", "wt-review", "bitbucket-pr", "worktrees", "prefix-keys", "ctx-menu", "workbench", "agent-history")],
+    *[("mods/panels/keymap.js", f"mods/{mod}/keymap.js") for mod in ("prefix-keys", "ctx-menu", "workbench")],
+    *[(f"mods/worktrees/{name}", f"mods/agent-history/{name}") for name in ("worktrees-entry.js", "agent-picker.js", "widgets.js")],
+    ("mods/workbench/workbench-config.js", "mods/agent-history/workbench-config.js"),
+]
+
+
+STAMP = HOME / "data/workbench-sync.json"
+
+
+# Everything the clones and copies are built from: Herdr's shipped mods and layout (an update changes
+# them), the shared files copied in, and this script's patches. Any change means a rebuild.
+def fingerprint():
+    h = hashlib.sha256()
+    files = []
+    for clone in CLONES:
+        src = HOME / "mods" / clone["src"]
+        files += sorted(p for p in src.rglob("*") if p.is_file() and not skipped(p.relative_to(src).as_posix()))
+        files += [Path(p) for p in clone.get("extra", {}).values()]
+    files += [HOME / src for src, _ in COPIES] + [SRC_LAYOUT, Path(__file__).resolve()]
+    for f in files:
+        h.update(str(f).encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+def check():
+    try:
+        stamp = json.loads(STAMP.read_text()).get("fingerprint")
+    except (OSError, ValueError):
+        stamp = None
+    same = stamp == fingerprint()
+    print("up to date" if same else "Herdr's mods changed since the last build")
+    sys.exit(0 if same else 3)
+
+
+def main():
+    if "--check" in sys.argv:
+        check()
+    try:
+        built = [build_clone(c) for c in CLONES]
+        layout = patch_layout(json.loads(SRC_LAYOUT.read_text()))
+    except (OSError, KeyError, ValueError) as e:
+        raise SystemExit(f"cannot read the shipped files: {e}")
+    try:
+        for dst, files in built:
+            # Each file is replaced atomically; the entry main.js goes last.
+            for rel in sorted(files, key=lambda r: r == "main.js"):
+                write_atomic(dst / rel, files[rel])
+            for f in dst.rglob("*"):
+                rel = f.relative_to(dst).as_posix()
+                if f.is_file() and rel not in files and not skipped(rel):
+                    f.unlink()
+        write_atomic(DST_LAYOUT, (json.dumps(layout, indent=2, ensure_ascii=False) + "\n").encode())
+        for src, dst in COPIES:
+            write_atomic(HOME / dst, (HOME / src).read_bytes())
+    except OSError as e:
+        print(f"sync failed while writing (each file is all-or-nothing, run again): {e}", file=sys.stderr)
+        sys.exit(1)
+    write_atomic(STAMP, json.dumps({"fingerprint": fingerprint()}).encode())
+    print("rebuilt " + ", ".join(str(dst.name) for dst, _ in built) + f" and {DST_LAYOUT.name}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit as e:
+        if e.code not in (None, 0, 1, 3):
+            print(f"sync failed, live copies untouched: {e}", file=sys.stderr)
+            sys.exit(1)
+        raise

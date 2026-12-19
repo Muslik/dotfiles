@@ -19,6 +19,11 @@ ln -s "$DOTFILES/yazi" ~/.config/yazi
 mkdir -p ~/.config/herdr
 ln -sfn "$DOTFILES/herdr/config.toml" ~/.config/herdr/config.toml
 
+# The Herdr app is its folder: keep it here. What it writes itself is in its .gitignore. A folder it made on a
+# new machine is set aside, not deleted.
+if [[ -d ~/.config/herdr-app && ! -L ~/.config/herdr-app ]]; then mv ~/.config/herdr-app ~/.config/herdr-app.before-dotfiles; fi
+ln -sfn "$DOTFILES/herdr-app" ~/.config/herdr-app
+
 # post-create is a real file, not a link: it dispatches to post-create.d/*, and
 # each hook there links back into whichever repo owns it.
 mkdir -p ~/.config/wt/post-create.d

@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Worktrees",
+  "overlay": { "kind": "popup", "width": 260, "height": 200 }
+}

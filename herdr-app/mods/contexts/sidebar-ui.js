@@ -1,0 +1,102 @@
+// Copied by sync.py into my-sheet-side as contexts-ui.js: the sidebar's context sections, the space
+// menu's context items and the agents list's "by context" grouping. Reads what the contexts mod publishes.
+import { div, svg } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { agents, shared, setShared, closeOverlay, openOverlay, props, run } from "herdr";
+
+const DEFAULTS = {
+  order: ["work", "personal"],
+  contexts: { work: { label: "Work", color: "ansi4" }, personal: { label: "Personal", color: "ansi5" } },
+  fallback: "personal",
+};
+const config = () => shared("contexts.config") ?? DEFAULTS;
+
+export const contextOf = (spaceId) => shared("contexts.of")?.[spaceId] ?? config().fallback;
+export const contextLabel = (spaceId) => config().contexts[contextOf(spaceId)]?.label ?? contextOf(spaceId);
+export function contextRank(spaceId) {
+  const i = config().order.indexOf(contextOf(spaceId));
+  return i < 0 ? config().order.length : i;
+}
+
+// The space rows under one header per context. Every section shows, empty ones too ("No spaces").
+// A header: click folds; "+" (on hover) makes a space in it; right click: rename, add, reorder,
+// delete; dropping a dragged space row on it moves the space there. Keeps the store's activeAt
+// pointing at the active row among the returned children, as the shipped list does for machine headers.
+export function contextSections(store, t, collapsed, rows, draw) {
+  const cfg = config();
+  const folded = new Set(shared("contexts.folded") ?? []);
+  const ids = [...cfg.order, ...new Set(rows.map((r) => contextOf(r.w.id)).filter((c) => !cfg.order.includes(c)))];
+  const out = [];
+  store.activeAt = -1;
+  const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
+  for (const id of ids) {
+    const mine = rows.filter((r) => contextOf(r.w.id) === id);
+    const c = cfg.contexts[id] ?? { label: id, color: "accent" };
+    const color = t[c.color] ?? c.color ?? t.accent;
+    const isFolded = folded.has(id);
+    const waiting = mine.some((r) => r.w.status === "blocked");
+    const hovered = store.ctxHover === id, dropping = store.pressed && contextOf(store.pressed) !== id;
+    const toggle = (_e, cx) => {
+      const next = new Set(folded);
+      isFolded ? next.delete(id) : next.add(id);
+      setShared("contexts.folded", [...next]);
+      cx.notify();
+    };
+    const drop = (_e, cx) => {
+      if (!store.pressed) return;
+      if (contextOf(store.pressed) !== id) ask({ op: "move", space: store.pressed, context: id });
+      store.pressed = null;
+      store.over = null;
+      cx.notify();
+    };
+    const head = collapsed
+      ? h_flex().id(`ctx-${id}`).h(14).flex_none().w_full().justify_center().items_center().cursor_pointer()
+        .tooltip(`${c.label} · ${mine.length}`).on_click(toggle).on_mouse_up("left", drop).child(div().w(18).h(3).rounded(2).bg(color))
+      : h_flex().id(`ctx-${id}`).h(24).mt(out.length ? 8 : 2).flex_none().px(8).gap(7).items_center().rounded(6).cursor_pointer()
+        .text_size(10.5).font_semibold().text_color(color).hover((s) => s.bg(t.hover))
+        .when(Boolean(dropping), (el) => el.border_1().border_color(color))
+        .on_hover((h, cx) => { store.ctxHover = h ? id : store.ctxHover === id ? null : store.ctxHover; cx.notify(); })
+        .on_click(toggle)
+        .on_mouse_up("left", drop)
+        .on_mouse_down("right", (e) => openOverlay({ mod: "contexts", kind: "popup", width: 220, height: 186, at: e.position ? { x: e.position.x, y: e.position.y } : "pointer", props: { sectionMenu: id } }))
+        .child(div().w(3).h(12).rounded(2).flex_none().bg(color))
+        .child(c.label.toUpperCase())
+        .child(div().text_color(t.dim).child(String(mine.length)))
+        .child(div().flex_1())
+        .when(isFolded && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)))
+        .when(hovered && !dropping, (el) => el.child(div().id(`ctx-new-${id}`).size(18).flex_none().flex().items_center().justify_center().rounded(4)
+          .text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(`New space in ${c.label}`)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); setShared("contexts.create", { context: id, at: Date.now() }); run("space.new"); })
+          .child(svg("mods/workspace-chrome/plus.svg").size(12))))
+        .child(svg(`mods/workspace-chrome/chevron-${isFolded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
+    const first = isFolded ? -1 : mine.findIndex((r) => r.w.active);
+    if (first >= 0) store.activeAt = out.length + 1 + first;
+    out.push(head);
+    if (isFolded) continue;
+    if (mine.length) out.push(...mine.map(draw));
+    else if (!collapsed) out.push(h_flex().id(`ctx-empty-${id}`).h(26).flex_none().px(8).pl(20).items_center().rounded(6)
+      .text_size(11.5).text_color(t.dim).when(Boolean(dropping), (el) => el.bg(t.hover)).on_mouse_up("left", drop).child("No spaces"));
+  }
+  return out;
+}
+
+// Ends a project for good (a closed one comes back, see the contexts mod). Asks first.
+export function askRemoveProject(space) {
+  const busy = agents().filter((a) => a.space === space.id).length;
+  setShared("contexts.removing", space.id);
+  openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 190, props: {
+    title: `Remove ${space.name}?`,
+    detail: `Its ${space.tabs.length} tab${space.tabs.length > 1 ? "s" : ""}${busy ? ` and ${busy} agent${busy > 1 ? "s" : ""}` : ""} will be closed and it leaves the sidebar. Files, branches and worktrees stay.`,
+    command: { name: "contexts.remove-project" } } });
+}
+
+// Space menu items: move the space to another section.
+export function contextItems(spaceId) {
+  const cfg = config(), current = contextOf(spaceId);
+  const close = () => closeOverlay(props()?.overlay);
+  return cfg.order.filter((c) => c !== current).map((c) => ({
+    label: `Move to ${cfg.contexts[c]?.label ?? c}`, icon: "folder",
+    action: () => { close(); setShared("contexts.ask", { op: "move", space: spaceId, context: c, at: Date.now() }); },
+  }));
+}
