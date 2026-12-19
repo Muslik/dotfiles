@@ -49,7 +49,6 @@ export class Reader {
     this.error = null;
     this.busy = null;
     this.comment = null;
-    this.spent = [];
     this.changes = false;
     this.images = {};
     this.width = 0;
@@ -94,17 +93,18 @@ export class Reader {
 
   release() {
     this.comment?.release();
-    for (const s of this.spent) s.release();
     this.comment = null;
-    this.spent = [];
   }
 
-  // A new version came: notes move to where their text is now; those whose text is gone are dropped.
+  // A new version came: each note moves to the copy of its source text nearest where it was; notes whose text is
+  // gone are dropped.
   reanchor() {
     const text = this.doc?.text ?? "", kept = [];
     for (const n of this.notes) {
-      const at = text.indexOf(n.originalText);
-      if (n.originalText && at >= 0) kept.push({ ...n, start: at, end: at + n.originalText.length });
+      const src = n.source ?? n.originalText;
+      let best = -1;
+      for (let at = src ? text.indexOf(src) : -1; at >= 0; at = text.indexOf(src, at + 1)) if (best < 0 || Math.abs(at - n.start) < Math.abs(best - n.start)) best = at;
+      if (best >= 0) kept.push({ ...n, start: best, end: best + src.length });
     }
     const lost = this.notes.length - kept.length;
     this.notes = kept;
@@ -158,10 +158,12 @@ export class Reader {
     this.comment.focus();
   }
 
-  // Pinpoint: a click on a whole block, its text without the list or heading mark.
+  // Pinpoint: a click on a whole block. Its text as read, without Markdown's marks, like a selection's.
   pin(b, at, cx) {
     const mark = b.kind === "image" ? 0 : (b.text.match(/^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+/)?.[0].length ?? 0);
-    const text = b.kind === "image" ? (b.image.alt || b.image.src) : b.text.slice(mark);
+    const text = b.kind === "image" ? (b.image.alt || b.image.src) : b.text.split("\n")
+      .filter((l) => !/^\s*(```|~~~)/.test(l) && !/^\s*\|?\s*:?-{3,}/.test(l))
+      .map((l) => l.replace(/^\s*(#{1,6}|[-*+]|\d+[.)]|>+)\s+/, "").replace(/^\[[ xX]\]\s+/, "").replace(/(\*\*|__|`)/g, "")).join("\n").trim();
     this.select({ text, range: { start: mark, end: b.text.length }, position: at }, b, cx);
   }
 
@@ -170,9 +172,9 @@ export class Reader {
     if (!sel?.range || !sel.text.trim()) return;
     const range = { start: b.start + sel.range.start, end: b.start + sel.range.end }, line = (o) => this.doc.text.slice(0, o).split("\n").length;
     const [l0, l1] = [line(range.start), line(range.end)], where = [this.item.target, l0 === l1 ? `line ${l0}` : `lines ${l0}-${l1}`].filter(Boolean).join(", ");
-    const ask = { review: this.item.id, text: sel.text, range, port: this.item.port, mode: this.item.mode, target: this.item.target ?? null, source: where };
+    const ask = { review: this.item.id, text: sel.text, src: this.doc.text.slice(range.start, range.end), range, port: this.item.port, mode: this.item.mode, target: this.item.target ?? null, source: where };
     const { mode } = this.modes;
-    if (mode === "redline") { addNote(ask.review, { type: "DELETION", originalText: ask.text, start: ask.range.start, end: ask.range.end }); cx.notify(); return; }
+    if (mode === "redline") { addNote(ask.review, { type: "DELETION", originalText: ask.text, source: ask.src, start: ask.range.start, end: ask.range.end }); cx.notify(); return; }
     openNote(ask, sel.position ?? { x: 200, y: 200 }, mode);
   }
 
@@ -268,7 +270,8 @@ export class Reader {
       .child(!pinning ? el : div().id(`rd-pin-${k}`).relative().mx(-6).px(5).py(2).rounded(6).border_1().cursor_pointer()
         .border_color(hot ? t.accent : "#00000000").when(hot, (x) => x.bg(tint(t.accent, "14")))
         .on_hover((on, cx) => { if (on) this.hovered = k; else if (this.hovered === k) this.hovered = null; cx.notify(); })
-        .on_mouse_up("left", (e, cx) => { const z = settings().zoom || 1; this.pin(b, { x: e.position.x / z, y: e.position.y / z }, cx); })
+        .on_mouse_down("left", () => { this.pressed = k; })
+        .on_mouse_up("left", (e, cx) => { if (this.pressed !== k) return; this.pressed = null; const z = settings().zoom || 1; this.pin(b, { x: e.position.x / z, y: e.position.y / z }, cx); })
         .child(el)
         .when(hot, (x) => x.child(div().absolute().top(-11).left(6).h(18).px(6).flex().items_center().rounded(5).bg(t.accent)
           .font_family(mono()).text_size(10.5).text_color(t.accent_foreground).child(blockLabel(b, 28)))));

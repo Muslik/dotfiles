@@ -43,19 +43,31 @@ export function openNote(ask, at, mode) {
 // Plannotator's own prompt for a question about selected text (useAIChat's buildDefaultPrompt).
 const promptFor = (a, question) => `Re: selected text${a.source ? `\nSource: ${a.source}` : ""}\n\nSelected text:\n\`\`\`\n${a.text}\n\`\`\`\n\n${question}`;
 
-// One question to the review server's AI: a session for this document, then the query's event stream read to its end.
+// One question to the review server's AI, in one AI session per review (shared "reader.ai"), the query's event stream
+// read to its end. Resolves the answer's text; throws with the server's own words.
+const SESSIONS = "reader.ai";
+const errorOf = (body, status) => { try { return JSON.parse(body).error ?? `HTTP ${status}`; } catch { return body.trim().slice(0, 200) || `HTTP ${status}`; } };
 async function askAI(a, question) {
   const api = (path) => `http://127.0.0.1:${a.port}${path}`, post = (path, body) => fetch(api(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const caps = await fetch(api("/api/ai/capabilities")).then((r) => r.json()).catch(() => null);
+  const caps = await fetch(api("/api/ai/capabilities")).then((r) => r.ok ? r.json() : null).catch(() => null);
   if (!caps?.available) throw new Error("Plannotator's AI isn't available for this review");
-  const doc = await fetch(api("/api/plan")).then((r) => r.json());
-  const context = a.mode === "plan" ? { mode: "plan-review", plan: { plan: doc.plan } } : { mode: "annotate", annotate: { content: doc.plan, filePath: a.target ?? "" } };
-  const made = await post("/api/ai/session", { context, ...(caps.defaultProvider ? { providerId: caps.defaultProvider } : {}) });
-  const session = await made.json().catch(() => ({}));
-  if (!made.ok || !session.sessionId) throw new Error(session.error ?? `AI session: ${made.status}`);
-  const res = await post("/api/ai/query", { sessionId: session.sessionId, prompt: promptFor(a, question) });
+  const session = async () => {
+    const plan = await fetch(api("/api/plan"));
+    if (!plan.ok) throw new Error(`The review answered ${plan.status}`);
+    const doc = await plan.json();
+    const context = a.mode === "plan" ? { mode: "plan-review", plan: { plan: doc.plan } } : { mode: "annotate", annotate: { content: doc.plan, filePath: a.target ?? "" } };
+    const made = await post("/api/ai/session", { context, ...(caps.defaultProvider ? { providerId: caps.defaultProvider } : {}) });
+    const body = await made.text();
+    const id = made.ok ? (() => { try { return JSON.parse(body).sessionId; } catch { return null; } })() : null;
+    if (!id) throw new Error(`AI session: ${errorOf(body, made.status)}`);
+    setShared(SESSIONS, { ...(shared(SESSIONS) ?? {}), [a.review]: id });
+    return id;
+  };
+  let id = (shared(SESSIONS) ?? {})[a.review] ?? await session();
+  let res = await post("/api/ai/query", { sessionId: id, prompt: promptFor(a, question) });
+  if (res.status === 404) { id = await session(); res = await post("/api/ai/query", { sessionId: id, prompt: promptFor(a, question) }); }
   const body = await res.text();
-  if (!res.ok) throw new Error(JSON.parse(body || "{}").error ?? `AI query: ${res.status}`);
+  if (!res.ok) throw new Error(errorOf(body, res.status));
   let text = "", error = null;
   for (const line of body.split("\n")) {
     if (!line.startsWith("data: ")) continue;
@@ -64,8 +76,8 @@ async function askAI(a, question) {
     else if (m?.type === "text" && typeof m.text === "string") text = m.text;
     else if (m?.type === "error") error = m.error ?? m.message ?? "AI error";
   }
-  if (!text && error) throw new Error(error);
-  return text.trim();
+  if (error && !text) throw new Error(error);
+  return error ? `${text.trim()}\n\n_(cut short: ${error})_` : text.trim();
 }
 
 export class NotePopup {
@@ -88,9 +100,9 @@ export class NotePopup {
     if (this.ask?.mode === "label") cx.spawn(async (cx) => { this.labels = await quickLabels(); cx.notify(); });
   }
 
-  close() { this.state?.release(); this.state = null; }
+  close() { this.gone = true; this.state?.release(); this.state = null; }
   done() { closeOverlay(props()?.overlay); }
-  note(extra) { const a = this.ask; return { originalText: a.text, start: a.range.start, end: a.range.end, ...extra }; }
+  note(extra) { const a = this.ask; return { originalText: a.text, source: a.src, start: a.range.start, end: a.range.end, ...extra }; }
 
   save() {
     const text = this.state?.value().trim();
@@ -109,9 +121,13 @@ export class NotePopup {
     this.answer = null;
     this.error = null;
     cx.notify();
+    const q = this.q = (this.q ?? 0) + 1;
+    cx.spawn(async (cx) => { await cx.sleep(180000); if (this.q === q && this.asking) { this.asking = false; this.error = "No answer in 3 minutes. Ask again, or ask in the browser."; cx.notify(); } });
     cx.spawn(async (cx) => {
-      try { this.answer = await askAI(this.ask, question); } catch (e) { this.error = String(e?.message ?? e); }
-      this.asking = false;
+      let answer = null, error = null;
+      try { answer = await askAI(this.ask, question); } catch (e) { error = String(e?.message ?? e); }
+      if (this.gone || this.q !== q || !this.asking) return;
+      Object.assign(this, { answer, error, asking: false });
       cx.notify();
     });
   }

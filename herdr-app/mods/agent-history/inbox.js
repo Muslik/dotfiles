@@ -135,8 +135,11 @@ export class InboxWatch {
     if (json !== JSON.stringify(shared(ITEMS) ?? null)) setShared(ITEMS, items);
     const n = waiting(items).length;
     if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
-    const drafts = shared(DRAFTS) ?? {}, live = new Set(this.reviews.map((r) => r.id));
-    if (Object.keys(drafts).some((id) => !live.has(id))) setShared(DRAFTS, Object.fromEntries(Object.entries(drafts).filter(([id]) => live.has(id))));
+    const live = new Set(this.reviews.map((r) => r.id));
+    for (const key of [DRAFTS, "inbox.attachments", "reader.ai"]) {
+      const kept = shared(key) ?? {};
+      if (Object.keys(kept).some((id) => !live.has(id))) setShared(key, Object.fromEntries(Object.entries(kept).filter(([id]) => live.has(id))));
+    }
     this.announce(items.filter((i) => i.kind === "review"));
   }
 
@@ -227,11 +230,13 @@ export class InboxPanel {
   follow(cx, items) {
     const ask = shared(OPEN);
     if (!ask?.at || ask.at === this.asked || ask.at < this.born) return;
-    this.asked = ask.at;
-    if (this.reader && this.reader.item.id !== ask.id && this.reader.writing && !ask.click) return;
     const it = items.find((i) => i.id === ask.id);
+    if (!it) return;
+    this.asked = ask.at;
+    if (this.reader?.item.id === ask.id) return;
+    if (this.reader && this.reader.writing && !ask.click) return;
     // Opened after this frame: a reader's scroll and text states can't be made while drawing.
-    if (it) cx.spawn(async (cx) => { await cx.sleep(1); this.open(it, cx); cx.notify(); });
+    cx.spawn(async (cx) => { await cx.sleep(1); this.open(it, cx); cx.notify(); });
   }
 
   render(t, cx, items) {

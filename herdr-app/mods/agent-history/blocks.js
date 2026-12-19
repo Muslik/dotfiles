@@ -33,8 +33,8 @@ export function blocks(md) {
     if (blank(line)) { i++; continue; }
     const from = i;
     if (FENCE.test(line)) {
-      const mark = line.trim().slice(0, 3);
-      for (i++; i < lines.length && !lines[i].trim().startsWith(mark); i++);
+      const mark = line.trim().match(/^(`{3,}|~{3,})/)[1], close = new RegExp(`^\\s{0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`);
+      for (i++; i < lines.length && !close.test(lines[i]); i++);
       push("code", from, Math.min(i + 1, lines.length));
       i++;
     } else if (HEADING.test(line)) { push("heading", from, ++i); }

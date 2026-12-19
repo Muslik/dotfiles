@@ -43,11 +43,15 @@ export class Decided {
 
   // Read again when the waiting list changed (a decision was just made) or a minute went by.
   refresh(cx, key, force = false) {
-    if (this.loading || (!force && key === this.key && Date.now() - this.loadedAt < FRESH)) return;
+    if (this.loading) { if (force) this.again = true; return; }
+    if (!force && key === this.key && Date.now() - this.loadedAt < FRESH) return;
     this.loading = true;
     this.key = key;
     cx.spawn(async (cx) => {
-      try { this.groups = groupDecisions(await history(this.older ? 0 : Date.now() - WEEK)); } catch { this.groups = this.groups ?? []; }
+      do {
+        this.again = false;
+        try { this.groups = groupDecisions(await history(this.older ? 0 : Date.now() - WEEK)); } catch { this.groups = this.groups ?? []; }
+      } while (this.again);
       this.loadedAt = Date.now();
       this.loading = false;
       cx.notify();

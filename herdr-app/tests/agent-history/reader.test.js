@@ -15,6 +15,11 @@ test("blocks keep source offsets and cut what Plannotator annotates", () => {
   assert.equal(bs[0].heading, "Plan");
 });
 
+test("a longer fence holds shorter ones", () => {
+  const md = "````md\n```\ninner\n```\n````\n\nafter";
+  assert.deepEqual(blocks(md).map((b) => b.kind), ["code", "paragraph"]);
+});
+
 test("blockLabel names a block for Pinpoint", () => {
   assert.equal(blockLabel(blocks("- Хук `PermissionRequest` срабатывает на всё")[0], 20), "list item: “Хук PermissionReque…”");
 });

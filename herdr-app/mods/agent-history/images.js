@@ -11,7 +11,7 @@ export function resolveSrc(src, base) {
   if (/^https?:\/\//i.test(src)) return src;
   const path = decodeURIComponent(src.replace(/^file:\/\//, ""));
   if (path.startsWith("/")) return path;
-  return base ? `${base.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}` : null;
+  return base?.startsWith("/") ? `${base.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}` : null;
 }
 
 export async function fetchImage(src, base) {
@@ -19,7 +19,9 @@ export async function fetchImage(src, base) {
   if (!from) throw new Error("no folder to resolve the picture from");
   const rel = `${DIR}/${hash(from)}.${ext(from)}`, to = `${appHome()}/${rel}`;
   await exec("mkdir", ["-p", `${appHome()}/${DIR}`]);
-  const got = /^https?:/i.test(from) ? await exec("curl", ["-fsSL", "--max-time", "15", "-o", to, from], { timeout: 20000 }) : await exec("cp", [from, to]);
+  const got = /^https?:/i.test(from)
+    ? await exec("curl", ["-fsSL", "--proto", "=https,http", "--max-time", "15", "--max-filesize", "20000000", "-o", to, "--", from], { timeout: 20000 })
+    : await exec("cp", ["--", from, to]);
   if (got.code !== 0) throw new Error(got.stderr.trim() || "couldn't read the picture");
   const size = await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", to]).catch(() => null);
   const width = Number(size?.stdout.match(/pixelWidth:\s*(\d+)/)?.[1]), height = Number(size?.stdout.match(/pixelHeight:\s*(\d+)/)?.[1]);
