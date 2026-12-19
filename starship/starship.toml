@@ -1,5 +1,5 @@
 [custom.worktree]
-command = "wt prompt"
-when = "wt prompt >/dev/null 2>&1"
+command = 'basename "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"'
+when = '[ "$(git rev-parse --git-dir 2>/dev/null)" != "$(git rev-parse --git-common-dir 2>/dev/null)" ]'
 format = "[\\[$output\\]]($style) "
 style = "bold yellow"

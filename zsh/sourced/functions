@@ -109,58 +109,6 @@ function gco()
   fi
 }
 
-function gws()
-{
-  wt cd
-}
-
-function wt()
-{
-  if [[ "${1:-}" == "cd" || "${1:-}" == "switch" || "${1:-}" == "s" ]]; then
-    shift
-
-    local target
-
-    if [[ $# -eq 0 ]]; then
-      if ! command -v fzf >/dev/null 2>&1; then
-        echo "fzf is required for wt cd without an argument"
-        return 1
-      fi
-
-      target=$(
-        command wt list --raw |
-          awk -F '\t' '{ branch = $2; sub(/^refs\/heads\//, "", branch); print $1 "\t" branch }' |
-          fzf --height 40% --reverse --prompt='worktree> ' --with-nth=2,1 |
-          awk -F '\t' '{print $1}'
-      )
-    else
-      target=$(command wt path "$1") || return
-    fi
-
-    [[ -n "$target" ]] || return
-    builtin cd "$target"
-    return
-  fi
-
-  command wt "$@"
-}
-
-function _wt_cd_widget()
-{
-  BUFFER=''
-  CURSOR=0
-  zle -I
-  wt cd
-  BUFFER=''
-  CURSOR=0
-  zle reset-prompt
-}
-
-if [[ -o interactive ]]; then
-  zle -N _wt_cd_widget
-  bindkey '^[w' _wt_cd_widget
-fi
-
 function ide()
 {
     tmux split-window -v -p 30;
@@ -269,30 +217,6 @@ function port()
       fi
       ;;
   esac
-}
-
-# wt — cd-обёртка над движком ~/.local/bin/wt.
-# Скрипт не может сменить cwd вызвавшей оболочки, поэтому он пишет целевой путь
-# в файл $WT_CD_FILE, а мы здесь делаем cd. Боковой канал (а не парсинг stdout),
-# чтобы не ломать интерактивный fzf и живой вывод install.
-# cd срабатывает для: wt <ветка> / wt -b, wt main, wt go. Для list/path/rm/prompt — нет.
-wt() {
-  local _cd _rc _dest
-  _cd="$(mktemp "${TMPDIR:-/tmp}/wtcd.XXXXXX")" || { command wt "$@"; return $?; }
-  WT_CD_FILE="$_cd" command wt "$@"
-  _rc=$?
-  _dest="$(cat "$_cd" 2>/dev/null)"
-  rm -f "$_cd"
-  if [ "$_rc" -eq 0 ] && [ -n "$_dest" ] && [ -d "$_dest" ]; then
-    cd "$_dest"
-    # Хук post-create зовётся только при создании worktree, а wt go/cd/main
-    # присоединяются к уже существующему — там таб остаётся безымянным.
-    # Поэтому имя ставим и здесь: покрывает оба пути, повторный вызов безвреден.
-    if [ -n "${HERDR_TAB_ID:-}" ] && command -v herdr >/dev/null 2>&1; then
-      herdr tab rename "$HERDR_TAB_ID" "${_dest:t}" >/dev/null 2>&1
-    fi
-  fi
-  return "$_rc"
 }
 
 #########################################

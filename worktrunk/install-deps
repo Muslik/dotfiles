@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Ставит JS-зависимости в свежий worktree: pnpm или npm, Node — из .nvmrc/.node-version через fnm.
+set -euo pipefail
+cd "${1:-.}"
+[ -f package.json ] || exit 0
+
+if [ -f pnpm-lock.yaml ] || grep -Eq '"packageManager"[[:space:]]*:[[:space:]]*"pnpm@' package.json; then
+  cmd=(pnpm install --frozen-lockfile --prefer-offline)
+elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+  cmd=(npm ci)
+else
+  cmd=(npm install)
+fi
+
+if command -v fnm >/dev/null; then
+  using=()
+  for f in .nvmrc .node-version; do [ -f "$f" ] && { using=(--using "$f"); break; }; done
+  cmd=(fnm exec ${using[@]+"${using[@]}"} "${cmd[@]}")
+fi
+
+echo "\$ ${cmd[*]}"
+exec "${cmd[@]}"

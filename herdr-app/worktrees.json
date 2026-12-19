@@ -1,20 +1,20 @@
 {
   "methods": [
     {
-      "id": "wt",
-      "name": "wt",
-      "create": "wt -b {branch} --base {base}",
-      "attach": "wt {branch}",
-      "path": "wt path {branch}",
-      "remove": "wt rm {path}",
-      "forceRemove": "wt rm {path} --force",
+      "id": "worktrunk",
+      "name": "worktrunk",
+      "create": "wt switch --create {branch} --base {base} --no-cd --yes",
+      "attach": "wt switch {branch} --no-cd --yes",
+      "path": "sh -c 'wt step eval \"{{ expected_worktree_path_of_branch(\\\"$1\\\") }}\"' _ {branch}",
+      "remove": "wt remove {path} --foreground",
+      "forceRemove": "wt remove {path} --force --foreground",
       "pattern": "^[A-Z][A-Z0-9]*-\\d+-.+$"
     }
   ],
-  "default": "wt",
+  "default": "worktrunk",
   "repos": {
     "/Users/dzhabrail/Projects/work/front-tlive": {
-      "method": "wt",
+      "method": "worktrunk",
       "base": "master"
     }
   }

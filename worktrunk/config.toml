@@ -1,0 +1,10 @@
+worktree-path = "~/.worktrees/{{ repo }}/{{ branch | sanitize }}"
+
+[[pre-start]]
+deps = "~/dotfiles/worktrunk/install-deps {{ worktree_path }}"
+
+[[pre-start]]
+harness = "~/Projects/harness/work/bin/harness-wt-hook {{ worktree_path }} {{ primary_worktree_path }} {{ branch }}"
+
+[post-switch]
+herdr-tab = "[ -z \"$HERDR_TAB_ID\" ] || herdr tab rename \"$HERDR_TAB_ID\" \"$(basename {{ worktree_path }})\""

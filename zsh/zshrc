@@ -20,6 +20,8 @@ antidote bundle zsh-users/zsh-autosuggestions
 antidote bundle zsh-users/zsh-syntax-highlighting
 eval "$(starship init zsh)"
 
+command -v wt >/dev/null && eval "$(wt config shell init zsh)"
+
 for file in $HOME/dotfiles/zsh/sourced/*; do
 	source "$file"
 done

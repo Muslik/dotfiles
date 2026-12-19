@@ -30,11 +30,8 @@ ln -sfn "$DOTFILES/herdr/config.toml" ~/.config/herdr/config.toml
 if [[ -d ~/.config/herdr-app && ! -L ~/.config/herdr-app ]]; then mv ~/.config/herdr-app ~/.config/herdr-app.before-dotfiles; fi
 ln -sfn "$DOTFILES/herdr-app" ~/.config/herdr-app
 
-# post-create is a real file, not a link: it dispatches to post-create.d/*, and
-# each hook there links back into whichever repo owns it.
-mkdir -p ~/.config/wt/post-create.d
-install -m 755 "$DOTFILES/wt/post-create" ~/.config/wt/post-create
-ln -sfn "$DOTFILES/wt/post-create.d/20-herdr-tab" ~/.config/wt/post-create.d/20-herdr-tab
+mkdir -p ~/.config/worktrunk
+ln -sfn "$DOTFILES/worktrunk/config.toml" ~/.config/worktrunk/config.toml
 
 git config --global core.excludesfile ~/.global_ignore
 touch ~/.global_ignore
