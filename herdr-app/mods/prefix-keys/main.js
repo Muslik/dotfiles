@@ -11,7 +11,7 @@ function removeProject() {
     title: `Remove ${space.name}?`, detail: "Its tabs will be closed and it leaves the sidebar. Files, branches and worktrees stay.",
     command: { name: "contexts.remove-project" } } });
 }
-import { openById } from "./panels.js";
+import { openById, toggleStack } from "./panels.js";
 import { DIGITS, actions, chord, norm, prefix, pretty, runCommand } from "./keymap.js";
 
 // tmux-style prefix, ported from ~/.config/herdr/config.toml ([keys], prefix = ctrl+a).
@@ -40,7 +40,7 @@ function newWorktree() {
 // What each action of keymap.js does.
 const ACT = {
   "split-down": () => run("pane.split", { direction: "down" }), "split-right": () => run("pane.split", { direction: "right" }),
-  "close-pane": () => run("pane.close"), zoom: () => run("pane.zoom"),
+  "close-pane": () => run("pane.close"), zoom: () => run("pane.zoom"), stack: () => toggleStack(),
   "focus-left": go("left"), "focus-down": go("down"), "focus-up": go("up"), "focus-right": go("right"),
   "swap-left": swap("left"), "swap-down": swap("down"), "swap-up": swap("up"), "swap-right": swap("right"),
   "next-pane": () => cyclePane(1), "prev-pane": () => cyclePane(-1), "rename-pane": () => run("pane.rename"), resize: "resize",

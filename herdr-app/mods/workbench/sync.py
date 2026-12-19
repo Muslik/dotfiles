@@ -32,7 +32,7 @@ CLONES = [
         "patches": {"main.js": [
             (
                 '} from "./sidebar.js";',
-                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
+                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting, stacked, toggleStack } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
             ),
             # The row shows the tabs of one worktree at a time; keys and the wheel stay among them.
             ('    this.pressed = null;\n    this.scroll = ScrollHandle.new();', '    if (!checking()) watchTabs(cx);\n    this.pressed = null;\n    this.scroll = ScrollHandle.new();'),
@@ -75,11 +75,11 @@ CLONES = [
             ),
             (
                 'const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);',
-                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 0);',
+                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 32);',
             ),
             (
                 'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
-                'const iconWidths = buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0);',
+                'const iconWidths = 32 + buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0);',
             ),
             ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
             ('  syncPanel(space, panel, body, enabled, cx) {',
@@ -117,7 +117,8 @@ CLONES = [
             (
                 '.when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))\n'
                 '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
-                '.gap(3).children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
+                '.gap(3).when(panelIcons && (space?.tabs.find(tab => tab.active)?.id ?? null) !== null, el => el.child(button("tab-stack", svg(`mods/panels/${stacked() ? "split" : "stack"}.svg`).size(14), stacked() ? "Show the panes side by side" : "Show one pane at a time", () => toggleStack())))\n'
+                '        .children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
                 '          p.id === "agents" ? urgent && div().size(7).rounded(4).bg(t.blocked) : p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))',
             ),
         ]},
@@ -368,6 +369,41 @@ CLONES = [
         ]},
         "renames": renames("new-menu", "my-new-menu"),
     },
+    {
+        "src": "sheet-pane", "dst": "my-sheet-pane", "title": "Pane header + Stack",
+        "extra": {"panels.js": HOME / "mods/panels/panels.js"},
+        "patches": {"main.js": [
+            ('import { panes, props, run, theme, home } from "herdr";',
+             'import { panes, props, run, theme, home } from "herdr";\nimport { stacked, showInStack } from "./panels.js";'),
+            ('export default class Pane extends View {',
+             '// A pane\'s name as its header shows it; a mod pane goes by its mod.\n'
+             'function paneName(p) {\n'
+             '  const title = p.title && p.title !== p.terminal && !/^t\\d+$/.test(p.title) ? p.title : null;\n'
+             '  return p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || p.mod || "terminal";\n'
+             '}\n\n'
+             'export default class Pane extends View {'),
+            ('    const st = p.status;',
+             '    const st = p.status;\n'
+             '    // Stack: the tab shows one pane at a time; its header lists them all, a click brings one to the front.\n'
+             '    const inStack = p.zoomed && stacked(p.tab), others = inStack ? all.filter(o => o.tab === p.tab) : [];'),
+            ('      .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))\n'
+             '      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))\n'
+             '      .when(p.zoomed, el =>',
+             '      .when(inStack, el => el.child(h_flex().flex_shrink(1).min_w(0).gap(2).children(others.map(o => {\n'
+             '        const on = o.pane === pane, ic = icon(o.program, 13, on ? t.foreground : t.dim);\n'
+             '        return h_flex().id(`ph-st-${o.pane}`).h(22).px(8).gap(6).flex_shrink(1).min_w(0).items_center().rounded(6).cursor_pointer()\n'
+             '          .when(on, x => x.bg(t.hover)).text_color(on ? t.foreground : t.muted).font_medium().hover(s => s.bg(t.hover).text_color(t.foreground))\n'
+             '          .on_click((_e, cx) => { cx.stop_propagation(); showInStack(o.pane); })\n'
+             '          .when(Boolean(ic), x => x.child(ic)).child(div().truncate().max_w(180).child(paneName(o)));\n'
+             '      }))))\n'
+             '      .when(!inStack && Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))\n'
+             '      .when(!inStack, el => el.child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name)))\n'
+             '      .when(p.zoomed && !inStack, el =>'),
+            ('        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))',
+             '        .when(!inStack, x => x.child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })))'),
+        ]},
+        "renames": renames("sheet-pane", "my-sheet-pane"),
+    },
 ]
 
 
@@ -402,6 +438,11 @@ def patch_layout(layout):
             seen.add(mod)
     if seen != {"sheet-tabs", "sheet-side"}:
         raise SystemExit(f"layout main changed: expected sheet-tabs and sheet-side blocks, found {sorted(seen)}")
+    # Pane headers: my clone, with the Stack tabs.
+    for b in blocks(layout):
+        header = ((b.get("content") or {}).get("pane") or {}).get("header") or {}
+        if (header.get("content") or {}).get("mod") == "sheet-pane":
+            header["content"]["mod"] = "my-sheet-pane"
     # The sidebar: every panel of panels.js, its width up to almost the whole window.
     panel, terminals = find(layout, "panel"), find(layout, "main")
     if not panel or not terminals:

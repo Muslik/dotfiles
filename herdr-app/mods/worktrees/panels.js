@@ -238,3 +238,47 @@ export function reviewPane(id, tab) {
   return free[0].pane;
 }
 export const openInbox = (item) => openReview(item);
+
+// ---- a tab's panes side by side (Split) or one at a time (Stack). Stack is Herdr's zoom, kept on by the headless copy
+// of panels: in a stacked tab one pane is always zoomed, the pane header (my-sheet-pane) shows them all as tabs.
+
+export const STACK = "panes.stack"; // { [tab]: true }
+const tabNow = () => activeSpace()?.tabs.find((tb) => tb.active)?.id ?? null;
+export const stacked = (tab = tabNow()) => Boolean(tab && shared(STACK)?.[tab]);
+export const tabPanes = (tab) => panes().filter((p) => p.tab === tab);
+
+export function toggleStack(tab = tabNow()) {
+  if (!tab) return;
+  const on = !stacked(tab), next = { ...(shared(STACK) ?? {}) };
+  if (on) next[tab] = true; else delete next[tab];
+  setShared(STACK, next);
+  const list = tabPanes(tab), zoomed = list.find((p) => p.zoomed);
+  if (on && !zoomed && list.length > 1) run("pane.zoom", { pane: (list.find((p) => p.focused) ?? list[0]).pane });
+  if (!on && zoomed) run("pane.zoom", { pane: zoomed.pane });
+}
+
+// Brings a pane of a stacked tab to the front.
+export function showInStack(pane) {
+  const p = panes().find((x) => x.pane === pane);
+  if (!p) return;
+  const zoomed = tabPanes(p.tab).find((x) => x.zoomed);
+  if (zoomed?.pane === pane) return run("pane.focus", { pane });
+  if (zoomed) run("pane.zoom", { pane: zoomed.pane });
+  run("pane.zoom", { pane });
+}
+
+// The headless copy, often: a stacked tab with two panes or more shows one; one just opened (a split, a review) comes
+// to the front. seen: Map tab -> the panes it had last time. Closed tabs leave the list.
+export function keepStacks(seen) {
+  const map = shared(STACK) ?? {}, tabs = new Set(spaces().flatMap((s) => s.tabs.map((tb) => tb.id)));
+  for (const tab of Object.keys(map)) {
+    if (!tabs.has(tab)) continue;
+    const list = tabPanes(tab), known = seen.get(tab);
+    seen.set(tab, new Set(list.map((p) => p.pane)));
+    if (list.length < 2) continue;
+    const zoomed = list.find((p) => p.zoomed), fresh = known && list.find((p) => !known.has(p.pane));
+    if (fresh && zoomed?.pane !== fresh.pane) showInStack(fresh.pane);
+    else if (!zoomed) run("pane.zoom", { pane: (list.find((p) => p.focused) ?? list[0]).pane });
+  }
+  if (Object.keys(map).some((tab) => !tabs.has(tab))) setShared(STACK, Object.fromEntries(Object.keys(map).filter((tab) => tabs.has(tab)).map((tab) => [tab, true])));
+}

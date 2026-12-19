@@ -9,7 +9,7 @@ export const prefix = (c = config()) => c.prefix || DEFAULT_PREFIX;
 
 // [id, label, group, default key]; the key is "ctrl-shift-x" with the key as printed on the keycap.
 const FIXED = [
-  ["split-down", "Split down", "Panes", "'"], ["split-right", "Split right", "Panes", "v"], ["close-pane", "Close pane", "Panes", "x"], ["zoom", "Zoom", "Panes", "z"],
+  ["split-down", "Split down", "Panes", "'"], ["split-right", "Split right", "Panes", "v"], ["close-pane", "Close pane", "Panes", "x"], ["zoom", "Zoom", "Panes", "z"], ["stack", "Stack / Split", "Panes", "shift-z"],
   ["focus-left", "Focus ←", "Panes", "h"], ["focus-down", "Focus ↓", "Panes", "j"], ["focus-up", "Focus ↑", "Panes", "k"], ["focus-right", "Focus →", "Panes", "l"],
   ["swap-left", "Swap ←", "Panes", "shift-h"], ["swap-down", "Swap ↓", "Panes", "shift-j"], ["swap-up", "Swap ↑", "Panes", "shift-k"], ["swap-right", "Swap →", "Panes", "shift-l"],
   ["next-pane", "Next pane", "Panes", "o"], ["prev-pane", "Previous pane", "Panes", "shift-tab"], ["rename-pane", "Rename pane", "Panes", "shift-p"], ["resize", "Resize mode", "Panes", "shift-r"],
