@@ -66,7 +66,7 @@ CLONES = [
                 '    const prLabel = "";\n'
                 '    const can = { changes: place.repo && !space?.machine, tasks: workSpace, pr: workSpace && (prSummary?.bb || prSummary?.id) };\n'
                 '    // The open panel always has its button, so it can be closed wherever you go with it.\n'
-                '    const open = sideShown(), closer = open ? 28 : 0;\n'
+                '    const open = sideShown();\n'
                 '    const buttons = panelList().filter(p => p.id === open || (!p.hidden && can[p.id] !== false && (p.id !== "pr" || can.pr)))\n'
                 '      .map(p => ({ ...p, label: p.name + (p.id === "changes" && changed ? ` ${changed}` : p.id === "agents" && inbox.length ? ` ${inbox.length}` : p.id === "pr" ? prLabel : "") }));\n'
                 '    // What has a use here; an open panel without one steps aside.\n'
@@ -74,11 +74,11 @@ CLONES = [
             ),
             (
                 'const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);',
-                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 28 + closer);',
+                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 0);',
             ),
             (
                 'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
-                'const iconWidths = buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0) + 28 + closer;',
+                'const iconWidths = buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0);',
             ),
             ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
             ('  syncPanel(space, panel, body, enabled, cx) {',
@@ -117,9 +117,7 @@ CLONES = [
                 '.when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))\n'
                 '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
                 '.gap(3).children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
-                '          p.id === "agents" ? urgent && div().size(7).rounded(4).bg(t.blocked) : p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))\n'
-                '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-wide", svg(`mods/panels/${isWide() ? "narrow" : "widen"}.svg`).size(14), isWide() ? "Back to its width" : "Widen the sidebar", () => toggleWide(rowWidth))))\n'
-                '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-close", svg("mods/workspace-chrome/x.svg").size(14), "Close the sidebar", () => closeSide())))',
+                '          p.id === "agents" ? urgent && div().size(7).rounded(4).bg(t.blocked) : p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))',
             ),
         ]},
         "renames": renames("sheet-tabs", "my-sheet-tabs") + [('mod: "new-menu"', 'mod: "my-new-menu"'), ('openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab"', 'openOverlay({ mod: "ctx-menu", kind: "popup", width: 270, height: 600, props: { tab: "tab"')],
