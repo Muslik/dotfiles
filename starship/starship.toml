@@ -1,0 +1,5 @@
+[custom.worktree]
+command = "wt prompt"
+when = "wt prompt >/dev/null 2>&1"
+format = "[\\[$output\\]]($style) "
+style = "bold yellow"

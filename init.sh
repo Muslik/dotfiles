@@ -14,6 +14,12 @@ ln -s "$DOTFILES/nvim" ~/.config/nvim
 ln -s "$DOTFILES/gitui" ~/.config/gitui
 ln -s "$DOTFILES/wezterm" ~/.config/wezterm
 ln -s "$DOTFILES/yazi" ~/.config/yazi
+ln -sfn "$DOTFILES/starship/starship.toml" ~/.config/starship.toml
+
+mkdir -p ~/.local/bin
+for tool in "$DOTFILES"/bin/*; do
+    ln -sfn "$tool" ~/.local/bin/"$(basename "$tool")"
+done
 
 # herdr keeps sockets, logs and session state in its config dir, so link the file
 mkdir -p ~/.config/herdr
@@ -36,7 +42,7 @@ touch ~/.hushlogin
 
 if [[ "$OS" == "Darwin" ]]; then
     # macOS
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    command -v brew >/dev/null || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     brew bundle --file "$DOTFILES/Brewfile"
 
     git config --global credential.helper osxkeychain
@@ -45,8 +51,8 @@ if [[ "$OS" == "Darwin" ]]; then
     ln -s "$DOTFILES/yabai" ~/.config/yabai
     ln -s "$DOTFILES/skhd" ~/.config/skhd
 
-    brew services start yabai
-    brew services start skhd
+    yabai --start-service
+    skhd --start-service
     echo "$(whoami) ALL=(root) NOPASSWD: sha256:$(shasum -a 256 $(which yabai) | cut -d " " -f 1) $(which yabai) --load-sa" | sudo tee /private/etc/sudoers.d/yabai
     sudo yabai --load-sa
     [[ -f ~/.ssh/id_rsa ]] && ssh-add ~/.ssh/id_rsa
