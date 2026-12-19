@@ -2,7 +2,8 @@
 // Feedback for a Plannotator review written by Plannotator's own code, so Herdr's Inbox sends exactly what the
 // browser would. Argument: a file holding JSON { markdown, title, subject, annotations: [{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT",
 // text?, originalText?, start?, end?, isQuickLabel?, quickLabelTip?, images? }], images?: [{ path, name }],
-// answers?: [{ line, answer }] (Plannotator's QuestionAnswer for the `:::question` block at that line) } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
+// answers?: [{ line, answer }] (Plannotator's QuestionAnswer for the `:::question` block at that line),
+// edit?: { base, text, path? } (the person's edit: a file saved to disk at path, else the plan's "Direct Edits") } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
 
 const SRC = process.env.PLANNOTATOR_SRC ?? `${process.env.HOME}/.claude/plugins/marketplaces/plannotator`;
 const { parseMarkdownToBlocks, exportAnnotations } = await import(`${SRC}/packages/ui/utils/parser.ts`);
@@ -29,4 +30,12 @@ for (const [n, { line, answer }] of (input.answers ?? []).entries()) {
   annotations.push({ ...buildQuestionAnswerAnnotation(block?.id ?? "", answer, annotations.length + n + 1), type: "COMMENT" });
 }
 const images = (input.images ?? []).map((i: any) => ({ path: i.path, name: i.name }));
-process.stdout.write(JSON.stringify({ feedback: exportAnnotations(blocks, annotations, images, input.title, input.subject), annotations }));
+let feedback = exportAnnotations(blocks, annotations, images, input.title, input.subject);
+if (input.edit) {
+  const e = input.edit, edits = await import(`${SRC}/packages/shared/direct-edits.ts`);
+  const name = (e.path ?? "plan.md").split("/").at(-1);
+  feedback = e.path
+    ? edits.composeFeedbackWithEditSections(feedback, "", edits.buildSavedFileChangesSection([{ path: e.path, basename: name, beforeText: e.base, afterText: e.text }]))
+    : edits.composeFeedbackWithDirectEdits(feedback, edits.buildDirectEditsSection(e.base, e.text, false));
+}
+process.stdout.write(JSON.stringify({ feedback, annotations }));

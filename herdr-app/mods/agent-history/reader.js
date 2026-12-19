@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { exec, notify, shared, setShared, openOverlay, settings, pickFiles, appHome } from "herdr";
-import { document, decide, exportFeedback, questions } from "./plannotator.js";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, EditorState, Editor } from "gpui-base";
+import { exec, notify, shared, setShared, openOverlay, settings, appHome, writeTextFile } from "herdr";
+import { document, decide, exportFeedback, questions, previousVersion } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
@@ -16,7 +16,7 @@ import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 // version shows as changes. The browser does the rest.
 
 const VERB = { plan: ["Approve", "Request changes"] };
-const MODES = "reader.modes", ANSWERS = "inbox.answers", ICONS = "mods/agent-history/icons", PROSE = "Geist";
+const MODES = "reader.modes", ANSWERS = "inbox.answers", EDITS = "inbox.edits", VIEW = "reader.view", ICONS = "mods/agent-history/icons", PROSE = "Geist";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -68,6 +68,50 @@ export class Reader {
     setShared(DRAFTS, all);
   }
 
+  // The person's edit of the document: { base, text, path? } (path when it was saved to that file), kept like the notes.
+  get edit() { return (shared(EDITS) ?? {})[this.item.id] ?? null; }
+  set edit(value) { const all = { ...(shared(EDITS) ?? {}) }; if (value) all[this.item.id] = value; else delete all[this.item.id]; setShared(EDITS, all); }
+  get filePath() { return this.item.mode === "annotate" && typeof this.item.target === "string" && /\.(md|markdown|mdx|txt)$/i.test(this.item.target) ? this.item.target : null; }
+
+  // Edit (as Plannotator's): the source in an editor; Done keeps it (a file is saved to disk), Cancel drops it.
+  startEdit() {
+    if (this.editing || !this.doc) return;
+    this.editing = EditorState.new({ language: "markdown", value: this.doc.text, font_family: mono() });
+    this.editing.set_soft_wrap(true);
+  }
+
+  finishEdit(keep, cx) {
+    const state = this.editing;
+    if (!state) return;
+    this.editing = null;
+    const text = state.value(), was = this.doc.text, base = this.doc.original;
+    this.spentEditors = [...(this.spentEditors ?? []), state];
+    if (!keep || text === was) return cx.notify();
+    cx.spawn(async (cx) => {
+      const path = this.filePath;
+      try {
+        if (path) await writeTextFile(path, text, was);
+        this.edit = text === base ? null : { base, text, ...(path ? { path } : {}) };
+        this.apply(text, cx);
+        if (path) notify({ title: "Saved", body: path, level: "success", timeout: 1500 });
+      } catch (e) { this.error = `Couldn't save: ${e?.message ?? e}`; cx.notify(); }
+    });
+  }
+
+  // The document now reads text: its blocks, questions and pictures again, the notes moved to where their text is.
+  apply(text, cx) {
+    this.doc.text = text;
+    this.parts = blocks(text);
+    this.pictures(cx);
+    const lost = this.reanchor();
+    if (lost) this.error = `${lost} note${lost > 1 ? "s" : ""} no longer matched the edited text and ${lost > 1 ? "were" : "was"} dropped.`;
+    cx.spawn(async (cx) => { this.questions = await questions(text).catch(() => []); cx.notify(); });
+    cx.notify();
+  }
+
+  get view() { return { wide: false, focus: false, ...(shared(VIEW) ?? {}) }; }
+  setView(key) { setShared(VIEW, { ...this.view, [key]: !this.view[key] }); }
+
   // Answers to the document's `:::question` blocks: { [key]: { selected: [], text?, note? } }, kept like the notes.
   get answers() { return (shared(ANSWERS) ?? {})[this.item.id] ?? {}; }
   setAnswer(key, change) {
@@ -108,7 +152,10 @@ export class Reader {
 
   release() {
     this.aiInput?.release();
-    for (const f of Object.values(this.fields ?? {})) f.release();
+    this.editing?.release();
+    for (const f of [...Object.values(this.fields ?? {}), ...(this.spentEditors ?? [])]) f.release();
+    this.editing = null;
+    this.spentEditors = [];
     this.aiInput = null;
     this.fields = {};
   }
@@ -134,10 +181,13 @@ export class Reader {
     cx.spawn(async (cx) => {
       try {
         this.doc = await document(this.item);
+        this.doc.original = this.doc.text;
+        if (this.edit?.base === this.doc.text) this.doc.text = this.edit.text;
+        else if (this.edit) this.edit = null;
         this.parts = blocks(this.doc.text);
         this.questions = await questions(this.doc.text).catch(() => []);
         this.pictures(cx);
-        this.diff = this.doc.previous != null ? lineDiff(this.doc.previous, this.doc.text) : null;
+        this.previous = this.doc.previous ?? (this.item.mode === "annotate" ? await previousVersion(this.item, this.doc.original).catch(() => null) : null);
         if (this.revised) {
           const lost = this.reanchor();
           this.error = `A new version came: read it, then decide.${lost ? ` ${lost} note${lost > 1 ? "s" : ""} no longer matched and ${lost > 1 ? "were" : "was"} dropped.` : ""}`;
@@ -191,21 +241,22 @@ export class Reader {
 
   send(decision, cx) {
     if (this.busy || !this.doc || this.closed) return;
-    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached, answers = discard ? [] : this.answerList();
+    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached, answers = discard ? [] : this.answerList(), edit = discard ? null : this.edit;
     if (discard) decision = "approve";
-    if (decision === "changes" && !notes.length && !images.length && !answers.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
+    if (decision === "changes" && !notes.length && !images.length && !answers.length && !edit) { this.error = "Add a note or a comment first."; cx.notify(); return; }
     this.busy = decision;
     this.error = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const out = await exportFeedback(this.item, this.doc, "", notes, images, answers);
+        const out = await exportFeedback(this.item, this.doc, "", notes, images, answers, edit);
         const result = await decide(this.item, this.doc, decision, out);
         this.busy = null;
         if (result === "stale") { this.revised = true; this.doc = null; this.load(cx); return; }
         this.notes = [];
         this.attached = [];
         this.clearAnswers();
+        this.edit = null;
         clearThread(this.item.id);
         notify({ title: result === "decided" ? "Already decided" : decision === "approve" ? "Approved" : "Changes requested",
           body: this.item.title, level: result === "decided" ? "warning" : "success", timeout: 3000 });
@@ -230,8 +281,8 @@ export class Reader {
 
   // The document column's width, from the reader's own (on its root): less the outline and the tabs beside it.
   get docWidth() {
-    const full = this.full || 480, side = this.split && this.side ? (this.wide ? 340 : 320) : 0;
-    return full - side - (this.wide && this.parts.some((b) => b.kind === "heading") ? 220 : 0);
+    const full = this.full || 480, focus = this.view.focus, side = this.split && this.side && !focus ? (this.wide ? 340 : 320) : 0;
+    return full - side - (this.wide && !focus && this.parts.some((b) => b.kind === "heading") ? 220 : 0);
   }
 
   // Room for the tabs beside the document: the window, or a panel at least 760 px wide.
@@ -241,7 +292,7 @@ export class Reader {
 
   // The decision button: Approve ▾ with nothing to say, Send Feedback ▾ once there are notes; its menu as Plannotator's.
   decision(t) {
-    const n = this.notes.length + this.attached.length + this.answerList().length, approvable = this.doc?.gate !== false, plan = this.item.mode === "plan";
+    const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit ? 1 : 0), approvable = this.doc?.gate !== false, plan = this.item.mode === "plan";
     const good = !n && approvable, label = good ? "Approve" : "Send Feedback", action = good ? "approve" : "changes", many = `${n} annotation${n > 1 ? "s" : ""}`;
     const items = n ? [
       { icon: "send", text: "Send with a note…", sub: `Add an overall note on top of your ${many}`, note: true, action: "changes" },
@@ -331,7 +382,7 @@ export class Reader {
     const top = !k ? 4 : b.kind === "heading" ? (b.level <= 2 ? 22 : 16) : b.kind === "item" && prev?.kind === "item" ? 2 : prev?.kind === "heading" ? 6 : 12;
     const pinning = this.modes.input === "pinpoint", hot = pinning && this.hovered === k;
     const z = () => settings().zoom || 1;
-    const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(pinning ? Math.max(top, 4) + 16 : top).when(this.wide, (x) => x.max_w(900))
+    const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(pinning ? Math.max(top, 4) + 16 : top).when(this.wide && !this.view.wide, (x) => x.max_w(872))
       .on_mouse_up("left", (e) => { this.pointer = { x: e.position.x / z(), y: e.position.y / z() }; })
       .child(!pinning ? el : div().id(`rd-pin-${k}`).relative().mx(-6).px(5).py(2).rounded(6).border_1().cursor_pointer()
         .border_color(hot ? t.accent : "#00000000").when(hot, (x) => x.bg(tint(t.accent, "14")))
@@ -398,9 +449,18 @@ export class Reader {
       .child(div().text_color(t.foreground).child(`${done}/${qs.length}`)).child(div().text_color(t.dim).child("answered")));
   }
 
+  // Changes shown in place of the document: since the last version (±), or the person's edit (its card's Diff).
+  get diff() {
+    if (this.changes === "edit" && this.edit) return lineDiff(this.edit.base, this.edit.text);
+    if (this.changes && this.previous != null) return lineDiff(this.previous, this.doc.original);
+    return null;
+  }
+
   diffView(t) {
     const color = { add: tint(t.done, "26"), del: tint(t.blocked, "26") }, sign = { add: "+", del: "−", same: " " };
-    return v_flex().px(this.wide ? 40 : 20).py(12).font_family(mono()).text_size(12.5).children(this.diff.map((d, i) =>
+    return v_flex().px(this.wide ? 40 : 20).py(12).font_family(mono()).text_size(12.5)
+      .child(div().pb(8).text_size(12).text_color(t.dim).font_family(PROSE).child(this.changes === "edit" ? "Your edit" : "Changes since the last version"))
+      .children(this.diff.map((d, i) =>
       h_flex().id(`rd-diff-${i}`).flex_shrink_0().when(d.kind !== "same", (el) => el.bg(color[d.kind]))
         .child(div().w(16).flex_none().text_color(d.kind === "add" ? t.done : d.kind === "del" ? t.blocked : t.dim).child(sign[d.kind]))
         .child(div().flex_1().min_w(0).whitespace_normal().text_color(d.kind === "same" ? t.muted : t.foreground).child(d.text || " "))));
@@ -413,7 +473,7 @@ export class Reader {
     if (!this.doc) return [v_flex().pt(40).px(16).gap(8).items_center().text_size(13).text_color(t.dim)
       .child(this.error ? div().whitespace_normal().text_center().child(this.error) : div().child("Loading…"))
       .when(Boolean(this.error), (el) => el.child(this.button(t, "rd-open", "Open in browser", "plain", () => this.browser())))];
-    if (this.changes && this.diff) return [this.diffView(t)];
+    if (this.diff) return [this.diffView(t)];
     return this.parts.map((b, k) => this.block(t, b, k));
   }
 
@@ -435,11 +495,26 @@ export class Reader {
         .child(svg(`${ICONS}/image.svg`).size(12)).child(n.images.map((x) => x.name).join(", "))));
   }
 
+  // The person's edit as Plannotator shows it: where, +added / −removed, Diff, and what happens with it.
+  editCard(t) {
+    const e = this.edit, d = lineDiff(e.base, e.text), add = d.filter((x) => x.kind === "add").length, del = d.filter((x) => x.kind === "del").length;
+    return v_flex().id("rd-edits").flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_size(12).font_semibold().text_color(t.accent).child("Edits"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(e.path ?? "this document"))
+        .child(div().text_size(12).text_color(t.done).child(`+${add}`)).child(div().text_size(12).text_color(t.ansi1 ?? t.blocked).child(`−${del}`))
+        .child(h_flex().id("rd-edits-diff").h(24).px(8).items_center().rounded(6).cursor_pointer().text_size(12).text_color(this.changes === "edit" ? t.foreground : t.muted)
+          .when(this.changes === "edit", (x) => x.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.changes = this.changes === "edit" ? false : "edit"; if (!this.split) this.side = null; cx.notify(); }).child("Diff"))
+        .child(this.iconButton(t, "rd-edits-x", "close", e.path ? "Forget the edit (the file stays as saved)" : "Drop the edit", (_e, cx) => { this.edit = null; if (!e.path) this.apply(e.base, cx); cx.notify(); })))
+      .child(div().text_size(12).text_color(t.dim).child(e.path ? "Saved to disk; sent with feedback as context." : "Sent to the agent as the exact changes to make."));
+  }
+
   notesTab(t) {
     const notes = this.notes;
-    if (!notes.length && !this.attached.length && !(this.questions ?? []).some((q) => this.answered(q))) return v_flex().flex_1().pt(48).px(20).gap(4).items_center().text_size(13).text_color(t.dim)
+    if (!notes.length && !this.edit && !this.attached.length && !(this.questions ?? []).some((q) => this.answered(q))) return v_flex().flex_1().pt(48).px(20).gap(4).items_center().text_size(13).text_color(t.dim)
       .child(div().text_color(t.muted).child("No annotations yet")).child("Select text to annotate");
     return v_flex().id("rd-cards").flex_1().min_h(0).overflow_y_scroll().py(10).gap(8)
+      .when(Boolean(this.edit), (el) => el.child(this.editCard(t)))
       .children(notes.map((n, i) => this.card(t, n, i)))
       .children((this.questions ?? []).filter((q) => this.answered(q)).map((q) => {
         const a = this.answers[q.key], at = this.parts.findIndex((b) => b.kind === "question" && q.line > b.line && q.line <= b.endLine);
@@ -521,6 +596,21 @@ export class Reader {
           .on_click((_e, cx) => { this.changes = false; this.scroll.scroll_to_item(k); cx.notify(); }).child(b.heading))));
   }
 
+  // Wide, Focus, Edit and the changes since the last version, as icons; while editing, Cancel and Done.
+  viewButtons(t) {
+    const v = this.view;
+    if (this.editing) return h_flex().flex_none().gap(6)
+      .child(h_flex().id("rd-edit-cancel").h(30).px(10).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.finishEdit(false, cx)).child("Cancel"))
+      .child(h_flex().id("rd-edit-done").h(30).px(12).items_center().rounded(7).cursor_pointer().bg(t.accent).text_color(t.accent_foreground).text_size(13).font_medium()
+        .hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.finishEdit(true, cx)).child(this.filePath ? "Save" : "Done"));
+    return h_flex().flex_none().gap(2).pr(6).mr(2).border_r(1).border_color(t.border)
+      .when(this.wide, (el) => el.child(this.iconButton(t, "rd-v-wide", "wide", v.wide ? "Narrow the text" : "Wide: the text fills the window", () => this.setView("wide"), { active: v.wide })))
+      .child(this.iconButton(t, "rd-v-focus", "focus", v.focus ? "Leave Focus" : "Focus: only the text", () => this.setView("focus"), { active: v.focus }))
+      .child(this.iconButton(t, "rd-v-edit", "edit", this.filePath ? "Edit the file (saved to disk)" : "Edit the document (sent as an edit)", (_e, cx) => { this.changes = false; this.startEdit(); cx.notify(); }, { active: Boolean(this.edit) }))
+      .when(this.previous != null, (el) => el.child(this.iconButton(t, "rd-changes-toggle", "changes", "Changes since the last version", (_e, cx) => { this.changes = this.changes === "version" ? false : "version"; cx.notify(); }, { active: this.changes === "version" })));
+  }
+
   sideButtons(t) {
     const n = this.notes.length, toggle = (id) => (_e, cx) => { this.side = this.side === id ? null : id; cx.notify(); };
     return h_flex().flex_none().gap(2)
@@ -538,17 +628,17 @@ export class Reader {
         .child(div().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))
         .child(this.chip(t, it.tag))
         .child(div().flex_1())
-        .when(ready && Boolean(this.diff), (el) => el.child(this.iconButton(t, "rd-changes-toggle", "changes", "Changes since the last version", (_e, cx) => { this.changes = !this.changes; cx.notify(); }, { active: this.changes })))
+        .when(ready, (el) => el.child(this.viewButtons(t)))
         .when(this.wide && ready, (el) => el
           .child(h_flex().id("rd-close").h(30).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.onBack?.(cx))
             .child(svg(`${ICONS}/close.svg`).size(14)).child("Close"))
           .child(this.decision(t)))
-        .when(ready, (el) => el.child(this.sideButtons(t)))
+        .when(ready && !this.view.focus, (el) => el.child(this.sideButtons(t)))
         .when(!this.wide && ready, (el) => el.child(this.iconButton(t, "rd-expand", "expand", "Open in a window", () => this.expand())))
         .child(this.iconButton(t, "rd-browser", "browser", "Open in the browser", () => this.browser())))
       .when(Boolean(it.sub) && !this.wide, (el) => el.child(div().px(16).pb(6).mt(-4).truncate().font_family(mono()).text_size(11.5).text_color(t.dim).child(it.sub)))
-      .when(ready && !this.changes && !(this.side && !this.split), (el) => el.child(this.toolbar(t)));
+      .when(ready && !this.changes && !this.editing && !this.view.focus && !(this.side && !this.split), (el) => el.child(this.toolbar(t)));
   }
 
   // The narrow panel's bottom row: how many notes, Close and the decision.
@@ -569,20 +659,21 @@ export class Reader {
     const ready = Boolean(this.doc) && !this.closed;
     if (ready) ask(this.item, cx);
     const page = stop(div().id("rd-page").flex_1().min_w(0).min_h(0).when(this.split, (el) => el.h_full()).relative()
-      .child(v_flex().id("rd-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(24).children(this.document(t))));
+      .child(this.editing ? div().id("rd-editor").absolute().inset_0().p(8).child(Editor.new(this.editing).size_full())
+        : v_flex().id("rd-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(24).children(this.document(t))));
     const measure = (el) => el.on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - this.full) > 4 || !this.full) { this.full = w; cx.notify(); } });
     if (!this.split) return measure(v_flex().id("reader").size_full().min_h(0)).child(this.head(t, ready))
-      .child(ready && this.side ? div().flex_1().min_h(0).child(this.sidePanel(t, cx)) : page)
+      .child(ready && this.side && !this.view.focus ? div().flex_1().min_h(0).child(this.sidePanel(t, cx)) : page)
       .when(ready, (el) => el.child(this.footer(t)));
     if (!this.wide) return measure(v_flex().id("reader").size_full().min_h(0)).child(this.head(t, ready))
       .child(h_flex().flex_1().min_h(0).child(page)
-        .when(ready && Boolean(this.side), (el) => el.child(div().w(320).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))))
+        .when(ready && Boolean(this.side) && !this.view.focus, (el) => el.child(div().w(320).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))))
       .when(ready, (el) => el.child(this.footer(t)));
     return measure(v_flex().id("reader").size_full().min_h(0).bg(t.background).text_color(t.foreground)).child(this.head(t, ready))
       .when(Boolean(this.error) && ready, (el) => el.child(div().px(16).py(6).whitespace_normal().text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(this.error)))
       .child(h_flex().flex_1().min_h(0)
-        .when(ready && this.parts.some((b) => b.kind === "heading"), (el) => el.child(this.outline(t)))
+        .when(ready && !this.view.focus && this.parts.some((b) => b.kind === "heading"), (el) => el.child(this.outline(t)))
         .child(page)
-        .when(ready && Boolean(this.side), (el) => el.child(div().w(340).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))));
+        .when(ready && Boolean(this.side) && !this.view.focus, (el) => el.child(div().w(340).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))));
   }
 }

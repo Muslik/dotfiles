@@ -44,7 +44,7 @@ export function inboxItems(reviews) {
   const items = reviews.map((r) => {
     const { space, tab } = where(r.terminal);
     return { id: r.id, kind: "review", terminal: r.terminal ?? null, space: space?.id ?? null, tab: tab?.id ?? null, title: titleOf(r), sub: subOf(space, tab, r.terminal),
-      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.label === "annotate-last" ? "annotate-last" : r.mode, pid: r.pid, port: r.port, target: targetOf(r) ?? null,
+      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.label === "annotate-last" ? "annotate-last" : r.mode, pid: r.pid, port: r.port, target: targetOf(r) ?? null, project: r.project ?? null,
       native: r.kind === "native", worktree: r.kind === "worktree" };
   });
   for (const a of agents()) {

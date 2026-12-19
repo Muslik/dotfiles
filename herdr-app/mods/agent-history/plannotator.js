@@ -87,13 +87,13 @@ const SUBJECT = { plan: ["Plan Feedback", "plan"], "annotate-last": ["Message Fe
 // attached to the whole review ({ path, name }), and answers to its `:::question` blocks ({ line, answer } with
 // Plannotator's QuestionAnswer).
 // Resolves { feedback, annotations } in Plannotator's shape, or null when there's nothing to say.
-export async function exportFeedback(r, doc, comment, notes, images = [], answers = []) {
+export async function exportFeedback(r, doc, comment, notes, images = [], answers = [], edit = null) {
   const all = [...(comment.trim() ? [{ type: "GLOBAL_COMMENT", text: comment.trim() }] : []), ...notes];
-  if (!all.length && !images.length && !answers.length) return null;
+  if (!all.length && !images.length && !answers.length && !edit) return null;
   const [title, subject] = SUBJECT[r.mode] ?? ["File Feedback", "file"];
   const dir = `${appHome()}/data/plans/tmp`, input = `${dir}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.json`;
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all, images, answers }));
+  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all, images, answers, edit }));
   try {
     const res = await exec("bun", [`${appHome()}/mods/agent-history/feedback.ts`, input], { timeout: 20000 });
     if (res.code !== 0) throw new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
@@ -181,4 +181,19 @@ export async function history(since = 0) {
     }
   }));
   return all.sort((a, b) => b.at - a.at);
+}
+
+// The version of an annotated file before this one, from Plannotator's history (~/.plannotator/history/<project>/
+// annotate-<name>-<hash>/NNN.md): the folder whose newest version is this text. null when there is none.
+export async function previousVersion(r, text) {
+  const name = String(r.target ?? "").split("/").at(-1)?.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  if (!name || !r.project) return null;
+  const root = `${home()}/.plannotator/history/${r.project}`;
+  for (const dir of (await fs.readdir(root).catch(() => [])).filter((d) => d.startsWith(`annotate-${name}`))) {
+    const files = (await fs.readdir(`${root}/${dir}`).catch(() => [])).filter((f) => /^\d+\.md$/.test(f)).sort();
+    if (files.length < 2) continue;
+    if (await fs.readFile(`${root}/${dir}/${files.at(-1)}`, "utf8").catch(() => null) !== text) continue;
+    return fs.readFile(`${root}/${dir}/${files.at(-2)}`, "utf8").catch(() => null);
+  }
+  return null;
 }
