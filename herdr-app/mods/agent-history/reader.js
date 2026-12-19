@@ -654,7 +654,7 @@ export class Reader {
     const it = this.item;
     return v_flex().id("rd-head").flex_none().border_b(1).border_color(t.border).on_mouse_down("left", (e) => { this.pointer = this.at(e); })
       .child(h_flex().px(8).py(8).gap(6).items_center()
-        .when(Boolean(this.onBack) && !this.wide, (el) => el.child(this.iconButton(t, "rd-back", this.pane ? "close" : "back", this.pane ? "Close" : "Back to the Inbox", (_e, cx) => this.onBack(cx))))
+        .when(Boolean(this.onBack) && !this.wide && !this.pane, (el) => el.child(this.iconButton(t, "rd-back", "back", "Back to the Inbox", (_e, cx) => this.onBack(cx))))
         .child(div().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))
         .child(this.chip(t, it.tag))
         .child(div().flex_1())
