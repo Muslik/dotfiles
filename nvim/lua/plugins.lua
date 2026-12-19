@@ -150,7 +150,6 @@ lazy.setup({
   { 'iamcco/markdown-preview.nvim', build = 'cd app && npm install' },
   'lewis6991/gitsigns.nvim',
   'tpope/vim-fugitive',
-  'zbirenbaum/copilot.lua',
   'folke/zen-mode.nvim',
   {
     'nvim-neotest/neotest',

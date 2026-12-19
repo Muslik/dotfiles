@@ -92,7 +92,6 @@ cmp.setup({
         luasnip = '(Snippet)',
         buffer = '(Buffer)',
         tmux = '(TMUX)',
-        copilot = '(Copilot)',
         treesitter = '(TreeSitter)',
       },
     }),
