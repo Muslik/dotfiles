@@ -65,6 +65,7 @@ XDG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 DEFAULT_BASE = os.environ.get("WT_BASE") or "master"
 WORKTREE_HOME = os.environ.get("WORKTREE_HOME") or os.path.expanduser("~/.worktrees")
 POST_CREATE = os.environ.get("WT_POST_CREATE") or os.path.join(XDG, "wt", "post-create")
+NEW_BRANCH_RE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$")
 
 HELP = f"""Usage:
   wt                             pick an EXISTING branch (fzf) and attach a worktree
@@ -433,6 +434,8 @@ def cmd_path(repo, target):
 
 
 def cmd_create(repo, branch, base, base_provided, create_new):
+    if create_new and not NEW_BRANCH_RE.match(branch):
+        die("имя ветки должно быть KEY-123-short-description (например AVIA-13916-ott-ui-v4)")
     branch_slug = sanitize(branch)
     if not branch_slug:
         die("branch '%s' cannot be converted to a directory name" % branch)
