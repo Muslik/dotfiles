@@ -57,8 +57,6 @@ autoload -Uz compinit && compinit
 # bun completions
 [ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
-eval "$(fnm env --use-on-cd --shell zsh)"
-
 show_file_or_dir_preview="if [ -d {} ]; then tree -C {} | head -200; else bat -n --color=always --line-range :500 {}; fi"
 
 export FZF_CTRL_T_OPTS="--preview '$show_file_or_dir_preview'"
@@ -72,14 +70,8 @@ _fzf_git_fzf() {
     --bind='ctrl-/:change-preview-window(down,50%,border-top|hidden|)' "$@"
 }
 
-if [[ -s "${ZDOTDIR:-$HOME}/.zprezto/init.zsh" ]]; then
-  if [[ -z "${CLAUDECODE}" ]]; then
-    source "${ZDOTDIR:-$HOME}/.zprezto/init.zsh"
-  fi
-fi
-
-alias claude="SHELL=/bin/bash /Users/dzhabrail/.local/bin/claude"
-alias claude-tmp="CLAUDE_EPHEMERAL=1 SHELL=/bin/bash /Users/dzhabrail/.local/bin/claude"
+alias claude="SHELL=/bin/bash $HOME/.local/bin/claude"
+alias claude-tmp="CLAUDE_EPHEMERAL=1 SHELL=/bin/bash $HOME/.local/bin/claude"
 alias claude-prune-done="python3 ~/.claude/hooks/session-title.py prune-done"
 
 [[ "$TERM_PROGRAM" == "kiro" ]] && . "$(kiro --locate-shell-integration-path zsh)"
@@ -87,7 +79,7 @@ alias claude-prune-done="python3 ~/.claude/hooks/session-title.py prune-done"
 . "$HOME/.local/bin/env"
 
 # Added by Antigravity
-export PATH="/Users/dzhabrail/.antigravity/antigravity/bin:$PATH"
+export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
 
 eval "$(zoxide init zsh)"
 
@@ -95,8 +87,5 @@ eval "$(zoxide init zsh)"
 export PATH="$HOME/.atrium/bin:$PATH"
 
 
-# Added by Antigravity CLI installer
-export PATH="$HOME/.local/bin:$PATH"
-
 # opencode
-export PATH=/Users/dzhabrail/.opencode/bin:$PATH
+export PATH="$HOME/.opencode/bin:$PATH"
