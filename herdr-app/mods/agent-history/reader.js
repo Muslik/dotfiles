@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { exec, notify, shared, setShared, openOverlay, settings } from "herdr";
+import { exec, notify, shared, setShared, openOverlay, settings, pickFiles } from "herdr";
 import { document, decide, exportFeedback } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
@@ -14,7 +14,7 @@ import { openNote, addNote, DRAFTS } from "./note.js";
 // toolbar's modes are shared "reader.modes". A plan's earlier version shows as changes. The browser does the rest.
 
 const VERB = { plan: ["Approve", "Request changes"] };
-const MODES = "reader.modes", ICONS = "mods/agent-history/icons", PROSE = "Geist";
+const MODES = "reader.modes", ATTACHED = "inbox.attachments", ICONS = "mods/agent-history/icons", PROSE = "Geist";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -63,6 +63,27 @@ export class Reader {
     const all = { ...(shared(DRAFTS) ?? {}) };
     if (list.length) all[this.item.id] = list; else delete all[this.item.id];
     setShared(DRAFTS, all);
+  }
+
+  // Pictures attached to the whole review: [{ path, name }], kept like the notes until sent.
+  get attached() { return (shared(ATTACHED) ?? {})[this.item.id] ?? []; }
+  set attached(list) {
+    const all = { ...(shared(ATTACHED) ?? {}) };
+    if (list.length) all[this.item.id] = list; else delete all[this.item.id];
+    setShared(ATTACHED, all);
+  }
+
+  attach(cx) {
+    cx.spawn(async (cx) => {
+      const files = await pickFiles({ prompt: "Pictures for the agent", multiple: true }).catch(() => null);
+      if (files?.length) this.attached = [...this.attached, ...files.filter((f) => !this.attached.some((a) => a.path === f)).map((path) => ({ path, name: path.split("/").at(-1) }))];
+      cx.notify();
+    });
+  }
+
+  copy() {
+    if (!this.doc) return;
+    exec("sh", ["-c", "printf %s \"$1\" | pbcopy", "sh", this.doc.text]).then(() => notify({ title: "Copied", body: this.item.title, level: "success", timeout: 1500 }), () => null);
   }
 
   // Text you are typing that switching away would lose.
@@ -155,18 +176,19 @@ export class Reader {
 
   send(decision, cx) {
     if (this.busy || !this.doc || this.closed) return;
-    const text = this.comment?.value() ?? "", notes = this.notes;
-    if (decision === "changes" && !text.trim() && !notes.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
+    const text = this.comment?.value() ?? "", notes = this.notes, images = this.attached;
+    if (decision === "changes" && !text.trim() && !notes.length && !images.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
     this.busy = decision;
     this.error = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const out = await exportFeedback(this.item, this.doc, text, notes);
+        const out = await exportFeedback(this.item, this.doc, text, notes, images);
         const result = await decide(this.item, this.doc, decision, out);
         this.busy = null;
         if (result === "stale") { this.revised = true; this.doc = null; this.load(cx); return; }
         this.notes = [];
+        this.attached = [];
         notify({ title: result === "decided" ? "Already decided" : decision === "approve" ? "Approved" : "Changes requested",
           body: this.item.title, level: result === "decided" ? "warning" : "success", timeout: 3000 });
         this.onDone(cx);
@@ -209,7 +231,7 @@ export class Reader {
   }
 
   toolbar(t) {
-    const { input, mode } = this.modes, wordy = !this.width || this.width >= 440, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
+    const { input, mode } = this.modes, wordy = !this.width || this.width >= 440, roomy = !this.width || this.width >= 720, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
     return h_flex().flex_none().flex_wrap().px(this.wide ? 20 : 12).py(8).gap(8).items_center()
       .child(group()
         .child(this.iconButton(t, "rd-in-select", "select", "Select text", () => this.setMode("input", "select"), { active: input === "select", text: wordy ? "Select" : null }))
@@ -219,7 +241,11 @@ export class Reader {
         .child(this.iconButton(t, "rd-m-comment", "comment", "Comment right away", () => this.setMode("mode", "comment"), { active: mode === "comment" }))
         .child(this.iconButton(t, "rd-m-redline", "redline", "Redline: mark for removal", () => this.setMode("mode", "redline"), { active: mode === "redline", text: wordy ? "Redline" : null }))
         .child(this.iconButton(t, "rd-m-label", "label", "Quick label", () => this.setMode("mode", "label"), { active: mode === "label" })))
-      .child(div().flex_1());
+      .child(div().flex_1())
+      .child(h_flex().flex_none().gap(2)
+        .child(this.iconButton(t, "rd-images", "image", "Attach pictures", (_e, cx) => this.attach(cx), { text: roomy ? "Images" : null, active: this.attached.length > 0 }))
+        .child(this.iconButton(t, "rd-global", "globe", "Global comment", (_e, cx) => { this.write(); cx.notify(); }, { text: roomy ? "Global comment" : null, active: Boolean(this.comment) }))
+        .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy(), { text: roomy ? "Copy" : null })));
   }
 
   picture(t, b, k) {
@@ -302,9 +328,12 @@ export class Reader {
     return v_flex().p(12).gap(8).bg(t.background).when(fill, (el) => el.flex_1().min_h(0)).when(!fill, (el) => el.flex_none().border_t(1).border_color(t.border))
       .when(notes.length > 0, (x) => x.child(fill ? div().flex_1().min_h(0).child(this.notesList(t, null)) : this.notesList(t, 170)))
       .when(!notes.length && fill, (x) => x.child(div().flex_1()))
-      .child(stop(div().id("rd-comment").px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.surface).cursor_text()
-        .when(Boolean(this.comment), (el) => el.child(Textarea.new(this.comment).w_full().text_size(13).text_color(t.foreground)))
-        .when(!this.comment, (el) => el.text_size(13).text_color(t.dim).on_click((_e, cx) => { this.write(); cx.notify(); }).child("General comment…"))))
+      .when(this.attached.length > 0, (x) => x.child(h_flex().flex_wrap().gap(6).children(this.attached.map((a, i) =>
+        h_flex().id(`rd-att-${i}`).h(26).pl(8).pr(2).gap(6).items_center().rounded(6).border_1().border_color(t.border).bg(t.surface).text_size(12)
+          .child(svg(`${ICONS}/image.svg`).size(13).text_color(t.muted)).child(div().max_w(160).truncate().child(a.name))
+          .child(this.iconButton(t, `rd-att-x-${i}`, "close", "Remove", (_e, cx) => { this.attached = this.attached.filter((_, j) => j !== i); cx.notify(); }))))))
+      .when(Boolean(this.comment), (x) => x.child(stop(div().id("rd-comment").px(10).py(8).rounded(8).border_1().border_color(t.accent).bg(t.surface).cursor_text()
+        .child(Textarea.new(this.comment).w_full().text_size(13).text_color(t.foreground)))))
       .when(Boolean(this.error), (x) => x.child(div().whitespace_normal().text_size(12).text_color(t.blocked).child(this.error)))
       .child(h_flex().gap(8).justify_end().items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(notes.length ? `${notes.length} note${notes.length > 1 ? "s" : ""}` : ""))

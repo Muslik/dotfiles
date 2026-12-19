@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Feedback for a Plannotator review written by Plannotator's own code, so Herdr's Inbox sends exactly what the
 // browser would. Argument: a file holding JSON { markdown, title, subject, annotations: [{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT",
-// text?, originalText?, start?, end?, isQuickLabel?, quickLabelTip? }] } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
+// text?, originalText?, start?, end?, isQuickLabel?, quickLabelTip? }], images?: [{ path, name }] } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
 
 const SRC = process.env.PLANNOTATOR_SRC ?? `${process.env.HOME}/.claude/plugins/marketplaces/plannotator`;
 const { parseMarkdownToBlocks, exportAnnotations } = await import(`${SRC}/packages/ui/utils/parser.ts`);
@@ -21,4 +21,5 @@ const annotations = (input.annotations ?? []).map((a: any, n: number) => {
   return { ...base, blockId: block?.id ?? "", startOffset: at, endOffset: at + base.originalText.length };
 });
 
-process.stdout.write(JSON.stringify({ feedback: exportAnnotations(blocks, annotations, [], input.title, input.subject), annotations }));
+const images = (input.images ?? []).map((i: any) => ({ path: i.path, name: i.name }));
+process.stdout.write(JSON.stringify({ feedback: exportAnnotations(blocks, annotations, images, input.title, input.subject), annotations }));

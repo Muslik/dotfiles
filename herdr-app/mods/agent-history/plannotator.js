@@ -83,15 +83,16 @@ export async function document(r) {
 const SUBJECT = { plan: ["Plan Feedback", "plan"], "annotate-last": ["Message Feedback", "message"] };
 
 // What the agent reads, written by Plannotator's own exportAnnotations (feedback.ts under bun), from the notes: a general
-// comment and { type: "COMMENT" | "DELETION", text?, originalText, start, end } on the document's Markdown source.
+// comment, { type: "COMMENT" | "DELETION", text?, originalText, start, end } on the document's Markdown source and pictures
+// attached to the whole review ({ path, name }).
 // Resolves { feedback, annotations } in Plannotator's shape, or null when there's nothing to say.
-export async function exportFeedback(r, doc, comment, notes) {
+export async function exportFeedback(r, doc, comment, notes, images = []) {
   const all = [...(comment.trim() ? [{ type: "GLOBAL_COMMENT", text: comment.trim() }] : []), ...notes];
-  if (!all.length) return null;
+  if (!all.length && !images.length) return null;
   const [title, subject] = SUBJECT[r.mode] ?? ["File Feedback", "file"];
   const dir = `${appHome()}/data/plans/tmp`, input = `${dir}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.json`;
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all }));
+  await fs.writeFile(input, JSON.stringify({ markdown: doc.text, title, subject, annotations: all, images }));
   try {
     const res = await exec("bun", [`${appHome()}/mods/agent-history/feedback.ts`, input], { timeout: 20000 });
     if (res.code !== 0) throw new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
