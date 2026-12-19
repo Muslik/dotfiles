@@ -9,13 +9,13 @@ const OPTIONS = "repo-files.options";
 const options = () => ({ hidden: true, changed: false, collapseAt: 0, ...(shared(OPTIONS) ?? {}) });
 const setOption = (patch) => setShared(OPTIONS, { ...options(), ...patch });
 
-function location() {
+function location(last) {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
+  if (pane && pane.terminal === null && last?.space === space?.id) return last;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
-const key = () => JSON.stringify(location());
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 const base = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
@@ -76,21 +76,29 @@ async function directory(path, on) {
 // The repository around cwd: branch, ahead/behind, each changed file (absolute path → { st, add, del }) and
 // the strongest change under each folder. null outside git.
 async function gitScan(cwd, on) {
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
+  const top = await exec("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(() => null);
   if (top?.code !== 0) return null;
-  const root = top.stdout.trim();
+  const [root, prefix = ""] = top.stdout.split("\n");
+  // Paths are kept as cwd spells them: git's root may be the real path behind a link, or use other separators.
+  const local = (rel) => rel.startsWith(prefix) ? under(cwd, rel.slice(prefix.length)) : null;
   const git = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];
   const status = await exec("git", [...git, "status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"], { cwd: root, on });
   if (status.code !== 0) throw new Error(status.stderr || "git status failed");
-  const repo = { root, name: base(root), branch: null, oid: null, upstream: null, ahead: 0, behind: 0, files: new Map(), folders: new Map() };
+  const repo = { root, sub: prefix.replace(/\/$/, ""), name: base(root), branch: null, oid: null, upstream: null, ahead: 0, behind: 0, files: new Map(), folders: new Map() };
   const untracked = [];
-  const mark = (rel, st) => repo.files.set(under(root, rel), { st, add: null, del: null });
+  const all = new Map(); // relative to the repo root → state; the ones under cwd also go in repo.files
+  const mark = (rel, st) => {
+    const state = { st, add: null, del: null };
+    all.set(rel, state);
+    const path = local(rel);
+    if (path) repo.files.set(path, state);
+  };
   const fields = status.stdout.split("\0");
   for (let i = 0; i < fields.length; i++) {
     const e = fields[i];
     if (!e) continue;
     if (e.startsWith("# branch.head ")) repo.branch = e.slice(14);
-    else if (e.startsWith("# branch.oid ")) repo.oid = e.slice(13);
+    else if (e.startsWith("# branch.oid ")) repo.oid = e.slice(13) === "(initial)" ? null : e.slice(13);
     else if (e.startsWith("# branch.upstream ")) repo.upstream = e.slice(18);
     else if (e.startsWith("# branch.ab ")) {
       const [a, b] = e.slice(12).split(" ");
@@ -112,23 +120,35 @@ async function gitScan(cwd, on) {
     ]);
     for (const e of numstat?.stdout.split("\0") ?? []) {
       const m = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(e);
-      const file = m && repo.files.get(under(root, m[3]));
+      const file = m && all.get(m[3]);
       if (file && m[1] !== "-") { file.add = Number(m[1]); file.del = Number(m[2]); }
     }
-    for (const line of lines?.stdout.split("\n") ?? []) {
+    const counted = lines?.stdout.split("\n").filter(Boolean) ?? [];
+    for (const line of untracked.length > 1 ? counted.slice(0, -1) : counted) {
       const m = /^\s*(\d+) (.+)$/.exec(line);
-      const file = m && repo.files.get(under(root, m[2]));
+      const file = m && all.get(m[2]);
       if (file && file.add === null) { file.add = Number(m[1]); file.del = 0; }
     }
   }
   repo.count = { M: 0, U: 0, D: 0 };
   repo.add = repo.del = 0;
-  for (const [path, file] of repo.files) {
+  for (const file of all.values()) {
     repo.count[file.st === "C" ? "M" : file.st]++;
     repo.add += file.add ?? 0; repo.del += file.del ?? 0;
-    for (let dir = path.slice(0, path.lastIndexOf("/")); dir.length > root.length; dir = dir.slice(0, dir.lastIndexOf("/"))) {
-      if ((RANK[repo.folders.get(dir)] ?? 0) >= RANK[file.st]) break;
-      repo.folders.set(dir, file.st);
+  }
+  // gone: folder → (name → is a folder) for deleted files and the folders that went with them.
+  repo.gone = new Map();
+  const start = under(cwd, "");
+  for (const [path, file] of repo.files) {
+    const parts = path.slice(start.length).split("/");
+    for (let i = 0, dir = cwd; i < parts.length; dir = under(dir, parts[i]), i++) {
+      if (i < parts.length - 1) {
+        const folder = under(dir, parts[i]);
+        if ((RANK[repo.folders.get(folder)] ?? 0) < RANK[file.st]) repo.folders.set(folder, file.st);
+      }
+      if (file.st !== "D") continue;
+      if (!repo.gone.has(dir)) repo.gone.set(dir, new Map());
+      repo.gone.get(dir).set(parts[i], i < parts.length - 1);
     }
   }
   return repo;
@@ -190,8 +210,15 @@ export default class Files extends View {
     });
   }
 
+  location() {
+    const c = this.context;
+    return location(c ? { cwd: c.cwd, on: c.on, space: c.space } : null);
+  }
+
+  key() { return JSON.stringify(this.location()); }
+
   current(context) {
-    return this.context === context && key() === context.key;
+    return this.context === context && this.key() === context.key;
   }
 
   async loadFolder(path, context) {
@@ -204,7 +231,7 @@ export default class Files extends View {
   }
 
   refresh(cx) {
-    const { cwd, on } = location(), next = key();
+    const { cwd, on } = this.location(), next = this.key();
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
@@ -212,9 +239,9 @@ export default class Files extends View {
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
-      this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.context = { key: next, cwd, on, space: this.location().space, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.repo = null; this.show(null); this.error = null; this.limited = false;
-      this.allFiles = null; this.dated = new Map(); this.loading = false;
+      this.allFiles = null; this.allStale = false; this.scanned = false; this.dated = new Map(); this.loading = false;
       if (saved?.file) this.show(saved.file, cx);
     }
     const context = this.context, now = Date.now();
@@ -233,7 +260,8 @@ export default class Files extends View {
         this.watch(cwd, context, cx);
         for (const path of ["", ...this.folders]) {
           if (!this.current(context)) return;
-          await this.loadFolder(path, context);
+          if (!path) await this.loadFolder(path, context);
+          else await this.loadFolder(path, context).catch(() => this.entries.set(path, []));
         }
         const started = Date.now();
         const repo = await gitScan(cwd, on);
@@ -243,7 +271,8 @@ export default class Files extends View {
         context.pollAt = finished + Math.max(10000, delay);
         if (context.dirtyAt === dirtyAt) context.dirtyAt = 0;
         this.repo = repo; this.error = null;
-        if (!visiting) { this.allFiles = null; this.dated = new Map(); }
+        this.scanned = true;
+        if (this.allFiles) this.allStale = true;
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) this.loading = false;
@@ -252,7 +281,7 @@ export default class Files extends View {
     });
   }
 
-  toggle(path, cx) {
+  toggle(path, cx, deleted) {
     if (this.folders.has(path)) {
       for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
         this.folders.delete(folder);
@@ -260,7 +289,8 @@ export default class Files extends View {
       }
     } else {
       this.folders.add(path);
-      if (!this.entries.has(path) && !this.pending.has(path)) {
+      if (deleted) this.entries.set(path, []);
+      else if (!this.entries.has(path) && !this.pending.has(path)) {
         const context = this.context;
         this.pending.add(path);
         cx.spawn(async cx => {
@@ -280,7 +310,7 @@ export default class Files extends View {
         if (!still()) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
-        const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
+        const t = theme(), name = base(path), ext = name.includes(".") ? name.split(".").pop() : "txt";
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
@@ -305,7 +335,8 @@ export default class Files extends View {
   // Every file under cwd (relative paths), for search.
   loadAll(cx) {
     const context = this.context;
-    if (this.allFiles || this.allLoading || !context?.cwd) return;
+    if ((this.allFiles && !this.allStale) || this.allLoading || !context?.cwd || !this.scanned) return;
+    this.allStale = false;
     this.allLoading = true;
     cx.spawn(async cx => {
       let list = [], error = null;
@@ -321,7 +352,7 @@ export default class Files extends View {
       } catch { error = "Search is unavailable in this folder"; }
       finally {
         this.allLoading = false;
-        if (this.context === context) { this.allFiles = list; this.searchError = error; }
+        if (this.context === context) { this.allFiles = list; this.searchError = error; this.dated = new Map(); }
         cx.notify();
       }
     });
@@ -334,10 +365,12 @@ export default class Files extends View {
     for (const path of this.allFiles ?? []) {
       if (!hidden && path.split("/").some(s => s.startsWith("."))) continue;
       const lower = path.toLowerCase(), slash = path.lastIndexOf("/") + 1, inName = lower.indexOf(q, slash);
-      if (inName >= 0) hits.push({ path, slash, at: inName, rank: inName === slash ? 0 : 1 });
+      // Lowercasing can change the length (İ): then there's no bold part to point at.
+      const exact = lower.length === path.length;
+      if (inName >= 0) hits.push({ path, slash, at: exact ? inName : -1, rank: inName === slash ? 0 : 1 });
       else {
         const at = lower.indexOf(q);
-        if (at >= 0) hits.push({ path, slash, at, rank: 2 });
+        if (at >= 0) hits.push({ path, slash, at: exact ? at : -1, rank: 2 });
       }
     }
     hits.sort((a, b) => a.rank - b.rank || a.path.length - b.path.length || a.path.localeCompare(b.path));
@@ -419,13 +452,10 @@ export default class Files extends View {
     const c = this.colors(t), folderAbs = prefix ? under(this.root, prefix) : this.root;
     const entries = [...(this.entries.get(prefix) ?? [])];
     // Deleted files aren't on disk: they come from git.
-    if (this.repo) {
-      const names = new Set(entries.map(e => e.name)), dirPrefix = folderAbs.endsWith("/") ? folderAbs : folderAbs + "/";
-      for (const [abs, state] of this.repo.files) {
-        if (state.st !== "D" || !abs.startsWith(dirPrefix)) continue;
-        const name = abs.slice(dirPrefix.length);
-        if (!name.includes("/") && !names.has(name)) entries.push({ name, dir: false, deleted: true });
-      }
+    const gone = this.repo?.gone.get(folderAbs);
+    if (gone) {
+      const names = new Set(entries.map(e => e.name));
+      for (const [name, dir] of gone) if (!names.has(name)) entries.push({ name, dir, deleted: true });
       entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     }
     for (const entry of entries) {
@@ -434,10 +464,10 @@ export default class Files extends View {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, abs = under(this.root, path), id = `file-${path}`;
       const state = entry.dir ? null : this.stateOf(abs), folderSt = entry.dir ? this.repo?.folders.get(abs) : null;
       if (opts.changed && !(state || folderSt)) continue;
-      const open = this.folders.has(path), hovered = this.hover === id, deleted = state?.st === "D";
+      const open = this.folders.has(path), hovered = this.hover === id, deleted = entry.deleted || state?.st === "D";
       const row = h_flex().id(id).h(26).flex_none().pl(6 + depth * 14).pr(6).gap(6).items_center().rounded(7).cursor_pointer()
         .when(hovered, el => el.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : !deleted && this.show(path, cx))
+        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx, entry.deleted) : !deleted && this.show(path, cx))
         .child(entry.dir ? svg(icon(`chevron-${open ? "down" : "right"}`)).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(icon(entry.dir ? "folder" : "file")).size(14).flex_none().text_color(folderSt ? c[folderSt] : t.muted))
         .child(div().flex_1().min_w(0).truncate().when(deleted, el => el.text_color(t.dim).line_through()).child(entry.name))
@@ -462,8 +492,8 @@ export default class Files extends View {
   }
 
   resultRows(t, opts, cx) {
+    this.loadAll(cx);
     if (!this.allFiles) {
-      this.loadAll(cx);
       return [div().p(8).text_size(12).text_color(t.dim).child("Listing files…")];
     }
     const { hits, total } = this.search(opts.hidden), q = this.query.length;
@@ -478,7 +508,7 @@ export default class Files extends View {
         .on_click((_e, cx) => this.show(hit.path, cx))
         .child(svg(icon("file")).size(14).flex_none().text_color(t.muted))
         .child(v_flex().flex_1().min_w(0)
-          .child(this.marked(t, name, hit.rank < 2 ? hit.at - hit.slash : -1, q, t.foreground))
+          .child(this.marked(t, name, hit.rank < 2 && hit.at >= 0 ? hit.at - hit.slash : -1, q, t.foreground))
           .when(Boolean(dir), el => el.child(div().text_size(11).child(this.marked(t, dir, hit.rank === 2 ? hit.at : -1, q, t.dim)))))
         .child(this.fileTail(t, id, abs, this.stateOf(abs), this.dated.get(hit.path), this.hover === id));
       return this.hoverable(row, id);
@@ -495,7 +525,7 @@ export default class Files extends View {
           .child(div().min_w(0).truncate().text_size(13).font_semibold().child(base(this.root) || this.root)))
         .child(div().text_size(11).text_color(t.dim).truncate().child(this.loading && !this.entries.size ? shown : `${shown} · not a git repository`));
     }
-    const sub = this.root.length > r.root.length && this.root.startsWith(r.root + "/") ? this.root.slice(r.root.length + 1) : "";
+    const sub = r.sub;
     const branch = r.branch && r.branch !== "(detached)" ? r.branch : (r.oid ?? "").slice(0, 7) || "no commits";
     const changed = r.count.M + r.count.U + r.count.D;
     const legend = [["M", "modified"], ["U", "new"], ["D", "deleted"]].filter(([k]) => r.count[k]);
@@ -576,7 +606,7 @@ export default class Files extends View {
     if (props()?.view === "menu") return this.renderMenu(t);
     if (this.pane) return this.renderPane(t);
     if (!checking()) {
-      if (key() !== this.context?.key) this.refresh(cx);
+      if (this.key() !== this.context?.key) this.refresh(cx);
       else this.refreshIfDue(cx);
     }
     const opts = options();
@@ -597,7 +627,6 @@ export default class Files extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.file && this.file.includes("/") ? this.file.slice(0, this.file.lastIndexOf("/")) : ""))
         .when(!this.file, el => el.child(this.iconButton(t, "files-refresh", "refresh", "Refresh", (_e, cx) => {
           if (this.context) this.context.catchUp = true;
-          this.allFiles = null;
           this.refresh(cx);
         }))))
       .when(!this.file, el => el
