@@ -61,15 +61,13 @@ def session(pid):
 
 def native(info):
     mode = info.get("mode") or ""
-    if mode == "plan":
+    if mode in ("plan", "annotate-last"):
         return True
-    if not mode.startswith("annotate"):
+    if mode != "annotate":
         return False
     target = info.get("target")
     targets = target if isinstance(target, list) else [target] if target else []
-    if not targets:
-        return True
-    return all(isinstance(t, str) and (t.lower().endswith(NATIVE_EXT) or os.path.isdir(t)) for t in targets)
+    return len(targets) == 1 and isinstance(targets[0], str) and targets[0].lower().endswith(NATIVE_EXT)
 
 
 def main(url):

@@ -80,23 +80,29 @@ export async function document(r) {
     previous: typeof body.previousPlan === "string" ? body.previousPlan : null };
 }
 
-const SUBJECT = { plan: ["Plan Feedback", "plan"] };
+const SUBJECT = { plan: ["Plan Feedback", "plan"], "annotate-last": ["Message Feedback", "message"] };
 
-// What the agent reads, as Plannotator's exportAnnotations writes one general comment.
-export function feedbackText(mode, comment) {
-  const [title, subject] = SUBJECT[mode] ?? ["Annotation Feedback", "document"];
-  const text = comment.trim();
-  if (!text) return "No changes detected.";
-  return `# ${title}\n\nI've reviewed this ${subject} and have 1 piece of feedback:\n\n## 1. General feedback about the ${subject}\n> ${text}\n\n---\n`;
+// What the agent reads, written by Plannotator's own exportAnnotations (feedback.ts under bun), from the notes: a general
+// comment and { type: "COMMENT" | "DELETION", text?, originalText, start, end } on the document's Markdown source.
+// Resolves { feedback, annotations } in Plannotator's shape, or null when there's nothing to say.
+export async function exportFeedback(r, doc, comment, notes) {
+  const all = [...(comment.trim() ? [{ type: "GLOBAL_COMMENT", text: comment.trim() }] : []), ...notes];
+  if (!all.length) return null;
+  const [title, subject] = SUBJECT[r.mode] ?? ["File Feedback", "file"];
+  const input = JSON.stringify({ markdown: doc.text, title, subject, annotations: all });
+  const res = await exec("bun", [`${appHome()}/mods/agent-history/feedback.ts`, input], { timeout: 20000 });
+  if (res.code !== 0) throw new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
+  return JSON.parse(res.stdout);
 }
 
-// decision: "approve" | "changes". Resolves "sent", "decided" (someone answered first) or "stale" (a new version came);
-// throws when the server can't be reached.
-export async function decide(r, doc, decision, comment = "") {
-  const plan = r.mode === "plan", base = { serverSession: doc.serverSession, ...(doc.planRevision !== undefined ? { planRevision: doc.planRevision } : {}) };
+// decision: "approve" | "changes"; out: exportFeedback's answer or null. Resolves "sent", "decided" (someone answered
+// first) or "stale" (a new version came); throws when the server can't be reached.
+export async function decide(r, doc, decision, out) {
+  const plan = r.mode === "plan", feedback = out?.feedback ?? "", annotations = out?.annotations ?? [];
+  const base = { serverSession: doc.serverSession, ...(doc.planRevision !== undefined ? { planRevision: doc.planRevision } : {}) };
   const [path, body] = decision === "approve"
-    ? ["/api/approve", plan ? { ...base, ...(comment.trim() ? { feedback: comment.trim() } : {}) } : { ...base, feedback: comment.trim(), annotations: [] }]
-    : [plan ? "/api/deny" : "/api/feedback", { ...base, feedback: feedbackText(r.mode, comment), annotations: [] }];
+    ? ["/api/approve", plan ? { ...base, ...(feedback ? { feedback } : {}) } : { ...base, feedback, annotations }]
+    : [plan ? "/api/deny" : "/api/feedback", { ...base, feedback, annotations }];
   const res = await fetch(api(r, path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const answer = await res.json().catch(() => ({}));
   if (res.status === 409 && answer?.code === "already_decided") return "decided";
