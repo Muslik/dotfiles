@@ -48,7 +48,7 @@ CLONES = [
             ('        .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))',
              '        .when(!squeeze && Boolean(reviewOf({ tab: c.id })), el => el.child(h_flex().id(`review-${c.id}`).h(18).px(6).flex_none().items_center().rounded(5)\n'
              '          .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().cursor_pointer().tooltip(reviewOf({ tab: c.id }).title || "Waiting for your review")\n'
-             '          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); openInbox(); }).child(reviewLabel(reviewOf({ tab: c.id })))))\n'
+             '          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); openInbox(reviewOf({ tab: c.id })); }).child(reviewLabel(reviewOf({ tab: c.id })))))\n'
              '        .when(!squeeze && !reviewOf({ tab: c.id }) && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))'),
             ('run("tab.move", { id: from, index: i + 1 });', 'run("tab.move", { id: from, index: space.tabs.findIndex(tab => tab.id === c.id) + 1 });'),
             (
@@ -127,7 +127,8 @@ CLONES = [
         "src": "sheet-side", "dst": "my-sheet-side", "title": "Sheet side + contexts",
         "extra": {"contexts-ui.js": HOME / "mods/contexts/sidebar-ui.js", "worktrees-tree.js": HOME / "mods/worktrees/sidebar-tree.js",
                   "worktrees-git.js": HOME / "mods/worktrees/worktrees-git.js", "worktrees-entry.js": HOME / "mods/worktrees/worktrees-entry.js",
-                  "space-icons.js": HOME / "mods/workbench/space-icons.js", "panels.js": HOME / "mods/panels/panels.js"},
+                  "space-icons.js": HOME / "mods/workbench/space-icons.js", "panels.js": HOME / "mods/panels/panels.js",
+                  "needs-you.js": HOME / "mods/agent-history/needs-you.js"},
         "patches": {
             "spaces.js": [
                 (
@@ -234,7 +235,7 @@ CLONES = [
                     '  if (!item) return null;\n'
                     '  return h_flex().id(`review-${address}`).h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)\n'
                     '    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().cursor_pointer().tooltip(item.title || "Waiting for your review")\n'
-                    '    .on_click((_e, cx) => { cx.stop_propagation(); openInbox(); }).child(compact ? "\\u25C6" : reviewLabel(item));\n'
+                    '    .on_click((_e, cx) => { cx.stop_propagation(); openInbox(item); }).child(compact ? "\\u25C6" : reviewLabel(item));\n'
                     '}\n\n'
                     'function mark(t, status, compact = false) {',
                 ),
@@ -246,6 +247,11 @@ CLONES = [
                 (
                     '      .child(mark(t, a.status, true))));',
                     '      .child(reviewPill(t, a.address, true) ?? mark(t, a.status, true))));',
+                ),
+                # Agents that wait or are done are in "Needs you" (needs-you.js) above the list, not in sections of their own.
+                (
+                    '    const rest = top.filter(item => !item.agent.pinned);',
+                    '    const rest = top.filter(item => !item.agent.pinned && !(byPriority && (item.state === "blocked" || item.state === "done")));',
                 ),
                 (
                     '    const byPriority = !groupedBySpace();\n    if (byPriority) top.sort(',
@@ -271,6 +277,15 @@ CLONES = [
                 (
                     'openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } })',
                     'openOverlay({ mod: "contexts", kind: "popup", width: 220, height: 112, props: { sortMenu: true } })',
+                ),
+                # The Inbox and the past sessions live in the Agents block: "Needs you" on top, "History ›" at the bottom.
+                (
+                    'import { AgentList, groupedBySpace } from "./agents.js";',
+                    'import { AgentList, groupedBySpace } from "./agents.js";\nimport { needsYou, historyRow } from "./needs-you.js";',
+                ),
+                (
+                    '.overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)))',
+                    '.overflow_y_scrollbar().mode("hover").children([...needsYou(t, narrow), ...this.agents.rows(t, narrow), ...historyRow(t, narrow)]))',
                 ),
             ],
         },
@@ -396,25 +411,8 @@ def patch_layout(layout):
         {"id": node_id, "type": "block", "content": {"mod": mod, "props": props}}
         for node_id, mod, props in (("side-changes", "wt-review", {}), ("side-git", "git-panel", {}), ("side-tasks", "bitbucket-pr", {"view": "board"}),
                                     ("pr", "bitbucket-pr", {"bare": True}))]
-    # Agents is of the whole window, not of a tab: its own column right of the sidebar, shown on every tab until
-    # closed (the "global" panels of panels.js), with the sidebar's look in every pane_gaps choice.
-    sheet = find(layout, "sheet")
-    if not sheet or panel not in sheet.get("children", []):
-        raise SystemExit("layout main changed: the 'panel' column is not in the 'sheet' row")
-    dock = {"id": "agents-dock", "type": "column", "hidden": True, "size": {"px": 340}, "min": 280, "max": 900,
-            "padding": panel.get("padding", [1, 0]),
-            "children": [{"id": "side-agents", "type": "block", "content": {"mod": "agent-history", "props": {}}}]}
-    # The terminals and the tab's panel are one row beside it: the border between the panel and Agents then
-    # resizes Agents (the only px node on that border) and the terminals give way, instead of the panel growing
-    # to the left while the border stays.
-    at = sheet["children"].index(panel)
-    work = {"id": "sheet-work", "type": "row", "divider": json.loads(json.dumps(sheet.get("divider"))), "children": sheet["children"][:at + 1]}
-    sheet["children"] = [work, dock, *sheet["children"][at + 1:]]
-    for choice in (layout.get("options", {}).get("pane_gaps", {}).get("set") or {}).values():
-        if "panel" in choice:
-            choice["agents-dock"] = json.loads(json.dumps(choice["panel"]))
-        if "sheet" in choice:
-            choice["sheet-work"] = {k: v for k, v in choice["sheet"].items() if k in ("gap", "divider")}
+    # No Agents column: the Inbox and the past sessions are in the sidebar's Agents block (needs-you.js), a review opens
+    # as a pane in its agent's tab (panels.js openReview).
     # Headless helpers: always shown, so they start with the window, not when something is first opened.
     helpers = [helper("pr-poller", "bitbucket-pr", {"headless": True}), helper("prefix-launcher", "prefix-keys", {"launcher": True}),
                helper("contexts", "contexts", {"headless": True}), helper("panels", "panels", {"headless": True}),

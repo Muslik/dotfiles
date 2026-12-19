@@ -1,5 +1,6 @@
 import { View, div } from "gpui-kit";
-import { props, theme, checking, shared, closeOverlay } from "herdr";
+import { props, theme, checking, shared, closeOverlay, run, focused } from "herdr";
+import { reviewPane } from "./panels.js";
 import { HistoryPanel } from "./history.js";
 import { Handoff, Rename, menuView, owners } from "./dialogs.js";
 import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS } from "./inbox.js";
@@ -10,7 +11,7 @@ import { pictureView } from "./images.js";
 // The Agents panel: past and running agent sessions (Claude Code, Codex, OpenCode, Cursor) and the Inbox of what waits
 // for you. Props: none, the panel · { watch: true } the headless Inbox keeper (inbox.js) ·
 // { view: "menu" | "rename" | "handoff", owner } what it opens; those reach the panel through owners ·
-// { view: "reader", id } a Plannotator review in its own window (reader.js) · { view: "note" } its popups (note.js) · { view: "picture", path, width, height } a picture at full size.
+// { view: "reader", id } a Plannotator review in a pane of its agent's tab or a window (reader.js) · { view: "note" } its popups (note.js) · { view: "picture", path, width, height } a picture at full size.
 export default class AgentHistory extends View {
   init(_props, cx) {
     const p = props() ?? {}, owner = owners.get(p.owner);
@@ -21,17 +22,23 @@ export default class AgentHistory extends View {
     else if (p.view === "note") this.note = new NotePopup(cx);
     else if (p.view === "picture") this.picture = p;
     else if (p.view === "reader") {
-      const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id), done = () => closeOverlay(props()?.overlay);
+      // In a window (⤢) or as a pane in its agent's tab (openReview); the pane closes itself once the review is done.
+      const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id), inPane = !props()?.overlay;
+      const done = () => inPane ? run("pane.close", { pane: reviewPane(p.id, item?.tab ?? focused()?.tab) ?? undefined }) : closeOverlay(props()?.overlay);
       if (item) {
-        this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
-        if (!checking()) cx.timer.every(250, (cx) => this.reader?.tick(cx));
+        this.reader = new Reader(item, cx, { wide: !inPane, pane: inPane, onBack: done, onDone: done });
+        if (!checking()) cx.timer.every(250, (cx) => {
+          const pane = inPane ? reviewPane(p.id, item.tab) : null;
+          if (pane && this.named !== pane) { this.named = pane; run("pane.rename", { pane, name: item.title }); }
+          if (this.reader?.closed) { this.goneFor = (this.goneFor ?? 0) + 1; if (this.goneFor > 12) { this.reader.release(); this.reader = null; done(); } }
+          else { this.goneFor = 0; this.reader?.tick(cx); }
+        });
       }
       else this.gone = done;
     }
     else if (!p.view) {
       this.panel = new HistoryPanel(cx);
       this.inbox = new InboxPanel();
-      if (!checking()) cx.timer.every(250, (cx) => this.inbox.follow(cx, shared(ITEMS) ?? []));
     }
   }
 
@@ -45,7 +52,7 @@ export default class AgentHistory extends View {
     if (this.note) return this.note.render(t, cx);
     if (this.picture) return pictureView(t, this.picture, this.size, () => closeOverlay(props()?.overlay), (size, cx) => { this.size = size; cx.notify(); });
     if (this.gone) return div().id("rd-gone").size_full().p(20).bg(t.background).text_color(t.dim).text_size(12.5).cursor_pointer()
-      .on_click(() => this.gone()).child("This review is closed. Click to close the window.");
+      .on_click(() => this.gone()).child("This review is closed. Click to close.");
     if (this.dialog) return this.dialog.render(t, cx);
     return p.view === "menu" ? menuView(t, p, owners.get(p.owner)) : div();
   }

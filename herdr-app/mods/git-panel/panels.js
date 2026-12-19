@@ -10,7 +10,6 @@ export const PANELS = [
   { id: "changes", name: "Changes", icon: "mods/workspace-chrome/git-compare.svg", block: "side-changes" },
   { id: "git", name: "Git", icon: "mods/workspace-chrome/git-branch.svg", block: "side-git" },
   { id: "tasks", name: "Tasks", icon: "mods/bitbucket-pr/icons/list.svg", block: "side-tasks" },
-  { id: "agents", name: "Agents", icon: "mods/workspace-chrome/clock.svg", block: "agents-dock", global: true },
   { id: "pr", name: "Task", icon: "mods/bitbucket-pr/icons/task.svg", block: "pr" },
 ];
 
@@ -204,8 +203,38 @@ export const waiting = (items = inboxItems()) => items.filter((i) => i.kind === 
 export const reviewOf = ({ terminal, tab }) => inboxItems().find((i) => i.kind === "review" && (terminal ? i.terminal === terminal : i.tab === tab)) ?? null;
 export const reviewLabel = (item) => (item.tag === "diff" ? "\u25C6 Diff" : "\u25C6 Review");
 
-// The Agents column on its Inbox.
-export function openInbox() {
-  setShared("agents.segment", "inbox");
-  if (!panelShown("agents")) showGlobal("agents");
+// What waits for the person, opened where it is answered. A review Herdr reads: a pane in its agent's tab, right of the
+// agent's terminal (once: again shows that pane; an agent without a pane of its own gets a window). A code review: the
+// agent's worktree in Changes. A page or PR: the browser. An agent that waits: the agent. focus: also show that tab.
+export const REVIEW_PANES = "inbox.panes"; // { [review id]: its pane }
+const opening = (globalThis.reviewOpening ??= new Map()); // review id -> when its pane was asked for
+export function openReview(item = waiting().find((i) => i.kind === "review" && i.native) ?? waiting()[0], { focus = true } = {}) {
+  if (!item) return;
+  if (item.kind !== "review") return item.terminal && run("agent.focus", { terminal: item.terminal });
+  if (item.worktree && item.terminal) { run("agent.focus", { terminal: item.terminal }); return openSide("changes"); }
+  if (!item.native) return item.url && exec("open", [item.url]).catch(() => null);
+  const known = (shared(REVIEW_PANES) ?? {})[item.id];
+  if (known && panes().some((p) => p.pane === known)) {
+    if (focus && item.terminal) run("agent.focus", { terminal: item.terminal });
+    return run("pane.focus", { pane: known });
+  }
+  const host = panes().find((p) => p.terminal === item.terminal);
+  if (!host) return openOverlay({ kind: "window", key: `plan-reader-${item.id}`, mod: "agent-history", props: { view: "reader", id: item.id }, width: 0.8, height: 0.85 });
+  // The reader in the new pane writes down its pane (reviewPane); until then a second open waits for it.
+  if (Date.now() - (opening.get(item.id) ?? 0) < 3000) return;
+  opening.set(item.id, Date.now());
+  if (focus) run("agent.focus", { terminal: item.terminal });
+  run("pane.split", { direction: "right", pane: host.pane, mod: "agent-history", props: { view: "reader", id: item.id } });
 }
+
+// The pane a review's reader is in: the one it wrote down, else an agent-history pane in that tab nobody claimed.
+export function reviewPane(id, tab) {
+  const all = shared(REVIEW_PANES) ?? {}, mine = all[id];
+  if (mine && panes().some((p) => p.pane === mine)) return mine;
+  const taken = new Set(Object.values(all)), free = panes().filter((p) => p.mod === "agent-history" && p.tab === tab && !taken.has(p.pane));
+  if (free.length !== 1) return null;
+  setShared(REVIEW_PANES, { ...all, [id]: free[0].pane });
+  opening.delete(id);
+  return free[0].pane;
+}
+export const openInbox = (item) => openReview(item);

@@ -3,17 +3,16 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
-import { Reader } from "./reader.js";
 import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
 import { programIcon, segments, mono } from "./widgets.js";
-import { openInbox, openSide, waiting } from "./panels.js";
+import { openReview, openSide, waiting } from "./panels.js";
 
 // Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
 // or done. A review Herdr can read opens by itself: the Agents panel shows on its Inbox with the review open. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
 // draws them. shared "agents.segment" says which part of the panel shows: "sessions" | "inbox".
 
-export const ITEMS = "inbox.items", SEGMENT = "agents.segment", OPEN = "inbox.open";
+export const ITEMS = "inbox.items", SEGMENT = "agents.segment";
 const NOTIFIED = "inbox.notified";
 const BEAT = () => `${appHome()}/data/plans/watch.beat`;
 
@@ -57,21 +56,31 @@ export function inboxItems(reviews) {
   return items.sort((x, y) => rank(x) - rank(y) || (x.since ?? Infinity) - (y.since ?? Infinity));
 }
 
-// The toast's action and any other way in: the Agents panel on its Inbox. Commands reach whichever copy is shown,
-// the panel or the headless keeper, so both listen. "inbox.latest" also opens the newest review Herdr can read, "inbox.window" opens it in a window.
-export const showInbox = openInbox;
+// The toast's action and any other way in: what waits opens where it is answered (openReview: a review as a pane in
+// its agent's tab). Commands reach whichever copy is shown, the headless keeper always, so both listen; one acts.
+// "inbox.latest": the newest review Herdr reads · "inbox.open:<id>": that one · "inbox.window": the newest in a window ·
+// "history": the past sessions in a window.
+export const showInbox = () => openReview();
 export function listen(cx) {
   cx.spawn(async (cx) => {
     for (;;) {
-      const command = await nextCommand();
-      const id = (shared(ITEMS) ?? []).filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1)?.id ?? null;
-      if (command === "inbox.latest" && id) setShared(OPEN, { id, at: Date.now(), click: true });
-      if (command.startsWith("inbox.open:")) setShared(OPEN, { id: command.slice("inbox.open:".length), at: Date.now(), click: true });
-      if (command === "inbox.window" && id) openOverlay({ kind: "window", key: `plan-reader-${id}`, mod: "agent-history", props: { view: "reader", id }, width: 0.8, height: 0.85 });
-      if (command === "inbox" || command === "inbox.latest" || command.startsWith("inbox.open:")) showInbox();
+      const command = await nextCommand(), done = (globalThis.inboxCommands ??= new Map());
+      if (Date.now() - (done.get(command) ?? 0) < 400) continue;
+      done.set(command, Date.now());
+      const items = shared(ITEMS) ?? [], newest = items.filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1);
+      if (command === "inbox" || command === "inbox.latest") openReview(newest);
+      if (command.startsWith("inbox.open:")) openReview(items.find((i) => i.id === command.slice("inbox.open:".length)));
+      if (command === "inbox.window" && newest) openOverlay({ kind: "window", key: `plan-reader-${newest.id}`, mod: "agent-history", props: { view: "reader", id: newest.id }, width: 0.8, height: 0.85 });
+      if (command === "history") openHistory();
       cx.notify();
     }
   });
+}
+
+// Past sessions (and the full Inbox) in a window: what the Agents column was.
+export function openHistory() {
+  setShared(SEGMENT, "sessions");
+  openOverlay({ kind: "window", key: "agent-history", mod: "agent-history", props: {}, width: 520, height: 0.8 });
 }
 export const inboxWatched = () => inLayout("inbox-watch");
 
@@ -129,16 +138,28 @@ export class InboxWatch {
     this.publish();
   }
 
+  // Without twitching: an agent that waits shows after 1.5 s of waiting and goes 3 s after it stopped; reviews at once.
+  steady(fresh) {
+    const now = Date.now(), seen = (this.seen ??= new Map()), out = [];
+    for (const i of fresh) { const s = seen.get(i.id); seen.set(i.id, { first: s?.first ?? now, last: now, item: i }); }
+    for (const [id, s] of seen) {
+      if (now - s.last > (s.item.kind === "review" ? 0 : 3000)) { seen.delete(id); continue; }
+      if (s.item.kind === "review" || now - s.first >= 1500) out.push(s.item);
+    }
+    const order = (i) => i.kind === "done" ? 1 : 0;
+    return out.sort((x, y) => order(x) - order(y) || (x.since ?? Infinity) - (y.since ?? Infinity));
+  }
+
   publish() {
     if (!this.reviews || !this.mine()) return;
-    const items = inboxItems(this.reviews), json = JSON.stringify(items);
+    const items = this.steady(inboxItems(this.reviews)), json = JSON.stringify(items);
     if (json !== JSON.stringify(shared(ITEMS) ?? null)) setShared(ITEMS, items);
     const n = waiting(items).length;
     if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
     // Drafts of a review gone for about 20 s are dropped (one bad read of a pending file drops nothing).
     const live = new Set(this.reviews.map((r) => r.id));
     this.missing ??= new Map();
-    for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "inbox.edits", "reader.ai", "reader.thread"]) {
+    for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "inbox.edits", "inbox.panes", "reader.ai", "reader.thread"]) {
       const kept = shared(key) ?? {}, gone = Object.keys(kept).filter((id) => !live.has(id));
       for (const id of gone) this.missing.set(id, (this.missing.get(id) ?? 0) + 1);
       const drop = gone.filter((id) => this.missing.get(id) >= 3 * 6);
@@ -158,9 +179,9 @@ export class InboxWatch {
       changed = true;
       const { agent, space } = where(r.terminal);
       notify({ title: r.tag === "diff" ? "Diff waiting for review" : r.tag === "html" ? "Page waiting for review" : "Plan waiting for review",
-        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: r.native ? `agent-history.inbox.open:${r.id}` : "agent-history.inbox" } });
+        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: `agent-history.inbox.open:${r.id}` } });
       if (!onScreen(r.tab)) playSound("blocked");
-      if (r.native) { setShared(OPEN, { id: r.id, at: Date.now() }); showInbox(); }
+      if (r.native) openReview(r, { focus: false });
     }
     if (changed) localStorage.setItem(NOTIFIED, JSON.stringify([...this.notified]));
   }
@@ -182,28 +203,16 @@ function browse(it) {
 
 export class InboxPanel {
   constructor() {
-    this.born = Date.now() - 15000;
     this.selected = null;
-    this.reader = null;
     this.decided = new Decided();
   }
 
-  open(it, cx) {
+  open(it) {
     this.selected = it.id;
-    if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
-    if (it.worktree && it.terminal) return this.review(it, cx);
-    if (!it.native) return browse(it);
-    this.reader?.release();
-    const reader = this.reader = new Reader(it, cx, { onBack: (cx) => { if (this.reader !== reader) return; reader.release(); this.reader = null; cx.notify(); } });
+    openReview(it);
   }
 
-  // A diff the agent asked to have reviewed: its worktree in the Changes panel (wt-review), which answers it.
-  review(it, cx) {
-    run("agent.focus", { terminal: it.terminal });
-    cx.spawn(async (cx) => { await cx.sleep(250); openSide("changes"); });
-  }
-
-  close() { this.reader?.release(); this.reader = null; }
+  close() {}
 
   mark(t, it) {
     if (it.kind === "review") {
@@ -221,7 +230,7 @@ export class InboxPanel {
     const selected = this.selected === it.id;
     return h_flex().id(`ib-${it.id}`).flex_shrink_0().mx(6).px(10).py(7).gap(10).items_start().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.open(it, cx); cx.notify(); })
+      .on_click((_e, cx) => { this.open(it); cx.notify(); })
       .child(div().pt(2).flex_none().child(programIcon(programOf(it.terminal), 14, t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(13).font_medium().child(it.title))
@@ -230,24 +239,7 @@ export class InboxPanel {
         .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(age(it.since))));
   }
 
-  // A new review, a toast clicked or `agent-history.inbox.latest` run: shared OPEN names the review to read. Called by
-  // the panel's timer, never while drawing (a reader's scroll and text states can't be made then). A review you are
-  // writing in stays open; the new one waits in the list (its toast still opens it).
-  follow(cx, items) {
-    this.reader?.tick(cx);
-    const ask = shared(OPEN);
-    if (!ask?.at || ask.at === this.asked || ask.at < this.born) return;
-    const it = items.find((i) => i.id === ask.id);
-    if (!it) return;
-    this.asked = ask.at;
-    if (this.reader?.item.id === ask.id) return;
-    if (this.reader && this.reader.writing && !ask.click) return;
-    this.open(it, cx);
-    cx.notify();
-  }
-
   render(t, cx, items) {
-    if (this.reader) return this.reader.render(t, cx);
     if (this.decided.open) return this.decided.view(t);
     this.decided.refresh(cx, items.filter((i) => i.kind === "review").map((i) => i.id).join(","));
     return div().size_full().relative().child(v_flex().id("ib-list").absolute().inset_0().overflow_y_scroll().py(6).gap(2)
