@@ -320,7 +320,7 @@ export class LocalReview extends DiffReview {
   openComposer(key, l, cx, extra = {}) {
     if (this.composer?.key === key && this.composer.anchor.path === (l ? this.selected : null) && !extra.reply) return;
     this.composer?.state.release();
-    const state = TextareaState.new({ placeholder: "Fix: a comment for the agent, ⌘↵ adds a draft · Ask: a question, ⌘↵ asks now" });
+    const state = TextareaState.new({ placeholder: "Comment for the agent…  ⌘↵ adds a draft · ⌥↵ asks the AI" });
     state.set_auto_grow(3, 12);
     state.on("submit", (_e, cx) => this.submitComposer(false, cx));
     state.focus();
@@ -335,11 +335,12 @@ export class LocalReview extends DiffReview {
     this.redraw(cx);
   }
 
-  submitComposer(sendNow, cx) {
+  // ask: to the AI reviewer at once (askNow); else a draft for the agent, or sent now.
+  submitComposer(sendNow, cx, ask = false) {
     const c = this.composer;
     const text = c?.state.value().trim();
     if (!text) return;
-    if (c.kind === "ask") return this.askNow(text, cx);
+    if (ask) return this.askNow(text, cx);
     const comment = { id: newId("c"), n: null, status: "draft", kind: c.kind, ...c.anchor, text, parent: c.parent, created: Date.now(), sends: 0, reply: null };
     this.state.comments.push(comment);
     this.closeComposer(cx);
@@ -1186,21 +1187,23 @@ export class LocalReview extends DiffReview {
 
   composerCard(t) {
     const c = this.composer, busy = this.sending;
-    const kindSeg = (value, label) => div().id(`wr-kind-${value}`).px(8).py(2).rounded(5).cursor_pointer().text_size(11.5)
-      .when(c.kind === value, (el) => el.bg(t.raised).text_color(t.foreground)).when(c.kind !== value, (el) => el.text_color(t.muted))
-      .on_click((_e, cx) => { c.kind = value; this.redraw(cx); }).child(label);
     const where = c.anchor.path ? `${c.anchor.oldLine ? `removed line ${c.anchor.oldLine}` : `line ${c.anchor.line}`}` : "general";
     return this.cardFrame(t, "wr-composer", t.accent)
       .child(div().id("wr-composer-input").m(10).p(8).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
+        .on_key_down((e, cx) => {
+          if (e.key !== "enter" || !e.modifiers.alt || e.modifiers.platform || e.modifiers.control) return;
+          cx.stop_propagation();
+          this.submitComposer(false, cx, true);
+        })
         .child(Textarea.new(c.state).w_full().text_size(12.5).text_color(t.foreground)))
       .child(h_flex().px(10).pb(10).gap(6).items_center()
-        .child(h_flex().p(2).rounded(7).bg(t.background).child(kindSeg("fix", "Fix")).child(kindSeg("ask", "Ask")))
-        .child(div().text_size(11.5).text_color(t.dim).child(c.kind === "ask" ? `${where} · answered right here by the AI reviewer, code stays` : where))
+        .child(div().text_size(11.5).text_color(t.dim).child(where))
         .child(div().flex_1())
         .child(this.textButton("wr-composer-cancel", "Cancel", null, (_e, cx) => this.closeComposer(cx)))
-        .when(c.kind === "ask", (el) => el.child(this.textButton("wr-composer-ask", "Ask", "sparkles", (_e, cx) => this.submitComposer(false, cx), { strong: true })))
-        .when(c.kind !== "ask", (el) => el.child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() }))
-          .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true }))));
+        .child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() }))
+        .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true }).tooltip("⌘↵"))
+        .child(this.textButton("wr-composer-ask", "Ask", "sparkles", (_e, cx) => this.submitComposer(false, cx, true))
+          .tooltip("Ask the AI reviewer now: the answer comes under the line  ⌥↵")));
   }
 
   sidePanel(t) {
