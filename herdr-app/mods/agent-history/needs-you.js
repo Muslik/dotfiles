@@ -30,12 +30,12 @@ export function needsYou(t, narrow) {
     const tag = tagOf(i), ask = i.kind === "blocked", color = ask ? t.ansi3 ?? t.blocked : t.accent, selected = Boolean(here) && open[i.id] === here, from = sourceOf(i), waited = age(i.since);
     return h_flex().id(`needs-${i.id}`).h(28).px(8).gap(8).flex_none().items_center().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .tooltip(i.sub || i.title).on_click(() => openReview(i))
+      .tooltip(String(i.sub || i.title || from || tag)).on_click(() => openReview(i))
       .child(div().h(18).px(6).flex().flex_none().items_center().rounded(5).text_size(10.5).font_semibold()
         .bg(`${color}26`).text_color(color).child(tag))
       .child(h_flex().flex_1().min_w(0).gap(6).items_baseline().overflow_hidden()
-        .child(div().flex_none().max_w(160).truncate().text_size(13).text_color(t.foreground).child(ask ? from.split(" · ")[0] || i.title : i.title || "Review"))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(ask ? from.split(" · ").slice(1).join(" · ") || i.title : from)))
+        .child(div().flex_none().max_w(160).truncate().text_size(13).text_color(t.foreground).child(String((ask ? from.split(" · ")[0] || i.title : i.title) || (ask ? "Agent" : "Review"))))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(String((ask ? from.split(" · ").slice(1).join(" · ") || i.title : from) ?? ""))))
       .when(Boolean(waited), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(waited)));
   })];
 }

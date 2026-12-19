@@ -8,7 +8,6 @@ import { run, panes, agents, spaces, openOverlay, notify, shared, setShared, exe
 export const PANELS = [
   { id: "files", name: "Files", icon: "mods/files/file.svg", block: "files" },
   { id: "changes", name: "Changes", icon: "mods/workspace-chrome/git-compare.svg", pane: true },
-  { id: "git", name: "Git", icon: "mods/workspace-chrome/git-branch.svg", pane: true },
   { id: "tasks", name: "Tasks", icon: "mods/bitbucket-pr/icons/list.svg", block: "side-tasks" },
   { id: "pr", name: "Task", icon: "mods/bitbucket-pr/icons/task.svg", block: "pr" },
 ];
@@ -71,7 +70,7 @@ const askFocus = (id, tab = inTab().tab) => setShared(FOCUS, { id, tab, at: Date
 
 export function openSide(id, tab) {
   if (GLOBAL.includes(id)) return showGlobal(id);
-  if (PANELS.find((p) => p.id === id)?.pane) return openWork(id);
+  if (id === "git" || PANELS.find((p) => p.id === id)?.pane) return openWork(id);
   noteTerminal();
   if (narrow()) putAside();
   run("layout.select", { stack: "panel-body", child: PANELS.find((p) => p.id === id).block });
@@ -121,7 +120,7 @@ export async function openById(id, under = null) {
     if (r && r.code !== 0 && /not a git repository/i.test(r.stderr))
       return openOverlay({ mod: "wt-review", width: 300, height: 190, ...(under ? { kind: "popup", at: { x: under.x + under.width - 300, y: under.y + under.height + 6 } } : { kind: "dialog" }), props: { view: "init", cwd: from.cwd, on } });
   }
-  if (id === "git") return toggleWork(id);
+  if (id === "git") return openWork("git"); // Changes with its History open: Git has no button of its own
   openSide(id);
 }
 
@@ -223,6 +222,12 @@ export function openReview(item = waiting().find((i) => i.kind === "review" && i
     return run("pane.focus", { pane: known });
   }
   const host = panes().find((p) => p.terminal === item.terminal);
+  // A reader pane already in that tab nobody claimed (it opened while the tab was out of view, so it hasn't started).
+  const there = host && reviewPane(item.id, host.tab);
+  if (there) {
+    if (focus) run("agent.focus", { terminal: item.terminal });
+    return run("pane.focus", { pane: there });
+  }
   if (!host) return openOverlay({ kind: "window", key: `plan-reader-${item.id}`, mod: "agent-history", props: { view: "reader", id: item.id }, width: 0.8, height: 0.85 });
   // The reader in the new pane writes down its pane (reviewPane); until then a second open waits for it.
   if (Date.now() - (opening.get(item.id) ?? 0) < 3000) return;
@@ -353,9 +358,9 @@ export function forgetFloat(key) {
   setShared(FLOATS, rest);
 }
 
-// ---- Changes and Git: one pane right of the tab's terminal (wt-review with props.pane), two views inside it.
+// ---- Changes: one pane right of the tab's terminal (wt-review with props.pane), its git at the bottom of it.
 
-export const WORK_VIEW = "panes.work"; // { [tab]: "changes" | "git" }
+export const WORK_VIEW = "panes.work"; // { [tab]: "changes" | "git" }: "git" asks the pane to open its History, once
 export const workView = (tab = tabNow()) => (shared(WORK_VIEW) ?? {})[tab] ?? "changes";
 export function setWorkView(tab, view) { setShared(WORK_VIEW, { ...(shared(WORK_VIEW) ?? {}), [tab]: view }); }
 
@@ -371,10 +376,10 @@ export function openWork(view, tab = tabNow()) {
   if (pane) return stacked(tab) ? showInStack(pane.pane) : run("pane.focus", { pane: pane.pane });
   if ((shared(PANE_ASKED) ?? []).some((a) => a.mod === "wt-review" && a.tab === tab && Date.now() - a.at < 3000)) return;
   const host = panes().find((p) => p.tab === tab && p.focused && p.terminal) ?? panes().find((p) => p.tab === tab && p.terminal);
-  if (host) splitMod(host, "wt-review", { pane: { tab } }, { title: "Changes · Git" });
+  if (host) splitMod(host, "wt-review", { pane: { tab } }, { title: "Changes" });
 }
 
-// The tab row's Changes / Git: shown in that view — close the pane; else open it there.
+// The tab row's Changes: shown — close the pane; else open it.
 export function toggleWork(view, tab = tabNow()) {
   const pane = workPane(tab);
   if (pane && workView(tab) === view) return run("pane.close", { pane: pane.pane });

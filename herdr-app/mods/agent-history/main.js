@@ -1,5 +1,5 @@
 import { View, div } from "gpui-kit";
-import { props, theme, checking, shared, closeOverlay, run, focused } from "herdr";
+import { props, theme, checking, shared, closeOverlay, run, focused, panes } from "herdr";
 import { reviewPane } from "./panels.js";
 import { HistoryPanel } from "./history.js";
 import { Handoff, Rename, menuView, owners } from "./dialogs.js";
@@ -24,7 +24,13 @@ export default class AgentHistory extends View {
     else if (p.view === "reader") {
       // In a window (⤢) or as a pane in its agent's tab (openReview); the pane closes itself once the review is done.
       const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id), inPane = !props()?.overlay;
-      const done = () => inPane ? run("pane.close", { pane: reviewPane(p.id, item?.tab ?? focused()?.tab) ?? undefined }) : closeOverlay(props()?.overlay);
+      // Its own pane: the one written down for this review, else the focused one if it is a reader pane (a click in it
+      // got here). Never a pane it can't name: pane.close without one would close whatever has the keyboard.
+      const ownPane = () => {
+        const f = focused()?.pane, focusedReader = f && panes().some((x) => x.pane === f && x.mod === "agent-history") ? f : null;
+        return reviewPane(p.id, item?.tab ?? focused()?.tab) ?? focusedReader;
+      };
+      const done = () => { if (!inPane) return closeOverlay(props()?.overlay); const pane = ownPane(); if (pane) run("pane.close", { pane }); };
       if (item) {
         this.reader = new Reader(item, cx, { wide: !inPane, pane: inPane, onBack: done, onDone: done });
         if (!checking()) cx.timer.every(250, (cx) => {
