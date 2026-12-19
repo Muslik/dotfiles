@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome } from "herdr";
+import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { Reader } from "./reader.js";
@@ -54,16 +54,15 @@ export function inboxItems(reviews) {
 }
 
 // The toast's action and any other way in: the Agents panel on its Inbox. Commands reach whichever copy is shown,
-// the panel or the headless keeper, so both listen. "inbox.latest" also opens the newest review Herdr can read.
+// the panel or the headless keeper, so both listen. "inbox.latest" also opens the newest review Herdr can read, "inbox.window" opens it in a window.
 export const showInbox = openInbox;
 export function listen(cx) {
   cx.spawn(async (cx) => {
     for (;;) {
       const command = await nextCommand();
-      if (command === "inbox.latest") {
-        const id = (shared(ITEMS) ?? []).filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1)?.id ?? null;
-        if (id) setShared(OPEN, { id, at: Date.now() });
-      }
+      const id = (shared(ITEMS) ?? []).filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1)?.id ?? null;
+      if (command === "inbox.latest" && id) setShared(OPEN, { id, at: Date.now() });
+      if (command === "inbox.window" && id) openOverlay({ kind: "window", key: `plan-reader-${id}`, mod: "agent-history", props: { view: "reader", id }, width: 0.8, height: 0.85 });
       if (command === "inbox" || command === "inbox.latest") showInbox();
       cx.notify();
     }
@@ -176,7 +175,7 @@ export class InboxPanel {
     if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
     if (!it.native) return browse(it);
     this.reader?.release();
-    this.reader = new Reader(it, cx, (cx) => { this.reader?.release(); this.reader = null; cx.notify(); });
+    this.reader = new Reader(it, cx, { onBack: (cx) => { this.reader?.release(); this.reader = null; cx.notify(); } });
   }
 
   close() { this.reader?.release(); this.reader = null; }
