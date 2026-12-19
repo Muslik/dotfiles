@@ -2,7 +2,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { exec, notify, shared, setShared, openOverlay, settings } from "herdr";
 import { document, decide, exportFeedback } from "./plannotator.js";
-import { blocks } from "./blocks.js";
+import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
 import { openNote, addNote, DRAFTS } from "./note.js";
@@ -53,6 +53,7 @@ export class Reader {
     this.changes = false;
     this.images = {};
     this.width = 0;
+    this.hovered = null;
     this.scroll = ScrollHandle.new();
     this.load(cx);
   }
@@ -134,6 +135,13 @@ export class Reader {
     this.comment.set_auto_grow(2, 8);
     this.comment.on("submit", (_e, cx) => this.send("changes", cx));
     this.comment.focus();
+  }
+
+  // Pinpoint: a click on a whole block, its text without the list or heading mark.
+  pin(b, at, cx) {
+    const mark = b.kind === "image" ? 0 : (b.text.match(/^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+/)?.[0].length ?? 0);
+    const text = b.kind === "image" ? (b.image.alt || b.image.src) : b.text.slice(mark);
+    this.select({ text, range: { start: mark, end: b.text.length }, position: at }, b, cx);
   }
 
   // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
@@ -227,10 +235,18 @@ export class Reader {
   block(t, b, k) {
     const prev = this.parts[k - 1];
     const top = !k ? 4 : b.kind === "heading" ? (b.level <= 2 ? 22 : 16) : b.kind === "item" && prev?.kind === "item" ? 2 : prev?.kind === "heading" ? 6 : 12;
-    const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(top).when(this.wide, (x) => x.max_w(900)).child(el);
+    const pinning = this.modes.input === "pinpoint", hot = pinning && this.hovered === k;
+    const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(top).when(this.wide, (x) => x.max_w(900))
+      .child(!pinning ? el : div().id(`rd-pin-${k}`).relative().mx(-6).px(5).py(2).rounded(6).border_1().cursor_pointer()
+        .border_color(hot ? t.accent : "#00000000").when(hot, (x) => x.bg(tint(t.accent, "14")))
+        .on_hover((on, cx) => { if (on) this.hovered = k; else if (this.hovered === k) this.hovered = null; cx.notify(); })
+        .on_mouse_up("left", (e, cx) => { const z = settings().zoom || 1; this.pin(b, { x: e.position.x / z, y: e.position.y / z }, cx); })
+        .child(el)
+        .when(hot, (x) => x.child(div().absolute().top(-11).left(6).h(18).px(6).flex().items_center().rounded(5).bg(t.accent)
+          .font_family(mono()).text_size(10.5).text_color(t.accent_foreground).child(blockLabel(b, 28)))));
     if (b.kind === "image") return wrap(this.picture(t, b, k));
     const end = b.end;
-    let view = TextView.markdown(`rd-md-${this.item.id}-${k}`, b.text).selectable(true)
+    let view = TextView.markdown(`rd-md-${this.item.id}-${k}`, b.text).selectable(!pinning)
       .on_selection_change((sel, cx) => this.select(sel, b, cx));
     const mark = (a, z, color) => { if (z > b.start && a < end) view = view.highlight_range(Math.max(a, b.start) - b.start, Math.min(z, end) - b.start, color); };
     for (const n of this.notes) mark(n.start, n.end, n.type === "DELETION" ? tint(t.ansi1 ?? t.blocked, "40") : tint(t.accent, "40"));
