@@ -5,7 +5,7 @@
 worktree только к space (поле open_workspace_id), поэтому на уровне таба
 бранча взять неоткуда — имя проставляется снаружи, из cwd панелей.
 
-Имя таба = basename корня рабочего дерева. Для ~/.worktrees/front-avia-<hash>/
+Имя таба = basename корня рабочего дерева. Для ~/.worktrees/front-avia/
 AVIA-13207-order-webview это AVIA-13207-order-webview, для основного чекаута —
 front-avia.
 
