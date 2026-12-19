@@ -5,6 +5,8 @@ import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken
 import { buildNews, fixMessage, duration } from "./builds.js";
 import { failureOf, saveJenkinsToken } from "./jenkins.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
+import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
+import { agentMessage } from "./loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
 import { renderMenu, seenMenuChoices, takeMenuChoice } from "./ui.js";
@@ -100,6 +102,7 @@ class Poller {
       for (;;) {
         const command = await nextCommand();
         if (command === "refresh") this.refresh(cx);
+        if (command === "loop") { const r = shared(KEY.view)?.result; const key = r?.kind === "pr" ? r.pr.task : r?.task; if (key) this.loop.run(cx, key); }
         if (command === "review") {
           const pr = shared(KEY.view)?.result?.pr;
           if (pr?.ref) openReview(pr, null);
@@ -118,6 +121,7 @@ class Poller {
     });
     // Builds of all my open PRs, also while the window is away: a toast when one finishes.
     this.told = null;
+    this.loop = new LoopWatch(cx);
     cx.timer.after(8000, (cx) => this.watchBuilds(cx));
     cx.timer.every(60000, (cx) => this.watchBuilds(cx));
   }
@@ -190,8 +194,8 @@ class Poller {
       if (loc.space && result.kind !== "error") {
         const bb = !["not-bitbucket", "no-folder"].includes(result.kind);
         setIfChanged(KEY.summary(loc.space), result.kind === "pr"
-          ? { bb, id: result.pr.id, tone: result.pr.tone, open: result.pr.open, drafts: result.pr.drafts || 0 }
-          : { bb });
+          ? { bb, id: result.pr.id, tone: result.pr.tone, open: result.pr.open, drafts: result.pr.drafts || 0, task: result.pr.task ?? null }
+          : { bb, task: result.task ?? null });
       }
     });
   }
@@ -468,6 +472,36 @@ export default class BitbucketPr extends View {
     });
   }
 
+  // LOOP: the task's threads, the new replies first; a click opens the thread and counts it read.
+  loopSection(t, key) {
+    const data = shared(LOOP_KEY)?.[key], threads = data?.threads ?? [];
+    const act = (fn) => (_e, cx) => { cx.stop_propagation(); cx.spawn(async (cx) => { try { await fn(cx); } catch (e) { notify({ title: "Loop", body: String(e?.message ?? e), level: "error" }); } run("bitbucket-pr.loop"); }); };
+    const rows = threads.map((th) => {
+      const sub = [th.where, { key: "by key", jira: "from Jira", added: "added" }[th.from]].filter(Boolean).join(" · ");
+      return h_flex().id(`pr-loop-${th.root}`).min_h(40).py(5).px(8).mx(-8).gap(10).items_start().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click(act(async () => { this.openUrl(th.url); await markRead(key, th.root, th.at); }))
+        .child(svg(icon("comment")).size(14).mt(2).flex_none().text_color(th.unread ? t.accent : t.muted))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(11).text_color(t.dim).child(sub || "Loop"))
+          .child(div().truncate().child(th.last ? `${th.names?.[th.last.user] ?? ""}: ${th.last.text}` : th.title)))
+        .child(h_flex().flex_none().gap(2).items_center()
+          .child(th.unread ? div().px(7).py(1).rounded(9).text_size(11.5).font_semibold().bg(`${t.accent}26`).text_color(t.accent).child(`${th.unread} new`)
+            : div().text_size(11.5).text_color(t.dim).child(`${th.replies} repl${th.replies === 1 ? "y" : "ies"}`))
+          .when(th.unread > 0, (el) => el
+            .child(this.iconButton(`pr-loop-agent-${th.root}`, "agent", "Give the new replies to the agent", act(async (cx) => {
+              const text = agentMessage({ key, url: th.url, where: th.where, posts: th.fresh, name: (u) => th.names?.[u] ?? "?" });
+              notify(sentNote(await sendToAgent(this.wt?.root, text, cx), "the new replies"));
+              await markRead(key, th.root, th.at);
+            })))
+            .child(this.iconButton(`pr-loop-read-${th.root}`, "check", "Mark read", act(() => markRead(key, th.root, th.at)))))
+          .child(this.iconButton(`pr-loop-hide-${th.root}`, "x", "Not about this task: hide", act(() => hideThread(key, th.root)))));
+    });
+    if (!rows.length) rows.push(div().py(4).text_color(t.dim).child(data ? `No threads mention ${key} · add one with + Add a link` : "Looking in Loop…"));
+    return this.section(t, "Loop", data?.unread ? `${data.unread} new` : null, rows);
+  }
+
+  openUrl(url) { exec("open", [url]).catch(() => null); }
+
   strip(t) {
     const w = this.wt;
     if (!w) return div().h(22);
@@ -503,6 +537,7 @@ export default class BitbucketPr extends View {
       this.section(t, "Pull request", null, pr ? this.prCard(t, pr) : [h_flex().p(8).gap(10).items_center().rounded(9).border_1().border_color(t.border)
         .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))
         .when(Boolean(key && r.createUrl), (el) => el.child(this.button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" })))]),
+      ...(key ? [this.loopSection(t, key)] : []),
     ];
     return [head, ...this.scroll("pr-task", content)];
   }

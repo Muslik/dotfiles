@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { settings, setShared, window, exec, notify } from "herdr";
+import { settings, setShared, shared, window, exec, notify } from "herdr";
+import { LOOP_LINKS } from "./loop-watch.js";
 import { ui, icon, openMenu } from "./ui.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf } from "./worktrees-git.js";
@@ -159,6 +160,8 @@ export class TaskBlock {
       { text: notes, from: "notes" }, { text: hand.join(" "), from: "hand" },
       ...e.chain.flatMap((a) => a.texts.map((text) => ({ text, from: "jira", of: a.key }))),
     ]);
+    const loops = e.links.filter((l) => l.kind === "loop" && l.of === e.key).map((l) => l.id), known = shared(LOOP_LINKS) ?? {};
+    if (JSON.stringify(known[e.key] ?? []) !== JSON.stringify(loops)) setShared(LOOP_LINKS, { ...known, [e.key]: loops });
     const ask = e.links.filter((l) => l.kind === "confluence" && !pages.has(l.id) && /^\d+$/.test(l.id));
     if (ask.length) cx.spawn(async (cx) => {
       for (const l of ask) {
