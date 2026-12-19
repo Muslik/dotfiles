@@ -22,6 +22,7 @@ installed.json
 seen.json
 shared.json*
 view.json
+contexts.json
 window.json
 windows.json
 layouts/.state/
