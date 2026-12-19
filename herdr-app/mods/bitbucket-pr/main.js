@@ -9,7 +9,7 @@ import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
 import { agentMessage } from "./loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
-import { renderMenu, seenMenuChoices, takeMenuChoice, ui } from "./ui.js";
+import { renderMenu, seenMenuChoices, takeMenuChoice, ui, menuClosed } from "./ui.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
 import { sideShown } from "./panels.js";
@@ -262,6 +262,10 @@ export default class BitbucketPr extends View {
         if (link) cx.open_url(link);
       }
     });
+  }
+
+  async close() {
+    if (this.menu) menuClosed(props()?.channel);
   }
 
   askRefresh() {

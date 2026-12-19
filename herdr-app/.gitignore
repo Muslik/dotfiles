@@ -61,3 +61,4 @@ layouts/my-main.json
 
 # The tests' stand-ins for Herdr's modules
 !tests/*/node_modules/
+/tasks.json

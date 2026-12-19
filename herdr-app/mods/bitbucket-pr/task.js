@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { settings, setShared, shared, window, exec, notify } from "herdr";
 import { LOOP_LINKS } from "./loop-watch.js";
-import { ui, icon, openMenu } from "./ui.js";
+import { ui, icon, openMenu, menuToggled } from "./ui.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf } from "./worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
@@ -107,7 +107,7 @@ export class TaskBlock {
 
   // The status button's menu; the choice comes back through onMenu.
   openMoves(e, cx) {
-    if (e.busy) return;
+    if (e.busy || menuToggled("task")) return;
     e.busy = true;
     this.changed(cx);
     cx.spawn(async (cx) => {

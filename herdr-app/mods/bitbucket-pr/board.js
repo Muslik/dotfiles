@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { notify, shared, setShared, theme, settings, run, spaces, panes, agents, checking, nextCommand, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
 import { activeSpace, openSide, sideShown, takeFocus } from "./panels.js";
-import { ui, icon, SIZE, openMenu, takeMenuChoice, seenMenuChoices } from "./ui.js";
+import { ui, icon, SIZE, openMenu, takeMenuChoice, seenMenuChoices, menuToggled } from "./ui.js";
 import { methodOf, fill } from "./workbench-config.js";
 import { worktreesOf } from "./worktrees-git.js";
 import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./jira.js";
@@ -493,7 +493,7 @@ export class BoardView {
   // The status button opens the transitions as a popover; the choice comes back as "move:<id>".
   openTransitions(cx) {
     const key = this.issue?.key;
-    if (!key || this.busy) return;
+    if (!key || this.busy || menuToggled("board")) return;
     this.busy = "transitions";
     cx.notify();
     cx.spawn(async (cx) => {

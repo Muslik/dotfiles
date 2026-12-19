@@ -74,12 +74,29 @@ export function ui(t, mono) {
 // in its command loop (not in render, where notify and new input states are not allowed).
 const MENU_WIDTH = 250;
 
+// A menu's control toggles it: a press on it while open closes it. That press first closes the popup as a click
+// outside, so a menu that closed just now stays closed instead of opening again.
+const openMenus = new Map(), closedAt = new Map();
+
+// True when this press should only close: the menu is open (it is closed now) or has just closed.
+export function menuToggled(channel) {
+  if (openMenus.has(channel)) { closeOverlay(openMenus.get(channel)); menuClosed(channel); return true; }
+  return Date.now() - (closedAt.get(channel) ?? 0) < 400;
+}
+
+export function menuClosed(channel) {
+  if (!openMenus.has(channel)) return;
+  openMenus.delete(channel);
+  closedAt.set(channel, Date.now());
+}
+
 export function openMenu(channel, title, items) {
+  if (menuToggled(channel)) return;
   const height = 10 + (title ? 26 : 0) + items.reduce((h, it) => h + (it.separated ? 9 : 0) + 31, 0);
   const a = anchor && Date.now() - anchor.at < 2000 ? anchor : null;
   anchor = null;
   const at = a ? { x: Math.max(8, a.x + a.width - MENU_WIDTH), y: a.y + a.height + 4 } : "pointer";
-  openOverlay({ mod: "bitbucket-pr", kind: "popup", width: MENU_WIDTH, height, at, props: { view: "menu", channel, title, items } });
+  openMenus.set(channel, openOverlay({ mod: "bitbucket-pr", kind: "popup", width: MENU_WIDTH, height, at, props: { view: "menu", channel, title, items } }));
 }
 
 // Choices made before the owner existed are not its own: a reopened board must not replay them.
