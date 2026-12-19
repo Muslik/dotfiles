@@ -6,6 +6,7 @@ import { checkoutOf, keyOf } from "./worktrees-git.js";
 import { readJson, updateJson } from "./workbench-config.js";
 import { AgentPicker } from "./agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
+import { gateFor, answer } from "./plannotator.js";
 import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer } from "./agent-link.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
@@ -398,6 +399,12 @@ export class LocalReview extends DiffReview {
   // One message with these comments; they become "sent" with the tree they were sent against.
   sendComments(list, cx) {
     if (!list.length || this.sending) return;
+    const gate = gateFor(this.root);
+    if (gate) return this.deliver(list, cx, async () => {
+      const before = lastReviewBlock((await readScreen(gate.terminal)) ?? "");
+      await answer(gate, list);
+      return { terminal: gate.terminal, before };
+    });
     const agent = this.agent();
     if (!agent) {
       this.error = "No agent works in this worktree";
@@ -416,6 +423,30 @@ export class LocalReview extends DiffReview {
       await send(agent.address, message(list, this.branch));
       return { terminal: agent.address, before };
     });
+  }
+
+  // The agent asked for this review through Plannotator: "looks good" goes back the same way.
+  approveGate(gate, cx) {
+    if (this.sending) return;
+    this.sending = true;
+    this.redraw(cx);
+    cx.spawn(async (cx) => {
+      try { await answer(gate, []); } catch (e) { this.error = `Couldn't approve: ${this.describe(e)}`; }
+      this.sending = false;
+      this.redraw(cx);
+    });
+  }
+
+  gateBar(t, gate) {
+    const drafts = this.drafts().length;
+    return h_flex().px(12).py(6).gap(8).items_center().bg(`${t.accent}17`).border_b(1).border_color(t.border)
+      .child(div().flex_none().text_color(t.accent).child("◆"))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.foreground)
+        .child(drafts ? `The agent waits for this review in Plannotator: Send gives it your ${drafts} comment${drafts > 1 ? "s" : ""}.` : "The agent waits for this review in Plannotator."))
+      .child(div().id("wr-gate-approve").h(24).px(10).flex().flex_none().items_center().rounded(6).text_size(12).font_medium()
+        .bg(t.solid).text_color(t.solid_foreground).cursor_pointer().hover((s) => s.opacity(0.85))
+        .when(this.sending, (el) => el.opacity(0.5))
+        .on_click((_e, cx) => this.approveGate(gate, cx)).child(this.sending ? "Sending…" : "Looks good"));
   }
 
   // Numbers the comments, refreshes the lines of resent ones, hands them over and marks them sent.
@@ -660,7 +691,7 @@ export class LocalReview extends DiffReview {
     this.t = t;
     this.mono = settings().font ?? "JetBrains Mono";
     if (this.state) this.ensureDiff(this.selected, cx);
-    const stop = (_e, cx) => cx.stop_propagation();
+    const stop = (_e, cx) => cx.stop_propagation(), gate = this.root ? gateFor(this.root) : null;
     return v_flex().id("wt-review").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_size_change((size, cx) => {
         const width = size.width / (settings().zoom ?? 1), wide = width >= 1100, narrow = width < 700;
@@ -679,6 +710,7 @@ export class LocalReview extends DiffReview {
         cx.stop_propagation();
       })
       .child(this.topBar(t))
+      .when(Boolean(gate), (el) => el.child(this.gateBar(t, gate)))
       .when(Boolean(this.error), (el) => el.child(this.errorBar(t)))
       .child(!this.state
         ? div().p(16).text_color(t.dim).child(this.loading ? "Loading…" : this.cwd ? "" : "No folder to review")

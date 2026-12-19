@@ -83,7 +83,7 @@ def main(url):
     is_native = native(info)
     if not is_native and mode not in QUEUED_BROWSER_MODES and not mode.startswith("annotate"):
         browser(url)
-    if not is_native:
+    if not is_native and mode != "review":
         subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     pid = info.get("pid") or os.getppid()
@@ -111,7 +111,7 @@ def main(url):
             json.dump(item, f, ensure_ascii=False, indent=1)
         os.replace(tmp, os.path.join(pending, f"{pid}.json"))
     except OSError:
-        if is_native:
+        if is_native or mode == "review":
             browser(url)
         return
     quiet([hc, "label", terminal, f"plannotator.review={item['id']}"])

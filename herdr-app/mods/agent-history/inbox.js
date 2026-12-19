@@ -5,7 +5,7 @@ import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { Reader } from "./reader.js";
 import { programIcon, segments, mono } from "./widgets.js";
-import { openInbox, waiting } from "./panels.js";
+import { openInbox, openSide, waiting } from "./panels.js";
 
 // Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
 // or done. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
@@ -173,9 +173,16 @@ export class InboxPanel {
   open(it, cx) {
     this.selected = it.id;
     if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
+    if (it.mode === "review" && it.terminal) return this.review(it, cx);
     if (!it.native) return browse(it);
     this.reader?.release();
     this.reader = new Reader(it, cx, { onBack: (cx) => { this.reader?.release(); this.reader = null; cx.notify(); } });
+  }
+
+  // A diff the agent asked to have reviewed: its worktree in the Changes panel (wt-review), which answers it.
+  review(it, cx) {
+    run("agent.focus", { terminal: it.terminal });
+    cx.spawn(async (cx) => { await cx.sleep(250); openSide("changes"); });
   }
 
   close() { this.reader?.release(); this.reader = null; }
@@ -183,6 +190,8 @@ export class InboxPanel {
   mark(t, it) {
     if (it.kind === "review") {
       const text = it.tag === "diff" || it.tag === "html" ? `${it.tag} ↗` : it.tag;
+      if (it.tag === "diff") return div().id(`ib-web-${it.id}`).h(17).px(5).flex().items_center().rounded(4).border_1().border_color(t.border).font_family(mono()).text_size(10.5).text_color(t.muted)
+        .cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); browse(it); }).child(text);
       return div().h(17).px(5).flex().items_center().rounded(4).border_1().border_color(t.border).font_family(mono()).text_size(10.5).text_color(t.muted).child(text);
     }
     const blocked = it.kind === "blocked";
