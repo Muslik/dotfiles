@@ -250,10 +250,10 @@ CLONES = [
                     '      .child(mark(t, a.status, true))));',
                     '      .child(reviewPill(t, a.address, true) ?? mark(t, a.status, true))));',
                 ),
-                # Agents that wait or are done are in "Needs you" (needs-you.js) above the list, not in sections of their own.
+                # Agents that ask are in "Needs you" (needs-you.js) above the list, not in a section of their own.
                 (
                     '    const rest = top.filter(item => !item.agent.pinned);',
-                    '    const rest = top.filter(item => !item.agent.pinned && !(byPriority && (item.state === "blocked" || item.state === "done")));',
+                    '    const rest = top.filter(item => !item.agent.pinned && !(byPriority && item.state === "blocked"));',
                 ),
                 (
                     '    const byPriority = !groupedBySpace();\n    if (byPriority) top.sort(',
