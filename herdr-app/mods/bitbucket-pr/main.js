@@ -350,7 +350,7 @@ export default class BitbucketPr extends View {
   header(t, title, actions, back) {
     return h_flex().h(32).flex_none().px(back ? 8 : 14).gap(6).items_center().text_size(12.5)
       .when(Boolean(back), (el) => el.child(this.iconButton("pr-back", "back", "Back", back)))
-      .when(!back, (el) => el.child(svg(icon("pr")).size(14).text_color(t.muted)))
+      .when(!back, (el) => el.child(svg(icon("task")).size(14).text_color(t.muted)))
       .child(div().font_medium().child(title))
       .child(div().flex_1())
       .children(actions);
@@ -407,7 +407,9 @@ export default class BitbucketPr extends View {
     const { tones } = this.ui;
     const content = [
       this.strip(t),
-      ...(key ? [this.task.render(t, tones, key, this.taskLink(t, key)), this.section(t, "Docs", null, this.task.docsRows(t, key))]
+      ...(key ? [
+        ...(this.task.chainRows(t, key).length ? [this.section(t, "Chain", null, this.task.chainRows(t, key))] : []),
+        this.task.render(t, tones, key, this.taskLink(t, key)), this.section(t, "Docs", null, this.task.docsRows(t, key))]
         : [div().mt(18).p(12).rounded(9).border_1().border_color(t.border).text_color(t.muted).whitespace_normal().child(`No task key in branch ${r.kind === "none" ? r.branch : pr.from}`)]),
       this.section(t, "Pull request", null, pr ? this.prCard(t, pr) : [h_flex().p(8).gap(10).items_center().rounded(9).border_1().border_color(t.border)
         .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))

@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { settings, setShared, window, exec, agents, panes, notify } from "herdr";
 import { ui, icon, openMenu } from "./ui.js";
-import { findLinks, linkTitle, contextMessage } from "./links.js";
+import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf, inside } from "./worktrees-git.js";
 import { readJson, updateJson } from "./workbench-config.js";
 import { jira, readJiraToken } from "./jira.js";
@@ -15,7 +15,8 @@ import { openSide } from "./panels.js";
 export const OPEN_TASK = "bitbucket-pr.open-task"; // { key, pr, at }: the board shows this task, opened from that PR
 const SHOWN = ["summary", "status", "issuetype", "assignee", "issuelinks"]; // in the block already
 const TASKS = "tasks.json"; // { tasks: { <key>: { links: [url] } } }: what Jira doesn't know about a task
-const titles = new Map();   // confluence page id -> title, once asked
+const pages = new Map();    // confluence page id -> { title, ancestors } (null: unknown), once asked
+const above = new Map();    // key -> { data, at }: the parents and epics, asked again after ten minutes
 
 // Programs that queue a message typed while they work; a blocked one shows a dialog that typing could answer.
 const QUEUES = new Set(["claude-code", "codex"]);
@@ -148,21 +149,58 @@ export class TaskBlock {
     const where = this.place(), out = where?.on ? null : await checkoutOf(where?.cwd ?? "").catch(() => null);
     e.root = out?.root ?? null;
     e.branch = out?.branch ?? where?.branch ?? null;
+    const api = await this.api();
     const notes = e.root ? await exec("sh", ["-c", 'cat .ai/workspace/"$1"/*.md 2>/dev/null; true', "sh", e.key], { cwd: e.root }).then((r) => r.stdout).catch(() => "") : "";
     const hand = (await readJson(TASKS)).data.tasks?.[e.key]?.links ?? [];
-    e.links = findLinks([...e.data.texts.map((text) => ({ text, from: "jira" })), { text: notes, from: "notes" }, { text: hand.join(" "), from: "hand" }]);
-    for (const l of e.links) if (l.kind === "confluence" && !l.title && titles.has(l.id)) l.title = titles.get(l.id);
-    const ask = e.links.filter((l) => l.kind === "confluence" && !titles.has(l.id) && /^\d+$/.test(l.id));
+    const remote = await api.remoteLinks(e.key);
+    const parent = e.data.parent ? await this.ancestor(api, e.data.parent) : null;
+    const epicKey = e.data.epic ?? parent?.epic ?? null;
+    const epic = epicKey ? await this.ancestor(api, epicKey) : null;
+    e.chain = chainOf(e.data, parent, epic);
+    e.links = findLinks([
+      ...[...e.data.texts, ...remote].map((text) => ({ text, from: "jira", of: e.key })),
+      { text: notes, from: "notes" }, { text: hand.join(" "), from: "hand" },
+      ...e.chain.flatMap((a) => a.texts.map((text) => ({ text, from: "jira", of: a.key }))),
+    ]);
+    const ask = e.links.filter((l) => l.kind === "confluence" && !pages.has(l.id) && /^\d+$/.test(l.id));
     if (ask.length) cx.spawn(async (cx) => {
       for (const l of ask) {
         const r = await exec("confluence", ["get", "--json", l.id], { timeout: 20000 }).catch(() => null);
-        let title = null;
-        try { title = r?.code === 0 ? JSON.parse(r.stdout).title ?? null : null; } catch { title = null; }
-        titles.set(l.id, title);
-        if (title) l.title = title;
+        let page = null;
+        try {
+          const j = r?.code === 0 ? JSON.parse(r.stdout) : null;
+          page = j ? { title: j.title ?? null, ancestors: (j.ancestors ?? []).map((a) => a.title ?? "") } : null;
+        } catch { page = null; }
+        pages.set(l.id, page);
       }
       this.changed(cx);
     });
+  }
+
+  async ancestor(api, key) {
+    const known = above.get(key);
+    if (known && Date.now() - known.at < 600_000) return known.data;
+    try {
+      const data = await api.ancestor(key);
+      above.set(key, { data, at: Date.now() });
+      return data;
+    } catch {
+      return known?.data ?? null;
+    }
+  }
+
+  docs(e) { return docsOf(e.links ?? [], e.key, pages); }
+
+  // CHAIN: the epic and the parent, each with its status; a click shows it on the board, ↗ in Jira.
+  chainRows(t, key) {
+    const e = this.entries.get(key), k = ui(t, settings().font ?? "JetBrains Mono");
+    return (e?.chain ?? []).map((a, i) => h_flex().id(`pt-chain-${a.key}`).min_h(28).px(8).mx(-8).gap(8).items_center().rounded(7).cursor_pointer()
+      .when(i > 0, (el) => el.pl(26)).hover((s) => s.bg(t.hover)).on_click(() => this.openCard(a.key))
+      .child(svg(icon(a.rel === "epic" ? "star" : "up")).size(12).flex_none().text_color(t.dim))
+      .child(div().flex_none().text_color(t.accent).child(a.key))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(a.summary))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child([a.type, a.status].filter(Boolean).join(" · ")))
+      .child(k.iconButton(`pt-chain-${a.key}-jira`, "ext", `Open ${a.key} in Jira`, (_e, cx) => { cx.stop_propagation(); cx.open_url(this.url(a.key)); })));
   }
 
   addLink(cx) {
@@ -190,7 +228,7 @@ export class TaskBlock {
 
   // The whole task in one message to the agent working in its checkout; without one it goes to the clipboard.
   giveContext(e, cx) {
-    const d = e.data, text = contextMessage({ key: d.key, url: this.url(d.key), summary: d.summary, status: d.status, type: d.type, branch: e.branch, links: e.links ?? [] });
+    const d = e.data, text = contextMessage({ key: d.key, url: this.url(d.key), summary: d.summary, status: d.status, type: d.type, branch: e.branch, links: this.docs(e), chain: e.chain ?? [] });
     const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
     const agent = e.root && agents().filter((a) => inside(cwd.get(a.pane), e.root)).sort((a, b) => Number(b.focused) - Number(a.focused))[0];
     if (!agent || !takesMessage(agent)) {
@@ -209,7 +247,9 @@ export class TaskBlock {
     const e = this.entries.get(key), k = ui(t, settings().font ?? "JetBrains Mono"), stop = (_e, cx) => cx.stop_propagation();
     if (!e?.data) return [];
     this.openDocs ??= new Set();
-    const from = (l) => ({ jira: `from ${key}`, notes: "from notes", hand: "added" }[l.from] ?? l.from);
+    const rel = new Map((e.chain ?? []).map((a) => [a.key, a.rel]));
+    const from = (l) => l.from === "jira" ? `from ${rel.get(l.of) === "epic" ? "epic " : ""}${l.of}` : l.from === "notes" ? "from notes" : "added";
+    const docs = this.docs(e);
     const kind = { confluence: "Confluence", figma: "Figma", loop: "Loop" };
     const glyph = { confluence: "details", figma: "figma", loop: "comment" };
     const row = (id, l, title, sub, { indent = false, onClick } = {}) => h_flex().id(id).min_h(34).px(8).mx(-8).gap(10).items_center().rounded(7).cursor_pointer()
@@ -219,13 +259,13 @@ export class TaskBlock {
       .child(v_flex().flex_1().min_w(0).child(div().truncate().child(title)).when(Boolean(sub), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(sub))))
       .when(Boolean(l?.url) && !onClick, (el) => el.child(k.iconButton(`${id}-copy`, "copy", "Copy link", (_ev, cx) => { cx.stop_propagation(); cx.write_to_clipboard(l.url); })));
     const rows = [], files = new Map();
-    for (const l of e.links ?? []) {
+    for (const l of docs) {
       if (l.kind !== "figma") continue;
       const file = l.id.split("#")[0];
       files.set(file, [...(files.get(file) ?? []), l]);
     }
     const done = new Set();
-    for (const l of e.links ?? []) {
+    for (const l of docs) {
       if (l.kind !== "figma") { rows.push(row(`pt-doc-${l.kind}-${l.id}`, l, linkTitle(l), `${kind[l.kind]} · ${from(l)}`)); continue; }
       const file = l.id.split("#")[0], frames = files.get(file);
       if (done.has(file)) continue;
@@ -233,7 +273,7 @@ export class TaskBlock {
       if (frames.length === 1) { rows.push(row(`pt-doc-f-${l.id}`, l, `Figma · ${linkTitle(l)}`, from(l))); continue; }
       const open = this.openDocs.has(file);
       rows.push(row(`pt-doc-f-${file}`, l, h_flex().gap(6).items_center().child(`Figma · ${l.title ?? "file"}`).child(div().text_size(11).text_color(t.dim).child(`${frames.length} frames`))
-        .child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim)), [...new Set(frames.map(from))].join(", "),
+        .child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim)), `from ${[...new Set(frames.map(from))].map((x) => x.replace(/^from /, "")).join(", ")}`,
         { onClick: (_ev, cx) => { if (open) this.openDocs.delete(file); else this.openDocs.add(file); this.changed(cx); } }));
       if (open) for (const f of frames) rows.push(row(`pt-doc-ff-${f.id}`, f, `frame ${f.node ?? "—"}`, null, { indent: true }));
     }

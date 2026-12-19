@@ -38,15 +38,15 @@ export function classify(raw) {
   return null;
 }
 
-// texts: [{ text, from }] (from: "jira" | "notes" | "hand"). One entry per page, the first source kept.
+// texts: [{ text, from, of }] (from: "jira" | "notes" | "hand"; of: the task whose text it is). One entry per page, the first source kept.
 export function findLinks(texts) {
   const seen = new Map();
-  for (const { text, from } of texts) {
+  for (const { text, from, of = null } of texts) {
     for (const m of String(text ?? "").matchAll(URL_RE)) {
       const link = classify(m[0]);
       if (!link) continue;
       const id = `${link.kind}:${link.id}`;
-      if (!seen.has(id)) seen.set(id, { ...link, from });
+      if (!seen.has(id)) seen.set(id, { ...link, from, of });
       else if (!seen.get(id).title && link.title) seen.get(id).title = link.title;
     }
   }
@@ -61,12 +61,32 @@ export const linkTitle = (l) => {
 };
 
 // One message for the worktree's agent: what the task is and where everything about it is.
-export function contextMessage({ key, url, summary, status, type, branch, links }) {
-  const lines = [`Контекст задачи ${key}${branch ? ` (ветка ${branch})` : ""}.`, `${key}: ${summary}`, `Тип: ${type || "—"} · статус: ${status || "—"}`, `Jira: ${url}`];
+export function contextMessage({ key, url, summary, status, type, branch, links, chain = [] }) {
+  const lines = [`Контекст задачи ${key}${branch ? ` (ветка ${branch})` : ""}.`, `${key}: ${summary}`, `Тип: ${type || "—"} · статус: ${status || "—"}`, `Jira: ${url}`,
+    ...chain.map((a) => `${a.rel === "epic" ? "Эпик" : "Родитель"}: ${a.key} — ${a.summary}`)];
   for (const g of groupLinks(links)) {
     lines.push("", `${g.label}:`);
     for (const l of g.links) lines.push(`- ${l.title ? `${l.title} — ` : ""}${l.url}`);
   }
   lines.push("", "Прочитай то, что нужно для текущей работы; ничего не меняй и не отвечай в треды, пока не попрошу.");
   return lines.join("\n");
+}
+
+// A system analysis page: under "Системная Аналитика", or named "[FE] …" / "[BE] …" / "SA …".
+export function isAnalysis(page) {
+  if (!page) return false;
+  if ((page.ancestors ?? []).some((a) => /системн\S*\s+аналит|system\s+analys/i.test(a))) return true;
+  return /^\s*\[(FE|BE)\]|\bSA\b|\bСА\b/.test(page.title ?? "");
+}
+
+// What Docs shows: everything of the task itself; of the tasks above it only Figma and system analysis.
+// pages: confluence id -> { title, ancestors } once known.
+export function docsOf(links, key, pages) {
+  return links.filter((l) => l.of === key || l.of === null || l.kind === "figma" || (l.kind === "confluence" && isAnalysis(pages.get(l.id))))
+    .map((l) => l.kind === "confluence" && pages.get(l.id)?.title ? { ...l, title: pages.get(l.id).title } : l);
+}
+
+// The tasks above: the parent (a sub-task's story), then the epic (its own, else the parent's). Epic first.
+export function chainOf(task, parent, epic) {
+  return [...(epic ? [{ ...epic, rel: "epic" }] : []), ...(parent ? [{ ...parent, rel: "parent" }] : [])].filter((x) => x.key && x.key !== task.key);
 }

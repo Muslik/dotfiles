@@ -34,3 +34,28 @@ test("the agent gets the task and every link in one message", () => {
     links: findLinks([{ from: "jira", text: "https://www.figma.com/design/K1/Seat-map https://onetwotrip.loop.ru/t/pl/aaaaaaaaaaaaaaaaaaaaaaaaaa" }]) });
   assert.match(text, /^Контекст задачи RR-1 \(ветка RR-1-seats\)\.\nRR-1: Seats\nТип: Story · статус: In Progress\nJira: https:\/\/j\/browse\/RR-1\n\nFigma:\n- Seat map — https:\/\/www\.figma\.com\/design\/K1\/Seat-map\n\nLoop:\n- https:\/\/onetwotrip\.loop\.ru\/t\/pl\/a{26}\n/);
 });
+
+test("system analysis: under its section, or named so", async () => {
+  const { isAnalysis } = await import(`${dir}/l.mjs`);
+  assert.equal(isAnalysis({ title: "Ключ meal_images", ancestors: ["Flights", "Системная Аналитика", "Product(Avia)"] }), true);
+  assert.equal(isAnalysis({ title: "[FE] ЖД Оформление перевозки животных", ancestors: [] }), true);
+  assert.equal(isAnalysis({ title: "SA: Order page", ancestors: [] }), true);
+  assert.equal(isAnalysis({ title: "2025 Q4 - ключевые задачи", ancestors: ["2025 Q4 планы"] }), false);
+  assert.equal(isAnalysis(null), false);
+});
+
+test("docs: all of the task's own, of the tasks above only Figma and analysis", async () => {
+  const { docsOf, chainOf } = await import(`${dir}/l.mjs`);
+  const links = findLinks([
+    { from: "jira", of: "RR-2", text: "https://confluence.twiket.com/pages/viewpage.action?pageId=1 https://onetwotrip.loop.ru/t/pl/aaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    { from: "hand", text: "https://confluence.twiket.com/pages/viewpage.action?pageId=5" },
+    { from: "jira", of: "RR-1", text: "https://confluence.twiket.com/pages/viewpage.action?pageId=2 https://confluence.twiket.com/pages/viewpage.action?pageId=3 https://www.figma.com/design/K/F?node-id=1-1 https://onetwotrip.loop.ru/t/pl/bbbbbbbbbbbbbbbbbbbbbbbbbb" },
+  ]);
+  const pages = new Map([["2", { title: "[FE] Order", ancestors: [] }], ["3", { title: "2025 Q4 планы", ancestors: [] }]]);
+  assert.deepEqual(docsOf(links, "RR-2", pages).map((l) => [l.kind, l.id, l.title]), [
+    ["confluence", "1", null], ["loop", "aaaaaaaaaaaaaaaaaaaaaaaaaa", null], ["confluence", "5", null], ["confluence", "2", "[FE] Order"], ["figma", "K#1-1", "F"]]);
+  const chain = chainOf({ key: "RR-3" }, { key: "RR-2", summary: "Story" }, { key: "RR-1", summary: "Epic" });
+  assert.deepEqual(chain.map((a) => [a.key, a.rel]), [["RR-1", "epic"], ["RR-2", "parent"]]);
+  assert.deepEqual(chainOf({ key: "RR-3" }, null, null), []);
+  assert.match(contextMessage({ key: "RR-3", url: "u", summary: "s", status: "x", type: "y", links: [], chain }), /Эпик: RR-1 — Epic\nРодитель: RR-2 — Story/);
+});

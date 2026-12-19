@@ -52,12 +52,12 @@ export function jira(server, token) {
     base,
     myself: () => request("/rest/api/2/myself"),
 
-    // Custom field ids by name (Reviewer, Test Engineer, Sprint), looked up once.
+    // Custom field ids by name (Reviewer, Test Engineer, Sprint, Epic Link), looked up once.
     async fields() {
       if (fieldIds) return fieldIds;
       const all = await request("/rest/api/2/field");
       const byName = (name) => all.find((f) => f.name === name)?.id ?? null;
-      fieldIds = { reviewer: byName("Reviewer"), tester: byName("Test Engineer"), sprint: byName("Sprint") };
+      fieldIds = { reviewer: byName("Reviewer"), tester: byName("Test Engineer"), sprint: byName("Sprint"), epic: byName("Epic Link") };
       return fieldIds;
     },
 
@@ -66,15 +66,33 @@ export function jira(server, token) {
 
     // One task for the PR panel: what every Jira has, and the chosen fields by id.
     async task(key, ids) {
-      const fields = ["summary", "status", "issuetype", "assignee", "issuelinks", "description", "comment", ...ids].join(",");
+      const epic = (await api.fields()).epic;
+      const fields = ["summary", "status", "issuetype", "assignee", "issuelinks", "description", "comment", "parent", epic, ...ids].filter(Boolean).join(",");
       const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`), x = i.fields ?? {};
       return {
         key: i.key, summary: x.summary ?? "", status: x.status?.name ?? "", type: x.issuetype?.name ?? "", assignee: x.assignee?.displayName ?? null,
         blockers: blockersOf(x.issuelinks),
         texts: [x.description, ...(x.comment?.comments ?? []).map((c) => c.body)].filter(Boolean),
+        parent: x.parent?.key ?? null, epic: (epic && x[epic]) || null,
         values: Object.fromEntries(ids.map((id) => [id, { text: valueText(x[id]), html: typeof i.renderedFields?.[id] === "string" ? i.renderedFields[id] : null }])),
       };
     },
+
+    // A task above the one on screen (its parent, its epic): what it is and the text its links are in.
+    async ancestor(key) {
+      const epic = (await api.fields()).epic;
+      const [i, remote] = await Promise.all([
+        request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields: ["summary", "status", "issuetype", "description", "comment", "parent", epic].filter(Boolean).join(",") })}`),
+        api.remoteLinks(key),
+      ]);
+      const x = i.fields ?? {};
+      return { key: i.key, summary: x.summary ?? "", status: x.status?.name ?? "", type: x.issuetype?.name ?? "",
+        parent: x.parent?.key ?? null, epic: (epic && x[epic]) || null,
+        texts: [x.description, ...(x.comment?.comments ?? []).map((c) => c.body), ...remote].filter(Boolean) };
+    },
+
+    // Pages linked to the task outside its text: Confluence puts the pages that mention it here.
+    remoteLinks: async (key) => ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/remotelink`).catch(() => [])) ?? []).map((r) => r.object?.url).filter(Boolean),
 
     async cardFields() {
       const f = await api.fields();
