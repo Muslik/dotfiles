@@ -32,7 +32,7 @@ CLONES = [
         "patches": {"main.js": [
             (
                 '} from "./sidebar.js";',
-                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting, stacked, toggleStack } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
+                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
             ),
             # The row shows the tabs of one worktree at a time; keys and the wheel stay among them.
             ('    this.pressed = null;\n    this.scroll = ScrollHandle.new();', '    if (!checking()) watchTabs(cx);\n    this.pressed = null;\n    this.scroll = ScrollHandle.new();'),
@@ -75,11 +75,11 @@ CLONES = [
             ),
             (
                 'const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);',
-                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 32);',
+                'const panelWidths = buttons.reduce((n, p) => n + 36 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 0);',
             ),
             (
                 'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
-                'const iconWidths = 32 + buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0);',
+                'const iconWidths = buttons.length * 35 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0);',
             ),
             ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
             ('  syncPanel(space, panel, body, enabled, cx) {',
@@ -94,6 +94,8 @@ CLONES = [
              '    if (fit?.run) cx.timer.after(1, () => fit.run());\n'
              '    else if (fit?.later && !this.fitLater) { this.fitLater = true; cx.timer.after(fit.later, cx => { this.fitLater = false; cx.notify(); }); }\n'
              '    if (!todo) return;\n'
+             '    // Changes and Git are a pane of the tab now, not a panel of the sidebar.\n'
+             '    if (todo.show && !panelList().find(p => p.id === todo.show)?.block) return;\n'
              '    cx.timer.after(700, cx => cx.notify());\n'
              '    if (todo.hide) {\n'
              '      run("layout.hide", { id: "panel" });\n'
@@ -117,8 +119,7 @@ CLONES = [
             (
                 '.when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))\n'
                 '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
-                '.gap(3).when(panelIcons && (space?.tabs.find(tab => tab.active)?.id ?? null) !== null, el => el.child(button("tab-stack", svg(`mods/panels/${stacked() ? "split" : "stack"}.svg`).size(14), stacked() ? "Show the panes side by side" : "Show one pane at a time", () => toggleStack())))\n'
-                '        .children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
+                '.gap(3).children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
                 '          p.id === "agents" ? urgent && div().size(7).rounded(4).bg(t.blocked) : p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))',
             ),
         ]},
@@ -374,7 +375,7 @@ CLONES = [
         "extra": {"panels.js": HOME / "mods/panels/panels.js"},
         "patches": {"main.js": [
             ('import { panes, props, run, theme, home } from "herdr";',
-             'import { panes, props, run, theme, home } from "herdr";\nimport { stacked, showInStack } from "./panels.js";'),
+             'import { panes, props, run, theme, home, shared } from "herdr";\nimport { stacked, showInStack, toggleStack, floatPane, PANE_MODS } from "./panels.js";'),
             ('export default class Pane extends View {',
              '// A pane\'s name as its header shows it; a mod pane goes by its mod.\n'
              'function paneName(p) {\n'
@@ -399,6 +400,23 @@ CLONES = [
              '      .when(!inStack && Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))\n'
              '      .when(!inStack, el => el.child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name)))\n'
              '      .when(p.zoomed && !inStack, el =>'),
+            ('      .when(this.hovered, el => el\n',
+             '      .when(inStack && !this.hovered, el => el.child(this.stackButton(t, p)))\n'
+             '      .when(this.hovered, el => el\n'
+             '        .when(all.filter(o => o.tab === p.tab).length > 1, x => x.child(this.stackButton(t, p)))\n'),
+            ('  button(t, id, icon, command, args) {',
+             '  stackButton(t, p) {\n'
+             '    const on = stacked(p.tab);\n'
+             '    return div().id(`ph-s-${p.pane}`).p(3).rounded(4).text_color(on ? t.foreground : t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))\n'
+             '      .tooltip(on ? "Panes side by side" : "One pane at a time").on_click((_e, cx) => { cx.stop_propagation(); toggleStack(p.tab); })\n'
+             '      .child(svg(`mods/panels/${on ? "split" : "stack"}.svg`).size(14));\n'
+             '  }\n\n'
+             '  button(t, id, icon, command, args) {'),
+            ('        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));',
+             '        .when(Boolean((shared(PANE_MODS) ?? {})[pane]), x => x.child(div().id(`ph-f-${pane}`).p(3).rounded(4).text_color(t.dim)\n'
+             '          .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Float as a window")\n'
+             '          .on_click((_e, cx) => { cx.stop_propagation(); floatPane(pane); }).child(svg("mods/panels/float.svg").size(14))))\n'
+             '        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));'),
             ('        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))',
              '        .when(!inStack, x => x.child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })))'),
         ]},
@@ -450,7 +468,7 @@ def patch_layout(layout):
     panel["max"], terminals["min"] = 4000, 240
     body["children"] = [c for c in body["children"] if c.get("id") == "files"] + [
         {"id": node_id, "type": "block", "content": {"mod": mod, "props": props}}
-        for node_id, mod, props in (("side-changes", "wt-review", {}), ("side-git", "git-panel", {}), ("side-tasks", "bitbucket-pr", {"view": "board"}),
+        for node_id, mod, props in (("side-tasks", "bitbucket-pr", {"view": "board"}),
                                     ("pr", "bitbucket-pr", {"bare": True}))]
     # No Agents column: the Inbox and the past sessions are in the sidebar's Agents block (needs-you.js), a review opens
     # as a pane in its agent's tab (panels.js openReview).
@@ -523,6 +541,11 @@ def write_atomic(path, data):
 
 
 # Shared modules: one source, copied where a mod needs them (a mod imports only its own files).
+# The Git panel lives inside the Changes pane (wt-review/git/): its files with its popups opened by wt-review.
+GIT_IN_PANE = [(f"mods/git-panel/{name}", f"mods/wt-review/git/{name}", [('mod: "git-panel"', 'mod: "wt-review"'), ('from "./panels.js"', 'from "../panels.js"')])
+               for name in ("branches.js", "conflicts.js", "diff.js", "files.js", "git.js", "graph.js", "highlight.js", "history.js", "panel.js",
+                            "registry.js", "review-core.js", "run.js", "widgets.js")]
+
 COPIES = [
     ("mods/bitbucket-pr/ui.js", "mods/worktrees/ui.js"),
     ("mods/bitbucket-pr/ui.js", "mods/workbench/ui.js"),
@@ -543,7 +566,7 @@ COPIES = [
     ("mods/bitbucket-pr/highlight.js", "mods/git-panel/highlight.js"),
     ("mods/worktrees/worktrees-entry.js", "mods/ctx-menu/worktrees-entry.js"),
     # The panels list and the key map.
-    *[("mods/panels/panels.js", f"mods/{mod}/panels.js") for mod in ("git-panel", "wt-review", "bitbucket-pr", "worktrees", "prefix-keys", "ctx-menu", "workbench", "agent-history")],
+    *[("mods/panels/panels.js", f"mods/{mod}/panels.js") for mod in ("git-panel", "wt-review", "bitbucket-pr", "worktrees", "prefix-keys", "ctx-menu", "workbench", "agent-history", "float")],
     *[("mods/panels/keymap.js", f"mods/{mod}/keymap.js") for mod in ("prefix-keys", "ctx-menu", "workbench")],
     *[(f"mods/worktrees/{name}", f"mods/agent-history/{name}") for name in ("worktrees-entry.js", "agent-picker.js", "widgets.js")],
     ("mods/workbench/workbench-config.js", "mods/agent-history/workbench-config.js"),
@@ -562,7 +585,7 @@ def fingerprint():
         src = HOME / "mods" / clone["src"]
         files += sorted(p for p in src.rglob("*") if p.is_file() and not skipped(p.relative_to(src).as_posix()))
         files += [Path(p) for p in clone.get("extra", {}).values()]
-    files += [HOME / src for src, _ in COPIES] + [SRC_LAYOUT, Path(__file__).resolve()]
+    files += [HOME / src for src, *_ in COPIES + GIT_IN_PANE] + [SRC_LAYOUT, Path(__file__).resolve()]
     for f in files:
         h.update(str(f).encode())
         h.update(f.read_bytes())
@@ -599,6 +622,12 @@ def main():
         write_atomic(DST_LAYOUT, (json.dumps(layout, indent=2, ensure_ascii=False) + "\n").encode())
         for src, dst in COPIES:
             write_atomic(HOME / dst, (HOME / src).read_bytes())
+        for src, dst, swaps in GIT_IN_PANE:
+            text = (HOME / src).read_text()
+            for old, new in swaps:
+                text = text.replace(old, new)
+            (HOME / dst).parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(HOME / dst, text.encode())
     except OSError as e:
         print(f"sync failed while writing (each file is all-or-nothing, run again): {e}", file=sys.stderr)
         sys.exit(1)

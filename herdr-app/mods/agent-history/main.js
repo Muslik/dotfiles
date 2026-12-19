@@ -48,7 +48,8 @@ export default class AgentHistory extends View {
     const t = theme(), p = props() ?? {};
     if (this.watch) return div();
     if (this.panel) return agentsPanel(t, cx, this.panel, this.inbox);
-    if (this.reader) return this.reader.render(t, cx);
+    // Floated as a window (panels.js floatPane): presses stay in the reader, only the bar above drags the window.
+    if (this.reader) return p.floating ? div().id("rd-float").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(this.reader.render(t, cx)) : this.reader.render(t, cx);
     if (this.note) return this.note.render(t, cx);
     if (this.picture) return pictureView(t, this.picture, this.size, () => closeOverlay(props()?.overlay), (size, cx) => { this.size = size; cx.notify(); });
     if (this.gone) return div().id("rd-gone").size_full().p(20).bg(t.background).text_color(t.dim).text_size(12.5).cursor_pointer()

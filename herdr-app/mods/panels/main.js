@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { nextCommand, checking, exec, focused, notify, run, setShared, shared, spaces, window } from "herdr";
-import { PANELS, activeSpace, gitSource, keepStacks, noteTerminal, openById, placeOf, toggleStack } from "./panels.js";
+import { PANELS, PANE_MODS, FLOATS, activeSpace, claimPanes, floatPane, gitSource, keepStacks, noteTerminal, openById, placeOf, toggleStack } from "./panels.js";
 
 // Headless, always in the layout: takes the panels' commands (panels.git, panels.agents, …) from keys and the palette,
 // and counts changed files for the tab row. mod.json's palette is written by Workbench > Panels, with the chosen names.
@@ -12,11 +12,13 @@ export default class Panels extends View {
         const command = await nextCommand();
         if (PANELS.some((p) => p.id === command)) openById(command);
         if (command === "stack") toggleStack();
+        if (command === "unfloat") setShared(FLOATS, {});
+        if (command === "float") { const pane = focused()?.pane; if (pane && (shared(PANE_MODS) ?? {})[pane]) floatPane(pane); }
       }
     });
     cx.timer.every(100, () => { if (window()?.visible) noteTerminal(); });
     this.seen = new Map();
-    cx.timer.every(300, () => keepStacks(this.seen));
+    cx.timer.every(300, () => { claimPanes(); keepStacks(this.seen); });
     cx.timer.every(250, (cx) => {
       if (!window()?.visible) return;
       const asked = shared("panels.toAgent");

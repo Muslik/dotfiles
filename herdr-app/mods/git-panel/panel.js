@@ -33,6 +33,11 @@ export class GitPanel extends DiffReview {
     this.id = newId();
     this.cwd = p.cwd ?? null;
     this.on = p.on ?? null;
+    // A pane of its own tab follows that tab's terminal (source) and is in view while its tab shows it (shown);
+    // in the sidebar, the terminal in use and the Git panel being open.
+    this.source = p.source ?? gitSource;
+    this.inView = p.shown ?? (() => sideShown() === "git");
+    this.pinned = Boolean(p.source);
     this.repo = null;
     this.status = null;
     this.op = null;
@@ -141,7 +146,7 @@ export class GitPanel extends DiffReview {
   // ---- refreshing
 
   shown() {
-    return window()?.visible !== false && sideShown() === "git";
+    return window()?.visible !== false && this.inView();
   }
 
   // The panel's one clock: popups' picks, lists scrolled past what is drawn, the search box, due refreshes, live data.
@@ -150,7 +155,7 @@ export class GitPanel extends DiffReview {
     cx.timer.every(80, (cx) => {
       for (const fn of this.todo.splice(0)) fn(cx);
       if (!this.shown()) return;
-      if (takeFocus("git", this)) { this.followed = null; this.goWithTerminal(cx); this.handle.focus(); }
+      if (!this.pinned && takeFocus("git", this)) { this.followed = null; this.goWithTerminal(cx); this.handle.focus(); }
       for (const [scroll, { was, part }] of this.drawn) if (this.stretch(scroll).join("|") !== was) cx.notify(this.parts[part]);
       const now = Date.now(), s = this.historyScroll;
       if (this.commits?.length && s.offset().y + s.viewport_size().height > s.content_size().height - 1200) this.loadMore(cx);
@@ -186,7 +191,7 @@ export class GitPanel extends DiffReview {
   // The sidebar is about the terminal in use: another one, or a cd, brings its checkout here, or says that its folder is
   // no repository. A checkout asked for by name stays until then. What was being written stays saved.
   goWithTerminal(cx) {
-    const asked = shared(GIT_AT), named = asked && asked.at !== this.askedAt ? asked : null, from = gitSource();
+    const asked = this.pinned ? null : shared(GIT_AT), named = asked && asked.at !== this.askedAt ? asked : null, from = this.source();
     const on = named ? named.on : activeSpace()?.machine ?? null, cwd = named ? named.path : from?.cwd, place = `${activeSpace()?.machine ?? null}|${from?.cwd}`;
     if (!cwd || (!named && place === this.followed) || !(this.repo || this.failedLook || !this.cwd) || !this.free()) return;
     this.followed = place;
