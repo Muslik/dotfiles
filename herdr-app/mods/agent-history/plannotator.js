@@ -132,6 +132,17 @@ export async function decide(r, doc, decision, out) {
   return "sent";
 }
 
+// Close a document review without an answer, as Plannotator's Close does (/api/exit: the agent gets "dismissed").
+// Resolves true when it is closed (or someone answered first); plans have no such way and stay.
+export async function dismiss(r, doc) {
+  if (r.mode === "plan") return false;
+  const res = await fetch(api(r, `/api/exit?serverSession=${encodeURIComponent(doc.serverSession)}`), { method: "POST" });
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok && !(res.status === 409 && answer?.code === "already_decided")) throw new Error(answer?.error ?? `Plannotator answered ${res.status}`);
+  await settle(r);
+  return true;
+}
+
 // A decided review leaves at once: its file and its terminal's label.
 async function settle(r) {
   const files = await fs.readdir(pendingDir()).catch(() => []);

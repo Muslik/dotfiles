@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, EditorState, Editor } from "gpui-base";
 import { exec, notify, shared, setShared, openOverlay, settings, appHome, writeTextFile } from "herdr";
-import { document, decide, exportFeedback, questions, previousVersion } from "./plannotator.js";
+import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
@@ -289,6 +289,29 @@ export class Reader {
     this.spentFields = [];
   }
 
+  // Close: a document review is closed without an answer (asked first when notes would be lost); a plan has no such
+  // way, so its pane just goes and the plan keeps waiting.
+  close(cx) {
+    if (this.item.mode === "plan" || !this.doc || this.closed) return this.onBack?.(cx);
+    const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
+    if (n) return openNote({ review: this.item.id, items: [{ icon: "close", text: `Close, discard ${n} unsent`, sub: "The agent is told the review was closed", action: "dismiss", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 400 }, "decide");
+    this.dismiss(cx);
+  }
+
+  dismiss(cx) {
+    if (this.busy) return;
+    this.busy = "close";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await dismiss(this.item, this.doc);
+        this.notes = []; this.attached = []; this.clearAnswers(); this.edit = null; clearThread(this.item.id);
+        this.busy = null;
+        this.onDone(cx);
+      } catch (e) { this.busy = null; this.error = `Couldn't close: ${e?.message ?? e}`; cx.notify(); }
+    });
+  }
+
   // What another place asked of this review (a popup's menu, the comment's Ask AI): done once, by one reader.
   follow(cx) {
     const c = shared(CMD), side = shared(SIDE), id = this.item.id, done = (globalThis.readerCommands ??= new Set());
@@ -297,6 +320,7 @@ export class Reader {
     done.add(c.at);
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
     if (c.action === "approve-discard") return openNote({ review: id, items: [{ icon: "check", text: `Discard ${n} and approve`, sub: "The annotations are not sent", action: "approve-discard-yes", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 60 }, "decide");
+    if (c.action === "dismiss") return this.dismiss(cx);
     this.send({ send: "changes", "approve-discard-yes": "approve-discard" }[c.action] ?? c.action, cx);
   }
 
@@ -661,8 +685,8 @@ export class Reader {
         .when(ready, (el) => el.child(this.viewButtons(t)))
         .when(this.wide && ready, (el) => el
           .child(h_flex().id("rd-close").h(30).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
-            .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.onBack?.(cx))
-            .child(svg(`${ICONS}/close.svg`).size(14)).child("Close"))
+            .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer")
+            .on_click((_e, cx) => this.close(cx)).child(svg(`${ICONS}/close.svg`).size(14)).child("Close"))
           .child(this.decision(t)))
         .when(ready && !this.view.focus, (el) => el.child(this.sideButtons(t)))
         .when(!this.wide && ready, (el) => el.child(this.iconButton(t, "rd-expand", "expand", "Open in a window", () => this.expand())))
@@ -679,7 +703,8 @@ export class Reader {
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(n ? `${n} note${n > 1 ? "s" : ""}` : ""))
         .child(h_flex().id("rd-close").h(30).px(10).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.onBack?.(cx)).child("Close"))
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer")
+          .on_click((_e, cx) => this.close(cx)).child(this.busy === "close" ? "Closing…" : "Close"))
         .child(this.decision(t)));
   }
 
