@@ -466,6 +466,10 @@ def patch_layout(layout):
     if not panel or not terminals:
         raise SystemExit("layout main changed: no 'panel' column or 'main' block")
     panel["max"], terminals["min"] = 4000, 240
+    files = find(body, "files")
+    if (files or {}).get("content", {}).get("mod") != "files":
+        raise SystemExit("layout main changed: no 'files' block with the files mod")
+    files["content"]["mod"] = "repo-files"
     body["children"] = [c for c in body["children"] if c.get("id") == "files"] + [
         {"id": node_id, "type": "block", "content": {"mod": mod, "props": props}}
         for node_id, mod, props in (("side-tasks", "bitbucket-pr", {"view": "board"}),
