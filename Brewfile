@@ -1,7 +1,6 @@
 tap "asmvik/formulae", "https://github.com/asmvik/homebrew-formulae.git", trusted: true
 tap "homebrew/services"
 tap "ngrok/ngrok"
-tap "nikitabobko/tap"
 # Run your GitHub Actions locally
 brew "act"
 # Simple, modern, secure file encryption
@@ -26,8 +25,6 @@ brew "bat"
 brew "grpc"
 # Generate compilation database for clang tooling
 brew "bear"
-# Resource monitor. C++ version and continuation of bashtop and bpytop
-brew "btop"
 # C unit testing framework
 brew "check"
 # Formatting tools for C, C++, Obj-C, Java, JavaScript, TypeScript
@@ -36,14 +33,10 @@ brew "clang-format"
 brew "cloudflared"
 # Cross-platform make
 brew "cmake"
-# Color-highlighted diff(1) output
-brew "colordiff"
 # C++ libraries for cloud-based client-server communication
 brew "cpprestsdk"
 # Unit testing framework for C++
 brew "cppunit"
-# Good-lookin' diffs with diff-highlight and more
-brew "diff-so-fancy"
 # Lightweight DNS forwarder and DHCP server
 brew "dnsmasq", link: false
 # Pack, ship and run any application as a lightweight container
@@ -56,8 +49,6 @@ brew "libtool"
 brew "erlang"
 # Functional metaprogramming aware language built on Erlang VM
 brew "elixir"
-# AST-based pattern checker for JavaScript
-brew "eslint"
 # Play, record, convert, and stream select audio and video codecs
 brew "ffmpeg"
 # Fast and simple Node.js version manager
@@ -84,8 +75,6 @@ brew "gnu-sed"
 brew "grafana"
 # Graph visualization software from AT&T and Bell Labs
 brew "graphviz"
-# Post-modern modal text editor
-brew "helix"
 # Improved top (interactive process viewer)
 brew "htop"
 # User-friendly cURL replacement (command-line HTTP client)
@@ -128,8 +117,6 @@ brew "pkgconf"
 brew "poppler"
 # Object-relational database system
 brew "postgresql@16", restart_service: :changed
-# Find bugs in your JavaScript code
-brew "quick-lint-js"
 # File browser
 brew "ranger"
 # Persistent key-value database, with built-in net interface
@@ -142,8 +129,6 @@ brew "skopeo"
 brew "sl"
 # Editor of encrypted files
 brew "sops"
-# Command driven spotify player
-brew "spotify_player"
 # Non-interactive SSH password auth
 brew "sshpass"
 # Cross-shell prompt for astronauts
@@ -178,9 +163,6 @@ brew "zoxide"
 brew "asmvik/formulae/skhd"
 # A tiling window manager for macOS based on binary space partitioning.
 brew "asmvik/formulae/yabai", args: ["HEAD"], trusted: true
-cask "nikitabobko/tap/aerospace"
-# Htop on steroids
-cask "neohtop"
 # Reverse proxy, secure introspectable tunnels to localhost
 cask "ngrok"
 # Keyboard-driven, vim-like browser based on PyQt5
