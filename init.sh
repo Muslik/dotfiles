@@ -30,7 +30,7 @@ ln -sfn "$DOTFILES/herdr/config.toml" ~/.config/herdr/config.toml
 if [[ -d ~/.config/herdr-app && ! -L ~/.config/herdr-app ]]; then mv ~/.config/herdr-app ~/.config/herdr-app.before-dotfiles; fi
 ln -sfn "$DOTFILES/herdr-app" ~/.config/herdr-app
 
-mkdir -p ~/.config/worktrunk
+mkdir -p ~/.config/worktrunk/pre-start.d
 ln -sfn "$DOTFILES/worktrunk/config.toml" ~/.config/worktrunk/config.toml
 
 git config --global core.excludesfile ~/.global_ignore

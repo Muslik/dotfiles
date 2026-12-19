@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# run-hooks <event> <args…>: запускает ~/.config/worktrunk/<event>.d/NN-* по порядку имён.
+# Файл, доступный на запись группе или всем (или лежащий в такой папке), пропускается.
+# Упавший хук не останавливает остальные; код возврата — ненулевой, если упал хоть один.
+set -uo pipefail
+
+event="${1:?event}"; shift
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/worktrunk/$event.d"
+[ -d "$dir" ] || exit 0
+
+unsafe() { [ -n "$(find "$1" -maxdepth 0 \( -perm -g+w -o -perm -o+w \) 2>/dev/null)" ]; }
+
+if unsafe "$dir"; then
+  echo "run-hooks: $dir доступна на запись не только владельцу — хуки не запускаю" >&2
+  exit 1
+fi
+
+status=0
+for hook in "$dir"/[0-9][0-9]-*; do
+  [ -e "$hook" ] || continue
+  target="$(readlink -f "$hook")"
+  if unsafe "$hook" || unsafe "$target" || unsafe "$(dirname "$target")"; then
+    echo "run-hooks: $(basename "$hook") доступен на запись не только владельцу — пропускаю" >&2
+    status=1; continue
+  fi
+  [ -x "$target" ] || continue
+  "$hook" "$@" || { echo "run-hooks: $(basename "$hook") завершился с ошибкой" >&2; status=1; }
+done
+exit "$status"
