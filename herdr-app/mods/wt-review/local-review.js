@@ -8,16 +8,20 @@ import { AgentPicker } from "./agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
 import { gateFor, answer } from "./plannotator.js";
 import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer } from "./agent-link.js";
+import { revertHunk, stagedCount } from "./git/git.js";
+import { checkbox, plural } from "./git/widgets.js";
+import { backToChanges, commitSide, conflictSide, diffBox, gitBlock, gitError, historyBar } from "./git-block.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
 // pile up as drafts and go to the agent in one message; its REVIEW: line comes back under each comment.
 // Everything (drafts, sent comments, snapshots, viewed files) is kept per worktree in
-// data/reviews/<hash>-<folder>.json, so a review goes on where it was left.
+// data/reviews/<hash>-<folder>.json, so a review goes on where it was left. In the Changes pane `git` is the pane's
+// GitPanel: staging in the tree, History and the GIT block under it (git-block.js); nothing above goes to git.
 
 const GENERAL = "\u0000general";
 const ELSEWHERE = "\u0000elsewhere";
 const isPseudo = (key) => key === GENERAL || key === ELSEWHERE;
-const STATUS = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"] };
+const STATUS = { MODIFY: ["M", "ansi3"], ADD: ["A", "ansi6"], DELETE: ["D", "ansi1"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"] };
 const SEVERITY = { blocker: "ansi1", major: "ansi3", minor: "ansi4", nit: "dim" };
 const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const stateFile = (root) => `data/reviews/${hash(root).toString(16)}-${root.split("/").at(-1).replace(/[^\w.-]+/g, "_")}.json`;
@@ -56,6 +60,8 @@ export class LocalReview extends DiffReview {
     this.composer = null;
     this.editing = new Map();
     this.confirmRevert = null;
+    this.confirmHunk = null;
+    this.git = null;
     this.showResolved = false;
     this.focusThread = null;
     this.pendingScroll = false;
@@ -605,6 +611,48 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  revertHunk(h, key, cx) {
+    if (this.confirmHunk !== key) {
+      this.confirmHunk = key;
+      this.redrawDiff(cx);
+      return;
+    }
+    this.confirmHunk = null;
+    cx.spawn(async (cx) => {
+      try {
+        await revertHunk({ root: this.root, on: null }, h);
+        await this.reload(cx);
+      } catch (e) {
+        this.error = `Revert failed: ${this.describe(e)}`;
+        this.redraw(cx);
+      }
+    });
+  }
+
+  // The pane's git, when it is on this checkout: its index decides the tree's checkboxes.
+  gitHere() {
+    const g = this.git;
+    return g?.status && !g.on && g.repo?.root === this.root ? g : null;
+  }
+
+  gitFiles() {
+    const g = this.gitHere();
+    if (!g) return null;
+    if (this.indexOf?.status !== g.status) this.indexOf = { status: g.status, files: new Map(g.status.files.map((f) => [f.path, f])) };
+    return this.indexOf.files;
+  }
+
+  pickFile(path, cx) {
+    this.selected = path;
+    this.focusThread = null;
+    this.confirmRevert = null;
+    this.ensureDiff(path, cx);
+    const g = this.gitHere();
+    if (g && g.sel.kind !== "wip") backToChanges(g, cx);
+    if (this.gitFiles()?.get(path)?.conflict) g.pick(path, cx);
+    this.redraw(cx);
+  }
+
   jump(path, id, cx) {
     this.selected = !path ? GENERAL : (this.files ?? []).some((f) => f.path === path) ? path : ELSEWHERE;
     this.ensureDiff(this.selected, cx);
@@ -691,10 +739,13 @@ export class LocalReview extends DiffReview {
     this.t = t;
     this.mono = settings().font ?? "JetBrains Mono";
     if (this.state) this.ensureDiff(this.selected, cx);
-    const stop = (_e, cx) => cx.stop_propagation(), gate = this.root ? gateFor(this.root) : null;
-    return v_flex().id("wt-review").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
+    const stop = (_e, cx) => cx.stop_propagation(), gate = this.root ? gateFor(this.root) : null, g = this.git;
+    if (g) Object.assign(g, { t, mono: this.mono });
+    const left = this.leftColumn(t);
+    return v_flex().id("wt-review").size_full().min_h(0).relative().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_size_change((size, cx) => {
         const width = size.width / (settings().zoom ?? 1), wide = width >= 1100, narrow = width < 700;
+        if (g && Math.abs(width - g.width) >= 1) { g.width = width; g.relayDiff(); }
         if (wide !== this.wide || narrow !== this.narrow) {
           this.wide = wide;
           this.narrow = narrow;
@@ -704,7 +755,8 @@ export class LocalReview extends DiffReview {
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
-        if (this.composer) this.closeComposer(cx);
+        if (g?.dialog) g.closeDialog(cx);
+        else if (this.composer) this.closeComposer(cx);
         else if (this.ai?.open || this.start?.open || this.agentMenu) { this.agentMenu = false; if (this.ai) this.ai.open = false; if (this.start) this.start.open = false; this.redraw(cx); }
         else return;
         cx.stop_propagation();
@@ -716,14 +768,35 @@ export class LocalReview extends DiffReview {
         ? div().p(16).text_color(t.dim).child(this.loading ? "Loading…" : this.cwd ? "" : "No folder to review")
         : h_flex().id("wr-body").flex_1().min_h(0).on_mouse_down("left", stop)
           .when(Boolean(this.narrow), (el) => el.child(v_flex().size_full().min_w(0)
-            .child(h_flex().w_full().h("32%").flex_none().overflow_hidden().child(this.treePart(t, "100%")))
+            .child(h_flex().w_full().h(g ? "50%" : "32%").flex_none().overflow_hidden().child(left.w_full()))
             .child(div().h(1).w_full().flex_none().bg(t.border))
-            .child(h_flex().w_full().flex_1().min_h(0).child(this.diffPart(t, cx)))))
-          .when(!this.narrow, (el) => el.child(this.treePart(t, this.wide ? 260 : 210)).child(div().w(1).h_full().bg(t.border)).child(this.diffPart(t, cx)))
+            .child(h_flex().w_full().flex_1().min_h(0).child(this.rightSide(t, cx)))))
+          .when(!this.narrow, (el) => el.child(left.w(g ? (this.wide ? 330 : 290) : this.wide ? 260 : 210).flex_none())
+            .child(div().w(1).h_full().bg(t.border)).child(h_flex().flex_1().min_w(0).h_full().child(this.rightSide(t, cx))))
           .when(this.wide, (el) => el.child(div().w(1).h_full().bg(t.border)).child(this.sidePanel(t))))
-      .when(Boolean(this.ai?.open), (el) => el.relative().child(this.aiPanel(t)))
-      .when(Boolean(this.start?.open), (el) => el.relative().child(this.startPanel(t)))
-      .when(this.agentMenu, (el) => el.relative().child(this.agentMenuView(t)));
+      .when(Boolean(g?.job), (el) => el.child(g.jobBar(t).border_t(1)))
+      .when(Boolean(g?.error), (el) => el.child(gitError(g, t)))
+      .when(Boolean(this.ai?.open), (el) => el.child(this.aiPanel(t)))
+      .when(Boolean(this.start?.open), (el) => el.child(this.startPanel(t)))
+      .when(this.agentMenu, (el) => el.child(this.agentMenuView(t)))
+      .when(Boolean(g?.dialog), (el) => el.child(g.dialogView(t)));
+  }
+
+  // The files, and in the pane what goes to git under them: History ›, then the GIT block.
+  leftColumn(t) {
+    const g = this.git, tree = this.parts ? this.parts.tree : this.fileList(t);
+    return v_flex().h_full().min_h(0)
+      .child(div().flex_1().min_h(0).w_full().child(tree))
+      .when(Boolean(g?.parts), (el) => el.child(historyBar(this, g, t)).child(gitBlock(this, g, t)));
+  }
+
+  // The diff of the file picked, or what git shows instead: a commit of the History, a conflict being resolved.
+  rightSide(t, cx) {
+    const g = this.gitHere(), own = div().flex_1().min_w(0).min_h(0).h_full().flex().child(this.parts ? this.parts.diff : this.diffView(t, cx));
+    if (!g?.parts) return own;
+    if (g.sel.kind !== "wip") return commitSide(this, g, t);
+    if (!g.conflictMode()) return own;
+    return conflictSide(this, g, t, g.openConflict()?.path === this.selected ? diffBox(this, g) : own);
   }
 
   tag(t, text, color, tint) {
@@ -754,50 +827,46 @@ export class LocalReview extends DiffReview {
         .child(div().child("◐").frames(["◐", "◓", "◑", "◒"], 160)).child(agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`);
     } else if (!drafts) button = base.bg(t.raised).border_1().border_color(t.input).text_color(t.dim).when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who}`);
     else {
-      button = base.cursor_pointer().bg(t.solid).text_color(t.solid_foreground).font_medium().hover((s) => s.opacity(0.9))
+      button = base.cursor_pointer().bg(`${t.accent}1f`).border_1().border_color(t.accent).text_color(t.accent).font_medium().hover((s) => s.bg(`${t.accent}33`))
         .tooltip(!takesMessage(agent) ? "Sends when the agent is free" : agent.status === "working" ? "One message with every draft. The agent works now and takes it as its next message" : "One message with every draft")
         .on_click((_e, cx) => this.sendComments(this.drafts(), cx))
-        .when(Boolean(mark), (el) => el.child(mark)).child(`Send ${drafts} to ${who}`);
+        .when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who} · ${drafts}`);
     }
     return h_flex().gap(2).items_center().child(button)
       .when(list.length > 1, (el) => el.child(this.iconButton("wr-agents", "down", "Choose the agent", (_e, cx) => { this.agentMenu = !this.agentMenu; this.redraw(cx); })));
   }
 
+  // Only the review, nothing here goes to git: what is looked at, the AI pre-review, the comments for the agent.
   topBar(t) {
     const scope = this.state?.scope;
+    const label = { uncommitted: "Uncommitted", since: "Since review", branch: `vs ${(this.rev?.base ?? "base").replace(/^origin\//, "")}` };
     const seg = (id) => {
       const files = this.scopes[id]?.files;
       const on = scope === id;
-      return div().id(`wr-scope-${id}`).px(9).py(3).rounded(5).text_size(12).flex_none()
+      return h_flex().id(`wr-scope-${id}`).px(9).py(3).gap(6).rounded(5).text_size(12).flex_none()
         .when(on, (el) => el.bg(t.raised).text_color(t.foreground))
         .when(!on, (el) => el.text_color(files ? t.muted : t.dim))
         .when(Boolean(files), (el) => el.cursor_pointer().on_click((_e, cx) => this.setScope(id, cx)))
         .when(!files && id === "since", (el) => el.tooltip("Nothing sent to the agent yet"))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(`${this.scopeLabel(id)} · ${files ? files.length : "—"}`);
+        .child(label[id]).child(div().text_color(on ? t.muted : t.dim).child(files ? String(files.length) : "—"));
     };
     const files = this.files ?? [];
     const viewed = this.state ? files.filter((f) => this.isViewed(f)).length : 0;
     const drafts = this.drafts().length;
     const ai = this.ai;
-    return v_flex().flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().h(34).px(12).gap(8).items_center()
-        .child(div().font_semibold().child("Changes"))
-        .child(div().text_color(t.muted).flex_none().child(this.repo ?? ""))
-        .when(Boolean(this.branch), (el) => el.child(h_flex().gap(5).min_w(0).items_center().text_color(t.dim)
-          .child(svg(icon("branch")).size(12).flex_none()).child(div().min_w(0).truncate().font_family(this.mono).text_size(11.5).child(this.branch))))
-        .child(div().flex_1())
-        .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
-          .child(div().child("✦").loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
-        .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`AI: ${ai.note}`)))
-        .when(Boolean(this.state), (el) => el.child(this.textButton("wr-ai", "AI review", "star", (_e, cx) => this.toggleAi(cx), { disabled: Boolean(ai?.running) })))
-        .child(this.iconButton("wr-refresh", "refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx)))))
-      .when(Boolean(this.state), (el) => el.child(h_flex().min_h(38).px(10).py(4).gap(8).items_center().flex_wrap()
-        .child(h_flex().p(2).rounded(7).bg(t.surface).children(["since", "uncommitted", "branch"].map(seg)))
-        .child(div().text_size(12).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`))
-        .child(div().flex_1())
-        .when(drafts > 0, (el) => el.child(this.tag(t, `${drafts} draft${drafts > 1 ? "s" : ""}`, t.ansi3, t.ansi3)))
-        .child(this.sendButton(t))));
+    return h_flex().min_h(42).px(10).py(5).gap(8).items_center().flex_wrap().flex_none().border_b(1).border_color(t.border)
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).tooltip("Nothing here goes to git").child("REVIEW · LOCAL"))
+      .when(Boolean(this.state), (el) => el.child(h_flex().p(2).rounded(7).bg(t.surface).children(["uncommitted", "since", "branch"].map(seg)))
+        .child(div().text_size(11.5).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`)))
+      .child(div().flex_1())
+      .when(drafts > 0, (el) => el.child(this.tag(t, `${drafts} draft${drafts > 1 ? "s" : ""}`, t.ansi3, t.ansi3)))
+      .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
+        .child(div().child("✦").loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
+      .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`AI: ${ai.note}`)))
+      .when(Boolean(this.state), (el) => el.child(this.textButton("wr-ai", "AI review", "star", (_e, cx) => this.toggleAi(cx), { disabled: Boolean(ai?.running) })))
+      .child(this.iconButton("wr-refresh", "refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx))))
+      .when(Boolean(this.state), (el) => el.child(this.sendButton(t)));
   }
 
   fileList(t) {
@@ -807,25 +876,38 @@ export class LocalReview extends DiffReview {
     for (const c of this.comments()) if (c.path) counts.set(c.path, (counts.get(c.path) ?? 0) + 1);
     for (const s of this.state.suggestions) if (s.path) counts.set(s.path, (counts.get(s.path) ?? 0) + 1);
     const badge = (n) => n ? h_flex().gap(3).items_center().flex_none().text_size(11).text_color(t.ansi3).child(svg(icon("comment")).size(12)).child(String(n)) : null;
+    const index = this.gitFiles(), g = this.gitHere();
     const row = (f, i, indent) => {
-      const viewed = this.isViewed(f), b = badge(counts.get(f.path) ?? 0), st = STATUS[f.type];
-      return h_flex().id(`wr-file-${i}`).h(26).pl(indent).pr(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+      const viewed = this.isViewed(f), b = badge(counts.get(f.path) ?? 0), at = index?.get(f.path), st = at?.conflict ? ["!", "ansi1"] : STATUS[f.type], gone = f.type === "DELETE";
+      return h_flex().id(`wr-file-${i}`).h(26).pl(indent).pr(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
         .when(this.selected === f.path, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.selected = f.path; this.focusThread = null; this.confirmRevert = null; this.ensureDiff(f.path, cx); this.redraw(cx); })
-        .child(div().id(`wr-viewed-${i}`).size(14).flex_none().rounded(4).border_1().border_color(viewed ? t.accent : t.input).cursor_pointer()
-          .flex().items_center().justify_center().when(viewed, (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background).child(svg(icon("check")).size(10)))
-          .tooltip(viewed ? "Viewed" : "Mark as viewed")
-          .on_click((_e, cx) => { cx.stop_propagation(); this.toggleViewed(f, cx); }))
-        .when(Boolean(st), (el) => el.child(div().flex_none().text_size(11).font_semibold().text_color(t[st[1]]).child(st[0])))
-        .child(div().flex_1().min_w(0).truncate().text_color(viewed ? t.muted : t.foreground).child(f.path.split("/").pop()))
+        .on_click((_e, cx) => this.pickFile(f.path, cx))
+        .when(Boolean(index), (el) => el.child(at && !at.conflict && g.canToggle(at)
+          ? checkbox(t, `wr-stage-${i}`, at.check, (cx) => g.toggleStage([at], cx), at.check === 1 ? "Staged: uncheck to unstage" : "Stage for the commit")
+          : div().w(18).flex_none()))
+        .when(Boolean(st), (el) => el.child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[st[1]]).child(st[0])))
+        .child(div().flex_1().min_w(0).truncate().text_color(gone || viewed ? t.muted : t.foreground).when(gone, (el) => el.line_through()).child(f.path.split("/").pop()))
         .when(Boolean(b), (el) => el.child(b))
         .child(h_flex().flex_none().gap(4).font_family(this.mono).text_size(11)
           .when(f.binary, (el) => el.child(div().text_color(t.dim).child("bin")))
           .when(f.added > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${f.added}`)))
-          .when(f.removed > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${f.removed}`))));
+          .when(f.removed > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${f.removed}`))))
+        .child(div().id(`wr-viewed-${i}`).size(16).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
+          .text_color(viewed ? t.accent : t.input).hover((s) => s.text_color(viewed ? t.accent : t.muted))
+          .tooltip(viewed ? "Viewed" : "Mark as viewed")
+          .on_click((_e, cx) => { cx.stop_propagation(); this.toggleViewed(f, cx); })
+          .child(svg(icon("check")).size(11)));
     };
     const items = [...this.treeRows(new Set(files.map((f) => f.path)))];
     const draw = (r) => r.el ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12);
+    // Everything uncommitted at once: stage all, or unstage all.
+    const all = index && !g.conflictMode() ? [...index.values()].filter((f) => !f.conflict) : [];
+    if (all.length) {
+      const staged = stagedCount(all), full = all.filter((f) => f.check === 1).length;
+      items.unshift({ key: "x0", el: () => h_flex().h(28).pl(8).pr(8).gap(6).items_center().text_size(11.5).text_color(t.dim)
+        .child(checkbox(t, "wr-stage-all", full === all.length ? 1 : staged ? 2 : 0, (cx) => g.toggleStage(all, cx), full === all.length ? "Unstage all" : "Stage all"))
+        .child(div().flex_1().child(`${staged} of ${plural(all.length, "file")} staged`)) });
+    }
     if (!files.length) items.push({ key: "x1", el: () => div().p(8).text_color(t.dim).whitespace_normal()
       .child(this.loading ? "Loading…" : this.state.scope === "since" ? "Nothing changed since the last review" : "No changes") });
     const general = this.generalComments().length, elsewhere = this.elsewhere().length;
@@ -841,7 +923,7 @@ export class LocalReview extends DiffReview {
       .when(this.selected === GENERAL, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.selected = GENERAL; this.redraw(cx); })
       .child(div().flex_1().child("General comments")).when(general > 0, (el) => el.child(badge(general))) });
-    return this.scrollBox("wr-files", this.near(this.treeScroll, items, draw), { p: 6, scroll: this.treeScroll }).w(this.wide ? 260 : 210).flex_none();
+    return this.scrollBox("wr-files", this.near(this.treeScroll, items, draw), { p: 6, scroll: this.treeScroll }).w_full();
   }
 
   fileHeader(t, file) {
@@ -855,7 +937,26 @@ export class LocalReview extends DiffReview {
       .child(this.textButton("wr-viewed", this.isViewed(file) ? "Viewed" : "Mark viewed", this.isViewed(file) ? "check" : null, (_e, cx) => this.toggleViewed(file, cx)))
       .when(confirm, (el) => el.child(this.textButton("wr-revert-no", "Cancel", null, (_e, cx) => { this.confirmRevert = null; this.redraw(cx); })))
       .child(this.textButton("wr-revert", confirm ? `Revert to ${base}?` : "↶ Revert file", null, (_e, cx) => this.revert(file, cx))
-        .when(confirm, (el) => el.text_color(t.ansi1)));
+        .when(confirm, (el) => el.text_color(t.ansi1)))
+      .when(file.type !== "DELETE", (el) => el.child(this.textButton("wr-open", "Open", "ext", () => this.openFile(file.path))));
+  }
+
+  // In git's own editor, as a terminal below.
+  openFile(path) {
+    run("pane.split", { direction: "down", argv: ["sh", "-c", 'cd "$1" && eval "$(git var GIT_EDITOR) \\"\\$2\\""', "sh", this.root, path] });
+  }
+
+  // Uncommitted hunks can be reverted one by one (two clicks), the way the Git panel does.
+  hunkRow(t, r) {
+    const row = super.hunkRow(t, r), hi = Number(r.key.slice(1)), key = `${this.selected}\0${hi}`;
+    const file = this.files?.find((f) => f.path === this.selected), h = this.diffs.get(this.selected)?.diff?.hunks[hi];
+    if (this.state?.scope !== "uncommitted" || !h?.patch || (file?.from && file.from !== file.path)) return row;
+    const confirm = this.confirmHunk === key;
+    return row.child(div().flex_1())
+      .when(confirm, (el) => el.child(div().id(`wr-hunk-no-${hi}`).px(6).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { this.confirmHunk = null; this.redrawDiff(cx); }).child("Cancel")))
+      .child(div().id(`wr-hunk-revert-${hi}`).px(6).rounded(4).cursor_pointer().text_color(confirm ? t.ansi1 : t.muted).hover((s) => s.bg(t.hover).text_color(confirm ? t.ansi1 : t.foreground))
+        .tooltip("Its changes are removed from the file").on_click((_e, cx) => this.revertHunk(h, key, cx)).child(confirm ? "Revert this hunk?" : "Revert hunk"));
   }
 
   diffView(t) {

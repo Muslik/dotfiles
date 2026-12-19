@@ -38,6 +38,9 @@ export class GitPanel extends DiffReview {
     this.source = p.source ?? gitSource;
     this.inView = p.shown ?? (() => sideShown() === "git");
     this.pinned = Boolean(p.source);
+    // Drawn inside another view (the Changes pane): it redraws with this, and gives the diff's width.
+    this.onRedraw = p.onRedraw ?? null;
+    this.sizeOf = p.diffWidth ?? null;
     this.repo = null;
     this.status = null;
     this.op = null;
@@ -62,7 +65,7 @@ export class GitPanel extends DiffReview {
     this.handle = cx.focus_handle();
     this.search = InputState.new({ placeholder: "Search · @author · path:src/…" });
     this.search.on("change", () => { this.searchAt = Date.now() + 250; });
-    this.message = TextareaState.new({ placeholder: "Commit message" });
+    this.message = p.oneLine ? InputState.new({}) : TextareaState.new({ placeholder: "Commit message" });
     this.message.on("change", (_e, cx) => {
       const filled = Boolean(this.message.value().trim());
       if (filled !== this.filled) { this.filled = filled; this.redraw(cx); }
@@ -105,6 +108,11 @@ export class GitPanel extends DiffReview {
   }
 
   hoverAt() {}
+
+  redraw(cx) {
+    super.redraw(cx);
+    this.onRedraw?.(cx);
+  }
 
   describe(e) { return String(e?.message ?? e); }
 
@@ -501,7 +509,11 @@ export class GitPanel extends DiffReview {
     this.redraw(cx);
   }
 
-  diffWidth() { const { left } = this.columns(); return this.width - (left ? left + 7 : 0); }
+  diffWidth() {
+    if (this.sizeOf) return this.sizeOf();
+    const { left } = this.columns();
+    return this.width - (left ? left + 7 : 0);
+  }
 
   toggleSplit(cx) {
     setShared("git-panel.split", shared("git-panel.split") !== true);
@@ -629,7 +641,7 @@ export class GitPanel extends DiffReview {
 
   command(title, args, cx) { cx.spawn((cx) => this.git(title, args, cx)); }
 
-  staged() { return (this.status?.files ?? []).filter((f) => f.check !== 0).length; }
+  staged() { return git.stagedCount(this.status?.files ?? []); }
 
   canCommit() { return Boolean(this.repo && !this.conflictMode() && this.message.value().trim() && (this.staged() || this.amend) && this.job?.state !== "running"); }
 
@@ -954,7 +966,7 @@ export class GitPanel extends DiffReview {
 
   topBar(t) {
     const s = this.status, running = this.job?.state === "running", off = !s || running || this.conflictMode() || Boolean(this.view), tight = this.width < 820;
-    const unpushed = s ? (s.own ? s.ahead : this.unpushed.size) : 0;
+    const unpushed = git.syncCounts(s, this.unpushed.size).ahead;
     const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
     return h_flex().h(40).px(10).gap(tight ? 2 : 4).items_center().flex_none().border_b(1).border_color(t.border)
       .when(this.width >= 1000 && Boolean(this.repo), (el) => el.child(div().px(4).flex_none().text_color(t.muted).child(this.repo.name)))

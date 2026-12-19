@@ -359,7 +359,16 @@ export async function pushPlan(repo, status) {
   return { name: `${remote}/${b}`, ahead, behind, args };
 }
 
+// What the checked out branch has to push and to pull. Against its own remote branch, else its commits on no remote;
+// one made from origin/main pulls from there.
+export function syncCounts(s, unpushed = 0) {
+  if (!s) return { ahead: 0, behind: 0 };
+  return { ahead: s.own ? s.ahead : unpushed, behind: s.upstream ? s.behind : 0 };
+}
+
 // ---- staging and reverting
+
+export const stagedCount = (files) => files.filter((f) => f.check !== 0).length;
 
 export const stage = (repo, paths) => editPaths(repo, ["add", "-A"], paths);
 export const unstage = (repo, paths, born) => editPaths(repo, born ? ["restore", "--staged"] : ["rm", "-q", "-f", "--cached"], paths);

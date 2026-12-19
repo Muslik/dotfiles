@@ -50,7 +50,7 @@ const ACT = {
   "next-space": () => run("space.next"), "prev-space": () => run("space.prev"), "rename-space": () => run("space.rename"), "new-space": () => run("space.new"),
   "close-space": () => removeProject(), "new-worktree": newWorktree,
   "next-agent": () => run("agent.next"), "prev-agent": () => run("agent.prev"),
-  sidebar: () => run("layout.toggle", { id: "sidebar" }), settings: () => run("app.settings"), help: () => run("app.help"),
+  "git-history": () => openById("git"), sidebar: () => run("layout.toggle", { id: "sidebar" }), settings: () => run("app.settings"), help: () => run("app.help"),
   workbench: () => openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} }),
 };
 

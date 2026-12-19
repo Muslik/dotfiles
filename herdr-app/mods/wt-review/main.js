@@ -1,5 +1,5 @@
-import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
 import { nextCommand, checking, theme, window, props, panes, spaces, closeOverlay, home, run } from "herdr";
 import { LocalReview } from "./local-review.js";
 import { checkoutOf } from "./worktrees-git.js";
@@ -13,8 +13,9 @@ import { button, menuRow } from "./git/widgets.js";
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
 
 // Review of the local changes of a worktree for the agent working there, and Git for that checkout.
-// Props: none — the sidebar's Changes, about the terminal in use. { pane: { tab } } — a pane of that tab with
-// Changes and Git as two views, about that tab's terminal; floating: true when it is in a window.
+// Props: none — the sidebar's Changes, about the terminal in use. { pane: { tab } } — a pane of that tab, about that
+// tab's terminal: the review on top, its git (a GitPanel drawn by the review, git-block.js) at the bottom left;
+// floating: true when it is in a window.
 // { view, id } — a popup of the Git view's panel `id`; { view: "init", cwd, on } — offers to make a repository.
 export default class WtReview extends View {
   init(_props, cx) {
@@ -25,15 +26,22 @@ export default class WtReview extends View {
     this.reviews = new Map(); // root -> { review, view }, the last used at the end
     this.now = null;
     this.note = "";
-    // The Git view is made now: its state can't be made while drawing.
+    // The pane's git is made now: its state can't be made while drawing. The review shown draws it.
     if (this.tab) {
-      this.git = new GitPanel(cx, { cwd: this.source()?.cwd, on: this.remote(), source: () => this.source(), shown: () => workView(this.tab) === "git" });
-      this.gitRoot = this.git.mount(cx);
+      this.git = new GitPanel(cx, { cwd: this.source()?.cwd, on: this.remote(), source: () => this.source(), shown: () => true, oneLine: true,
+        onRedraw: (cx) => this.now?.review.redraw(cx), diffWidth: () => this.now?.review.gitDiffWidth ?? 600 });
+      this.git.mount(cx);
     }
     if (checking()) return;
     cx.spawn(async () => { for (;;) if ((await nextCommand()) === "focus") this.now?.review.handle.focus(); });
     cx.timer.every(200, (cx) => {
-      if (window()?.visible === false || !this.showing("changes")) return;
+      if (window()?.visible === false || !this.showing()) return;
+      // The Git key and a worktree's Git button: this pane with its History open.
+      if (this.tab && workView(this.tab) === "git") {
+        setWorkView(this.tab, "changes");
+        if (this.git) this.git.historyOpen = true;
+        this.now?.review.redraw(cx);
+      }
       this.follow(cx);
       if (!this.tab && this.now && takeFocus("changes", this)) this.now.review.handle.focus();
     });
@@ -52,7 +60,7 @@ export default class WtReview extends View {
     return spaces().find((s) => s.tabs.some((tb) => tb.id === this.tab))?.machine ?? null;
   }
 
-  showing(view) { return this.tab ? workView(this.tab) === view : sideShown() === view; }
+  showing() { return this.tab ? true : sideShown() === "changes"; }
 
   follow(cx) {
     const cwd = this.source()?.cwd ?? null, remote = Boolean(this.remote()), place = `${remote}|${cwd}`;
@@ -80,6 +88,7 @@ export default class WtReview extends View {
     this.now = next;
     if (next) {
       next.review.shown = true;
+      next.review.git = this.git ?? null;
       this.reviews.delete(root);
       this.reviews.set(root, next);
       for (const [key, { review }] of [...this.reviews].slice(0, -KEPT)) if (!review.busy) { this.reviews.delete(key); review.close(); }
@@ -97,19 +106,11 @@ export default class WtReview extends View {
       .when(!this.now, (el) => el.p(16).text_size(12.5).text_color(t.dim).child(this.note));
   }
 
-  // The pane: Changes · Git above the view chosen. In a window, presses stay here: only the bar above drags it.
-  paneView(t, cx) {
-    const view = workView(this.tab);
-    const tab = (id, label, icon) => h_flex().id(`wr-tab-${id}`).h(28).px(10).gap(6).items_center().cursor_pointer()
-      .border_b_2().border_color(view === id ? t.foreground : t.background).text_color(view === id ? t.foreground : t.muted)
-      .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { setWorkView(this.tab, id); cx.notify(); })
-      .child(svg(icon).size(13)).child(label);
-    return v_flex().id("wr-pane").size_full().min_h(0).bg(t.background).text_size(12.5)
+  // In a window, presses stay here: only the bar above drags it.
+  paneView(t) {
+    return div().id("wr-pane").size_full().min_h(0).flex().bg(t.background)
       .when(Boolean(props()?.floating), (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
-      .child(h_flex().flex_none().px(8).gap(2).border_b_1().border_color(t.border)
-        .child(tab("changes", "Changes", "mods/workspace-chrome/git-compare.svg"))
-        .child(tab("git", "Git", "mods/workspace-chrome/git-branch.svg")))
-      .child(view === "git" ? div().flex_1().min_h(0).child(this.gitRoot) : this.changesView(t));
+      .child(this.changesView(t));
   }
 
   initView(t, p) {
@@ -144,7 +145,7 @@ export default class WtReview extends View {
         menuRow(t, `gm-${i}`, it, () => { closeOverlay(p.overlay); owner.act(it.run); })));
     }
     if (p.view) return div();
-    if (this.tab) return this.paneView(t, cx);
+    if (this.tab) return this.paneView(t);
     return this.changesView(t);
   }
 }

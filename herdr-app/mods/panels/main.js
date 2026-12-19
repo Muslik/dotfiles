@@ -10,7 +10,7 @@ export default class Panels extends View {
     cx.spawn(async () => {
       for (;;) {
         const command = await nextCommand();
-        if (PANELS.some((p) => p.id === command)) openById(command);
+        if (command === "git" || PANELS.some((p) => p.id === command)) openById(command);
         if (command === "stack") toggleStack();
         if (command === "unfloat") setShared(FLOATS, {});
         if (command === "float") { const pane = focused()?.pane; if (pane && (shared(PANE_MODS) ?? {})[pane]) floatPane(pane); }

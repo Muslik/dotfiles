@@ -17,9 +17,9 @@ const FIXED = [
   ["picker", "Go to…", "Spaces", "s"], ["find", "Go to… (second key)", "Spaces", "f"], ["next-space", "Next space", "Spaces", "ctrl-n"], ["prev-space", "Previous space", "Spaces", "ctrl-p"],
   ["rename-space", "Rename space", "Spaces", "shift-w"], ["new-space", "New space", "Spaces", "shift-n"], ["close-space", "Close space", "Spaces", "shift-d"], ["new-worktree", "New worktree", "Spaces", "shift-g"],
   ["next-agent", "Next agent", "Agents", "a"], ["prev-agent", "Previous agent", "Agents", "shift-a"],
-  ["sidebar", "Toggle sidebar", "Other", "b"], ["settings", "Herdr settings", "Other", "shift-s"], ["workbench", "Workbench", "Other", "shift-o"], ["help", "Keys help", "Other", "shift-/"],
+  ["git-history", "Git history", "Other", "g"], ["sidebar", "Toggle sidebar", "Other", "b"], ["settings", "Herdr settings", "Other", "shift-s"], ["workbench", "Workbench", "Other", "shift-o"], ["help", "Keys help", "Other", "shift-/"],
 ];
-const PANEL_KEYS = { changes: "r", git: "g", tasks: "t", agents: "i" };
+const PANEL_KEYS = { changes: "r", tasks: "t", agents: "i" };
 
 // Rows that take any digit: shown, not editable.
 export const DIGITS = [["1…9", "Tab N", "Tabs"], ["ctrl-1…9", "Space N", "Spaces"], ["shift-1…9", "Agent N", "Agents"]];

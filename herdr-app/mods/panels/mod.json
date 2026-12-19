@@ -13,11 +13,6 @@
       "words": "panel changes"
     },
     {
-      "title": "Git",
-      "command": "panels.git",
-      "words": "panel git"
-    },
-    {
       "title": "Tasks",
       "command": "panels.tasks",
       "words": "panel tasks"

@@ -1,4 +1,5 @@
 import { exec, appHome } from "herdr";
+import { parseDiff as withPatches } from "./git/git.js";
 
 // The local source of the review window: a worktree's changes as git trees. The working tree (with
 // untracked files, minus ignored ones) is written as a tree object through a throwaway index, so every
@@ -114,9 +115,11 @@ export function parseDiff(text) {
   return { hunks, binary, threads: [] };
 }
 
+// With each hunk's own patch (git/git.js), so one hunk can be reverted: a/ b/ prefixes whatever the person's config says.
 export async function fileDiff(root, from, to, file, context = 3) {
   const paths = file.from && file.from !== file.path ? [file.from, file.path] : [file.path];
-  return parseDiff(await out(root, ["diff", "--no-color", "--no-ext-diff", `-U${context}`, "-M", from, to, "--", ...paths]));
+  const text = await out(root, ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", `-U${context}`, "-M", from, to, "--", ...paths]);
+  return { ...withPatches(text), threads: [] };
 }
 
 export async function wholeDiff(root, from, to) {
