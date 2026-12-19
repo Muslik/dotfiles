@@ -11,13 +11,14 @@ function removeProject() {
     title: `Remove ${space.name}?`, detail: "Its tabs will be closed and it leaves the sidebar. Files, branches and worktrees stay.",
     command: { name: "contexts.remove-project" } } });
 }
-import { openById, toggleStack } from "./panels.js";
+import { openById, toggleStack, stacked, stackStep } from "./panels.js";
 import { DIGITS, actions, chord, norm, prefix, pretty, runCommand } from "./keymap.js";
 
 // tmux-style prefix, ported from ~/.config/herdr/config.toml ([keys], prefix = ctrl+a).
 // ctrl-a opens this popup; the next key runs one action and closes it.
 
-const go = (direction) => () => run("pane.go", { direction });
+// In a stacked tab ←/→ (h/l) step through the stack: the panes behind the front one can't be reached by direction.
+const go = (direction) => () => (direction === "left" || direction === "right") && stacked() ? stackStep(direction === "right" ? 1 : -1) : run("pane.go", { direction });
 const swap = (direction) => () => run("pane.swap", { direction });
 
 // My tab row shows one worktree's tabs at a time and has its own commands for them.

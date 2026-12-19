@@ -266,6 +266,14 @@ export function toggleStack(tab = tabNow()) {
   if (!on && zoomed) run("pane.zoom", { pane: zoomed.pane });
 }
 
+// The next (by 1) or previous (by -1) pane of a stacked tab to the front, in the header's order, round.
+export function stackStep(by, tab = tabNow()) {
+  const list = tabPanes(tab);
+  if (list.length < 2) return;
+  const at = Math.max(0, list.findIndex((p) => p.zoomed));
+  showInStack(list[(at + by + list.length) % list.length].pane);
+}
+
 // Brings a pane of a stacked tab to the front.
 export function showInStack(pane) {
   const p = panes().find((x) => x.pane === pane);
