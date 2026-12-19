@@ -94,4 +94,15 @@ local config = {
   },
 }
 
+-- Ctrl+digit has no legacy encoding (Ctrl+2 becomes NUL), so herdr's
+-- prefix+ctrl+1..9 space switching needs explicit CSI-u. Enabling the full
+-- kitty keyboard protocol instead breaks Esc in herdr's goto overlay.
+for digit = 1, 9 do
+  table.insert(config.keys, {
+    key = tostring(digit),
+    mods = 'CTRL',
+    action = wezterm.action.SendString(string.format('\x1b[%d;5u', string.byte(tostring(digit)))),
+  })
+end
+
 return config

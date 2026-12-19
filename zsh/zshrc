@@ -50,7 +50,9 @@ setopt share_history
 autoload -Uz compinit && compinit
 
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
-source ~/dotfiles/fzf-git.sh
+# Without positional args: fzf-git.sh reads "$1" as its subcommand and exits 1 when a shell
+# runs with arguments (zsh -lic '"$@"…' — how Herdr starts a tab with a program).
+() { source ~/dotfiles/fzf-git.sh }
 
 # bun completions
 [ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
@@ -77,6 +79,8 @@ if [[ -s "${ZDOTDIR:-$HOME}/.zprezto/init.zsh" ]]; then
 fi
 
 alias claude="SHELL=/bin/bash /Users/dzhabrail/.local/bin/claude"
+alias claude-tmp="CLAUDE_EPHEMERAL=1 SHELL=/bin/bash /Users/dzhabrail/.local/bin/claude"
+alias claude-prune-done="python3 ~/.claude/hooks/session-title.py prune-done"
 
 [[ "$TERM_PROGRAM" == "kiro" ]] && . "$(kiro --locate-shell-integration-path zsh)"
 
@@ -93,3 +97,6 @@ export PATH="$HOME/.atrium/bin:$PATH"
 
 # Added by Antigravity CLI installer
 export PATH="$HOME/.local/bin:$PATH"
+
+# opencode
+export PATH=/Users/dzhabrail/.opencode/bin:$PATH

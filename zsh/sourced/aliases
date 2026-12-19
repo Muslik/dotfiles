@@ -16,6 +16,7 @@ alias nvimconfig="vim ~/dotfiles/nvim/init.lua"
 alias nvimplugins="vim ~/dotfiles/nvim/lua/plugins.lua"
 alias tmuxconfig="vim ~/dotfiles/tmux.conf"
 alias ssource='exec zsh'
+alias hw='herdr --session work'
 #########################################
 # Shorten common commands               #
 #########################################
@@ -124,3 +125,5 @@ else
     alias i3restart="i3-msg restart"
     alias polyrestart="polybar-msg cmd restart"
 fi
+
+alias claudew='CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.claude-work-token)" claude --dangerously-skip-permissions'
