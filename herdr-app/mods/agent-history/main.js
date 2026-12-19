@@ -23,7 +23,11 @@ export default class AgentHistory extends View {
       if (item) this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
       else this.gone = done;
     }
-    else if (!p.view) { this.panel = new HistoryPanel(cx); this.inbox = new InboxPanel(); }
+    else if (!p.view) {
+      this.panel = new HistoryPanel(cx);
+      this.inbox = new InboxPanel();
+      if (!checking()) cx.timer.every(250, (cx) => this.inbox.follow(cx, shared(ITEMS) ?? []));
+    }
   }
 
   close() { this.note?.close(); this.panel?.close(); this.inbox?.close(); this.reader?.release(); this.watch?.close(); }

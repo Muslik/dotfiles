@@ -136,7 +136,7 @@ export class InboxWatch {
     const n = waiting(items).length;
     if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
     const live = new Set(this.reviews.map((r) => r.id));
-    for (const key of [DRAFTS, "inbox.attachments", "reader.ai"]) {
+    for (const key of [DRAFTS, "inbox.attachments", "reader.ai", "reader.thread"]) {
       const kept = shared(key) ?? {};
       if (Object.keys(kept).some((id) => !live.has(id))) setShared(key, Object.fromEntries(Object.entries(kept).filter(([id]) => live.has(id))));
     }
@@ -225,8 +225,9 @@ export class InboxPanel {
         .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(age(it.since))));
   }
 
-  // A new review, a toast clicked or `agent-history.inbox.latest` run: shared OPEN names the review to read. A review
-  // you are writing in stays open; the new one waits in the list (its toast still opens it).
+  // A new review, a toast clicked or `agent-history.inbox.latest` run: shared OPEN names the review to read. Called by
+  // the panel's timer, never while drawing (a reader's scroll and text states can't be made then). A review you are
+  // writing in stays open; the new one waits in the list (its toast still opens it).
   follow(cx, items) {
     const ask = shared(OPEN);
     if (!ask?.at || ask.at === this.asked || ask.at < this.born) return;
@@ -235,12 +236,11 @@ export class InboxPanel {
     this.asked = ask.at;
     if (this.reader?.item.id === ask.id) return;
     if (this.reader && this.reader.writing && !ask.click) return;
-    // Opened after this frame: a reader's scroll and text states can't be made while drawing.
-    cx.spawn(async (cx) => { await cx.sleep(1); this.open(it, cx); cx.notify(); });
+    this.open(it, cx);
+    cx.notify();
   }
 
   render(t, cx, items) {
-    this.follow(cx, items);
     if (this.reader) return this.reader.render(t, cx);
     if (this.decided.open) return this.decided.view(t);
     this.decided.refresh(cx, items.filter((i) => i.kind === "review").map((i) => i.id).join(","));

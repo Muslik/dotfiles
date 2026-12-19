@@ -5,13 +5,15 @@ import { document, decide, exportFeedback } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
-import { openNote, addNote, DRAFTS } from "./note.js";
+import { openNote, addNote, DRAFTS, CMD, SIDE } from "./note.js";
+import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
-// pictures, the annotation toolbar, notes on what you select (a comment or "remove this"), a general comment, then
-// Approve or Request changes. In the Agents panel it is one column; ⤢ opens the same review in a window with the
-// outline and the notes beside it. Notes are drafts in shared "inbox.drafts" (both places see them) until sent; the
-// toolbar's modes are shared "reader.modes". A plan's earlier version shows as changes. The browser does the rest.
+// pictures, the annotation toolbar, notes on what you select (popups in note.js), and the decision button that changes
+// with them (Approve ▾ / Send Feedback ▾). Beside the document, the Annotations and AI tabs (ai.js); in the narrow
+// panel they open over it. ⤢ opens the same review in a window with the outline. Notes are drafts in shared
+// "inbox.drafts" (both places see them) until sent; the toolbar's modes are shared "reader.modes". A plan's earlier
+// version shows as changes. The browser does the rest.
 
 const VERB = { plan: ["Approve", "Request changes"] };
 const MODES = "reader.modes", ATTACHED = "inbox.attachments", ICONS = "mods/agent-history/icons", PROSE = "Geist";
@@ -48,8 +50,11 @@ export class Reader {
     this.parts = [];
     this.error = null;
     this.busy = null;
-    this.comment = null;
     this.changes = false;
+    this.side = opts.wide ? "notes" : undefined;
+    this.born = Date.now();
+    this.label = null;
+    if (item.port) cx.spawn(async (cx) => { this.label = await provider(item.port); cx.notify(); });
     this.images = {};
     this.width = 0;
     this.hovered = null;
@@ -86,14 +91,14 @@ export class Reader {
   }
 
   // Text you are typing that switching away would lose.
-  get writing() { return Boolean(this.comment?.value().trim()); }
+  get writing() { return false; }
 
   // Gone from the Inbox: decided elsewhere, or the agent stopped waiting.
   get closed() { return !this.busy && !(shared("inbox.items") ?? []).some((x) => x.id === this.item.id); }
 
   release() {
-    this.comment?.release();
-    this.comment = null;
+    this.aiInput?.release();
+    this.aiInput = null;
   }
 
   // A new version came: each note moves to the copy of its source text nearest where it was; notes whose text is
@@ -101,6 +106,7 @@ export class Reader {
   reanchor() {
     const text = this.doc?.text ?? "", kept = [];
     for (const n of this.notes) {
+      if (n.type === "GLOBAL_COMMENT") { kept.push(n); continue; }
       const src = n.source ?? n.originalText;
       let best = -1;
       for (let at = src ? text.indexOf(src) : -1; at >= 0; at = text.indexOf(src, at + 1)) if (best < 0 || Math.abs(at - n.start) < Math.abs(best - n.start)) best = at;
@@ -149,15 +155,6 @@ export class Reader {
     openOverlay({ kind: "window", key: `plan-reader-${this.item.id}`, mod: "agent-history", props: { view: "reader", id: this.item.id }, width: 0.8, height: 0.85 });
   }
 
-  // Text states are made on a click: never while drawing (the reader may open from a toast).
-  write() {
-    if (this.comment) return this.comment.focus();
-    this.comment = TextareaState.new({ placeholder: "General comment…  ⌘↵ sends" });
-    this.comment.set_auto_grow(2, 8);
-    this.comment.on("submit", (_e, cx) => this.send("changes", cx));
-    this.comment.focus();
-  }
-
   // Pinpoint: a click on a whole block. Its text as read, without Markdown's marks, like a selection's.
   pin(b, at, cx) {
     const mark = b.kind === "image" ? 0 : (b.text.match(/^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+/)?.[0].length ?? 0);
@@ -181,19 +178,21 @@ export class Reader {
 
   send(decision, cx) {
     if (this.busy || !this.doc || this.closed) return;
-    const text = this.comment?.value() ?? "", notes = this.notes, images = this.attached;
-    if (decision === "changes" && !text.trim() && !notes.length && !images.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
+    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached;
+    if (discard) decision = "approve";
+    if (decision === "changes" && !notes.length && !images.length) { this.error = "Add a note or a comment first."; cx.notify(); return; }
     this.busy = decision;
     this.error = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const out = await exportFeedback(this.item, this.doc, text, notes, images);
+        const out = await exportFeedback(this.item, this.doc, "", notes, images);
         const result = await decide(this.item, this.doc, decision, out);
         this.busy = null;
         if (result === "stale") { this.revised = true; this.doc = null; this.load(cx); return; }
         this.notes = [];
         this.attached = [];
+        clearThread(this.item.id);
         notify({ title: result === "decided" ? "Already decided" : decision === "approve" ? "Approved" : "Changes requested",
           body: this.item.title, level: result === "decided" ? "warning" : "success", timeout: 3000 });
         this.onDone(cx);
@@ -203,6 +202,44 @@ export class Reader {
         cx.notify();
       }
     });
+  }
+
+  // What another place asked of this review (a popup's menu, the comment's Ask AI): done once, by one reader.
+  follow(cx) {
+    const c = shared(CMD), side = shared(SIDE), id = this.item.id, done = (globalThis.readerCommands ??= new Set());
+    if (side?.review === id && side.at > this.born && side.at !== this.sideAt) { this.sideAt = side.at; this.side = side.tab; }
+    if (c?.review !== id || c.at <= this.born || done.has(c.at)) return;
+    done.add(c.at);
+    if (c.action === "approve-discard") return openNote({ review: id, items: [{ icon: "check", text: `Discard ${this.notes.length} and approve`, sub: "The annotations are not sent", action: "approve-discard-yes", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 60 }, "decide");
+    this.send({ send: "changes", "approve-discard-yes": "approve-discard" }[c.action] ?? c.action, cx);
+  }
+
+  // Room for the tabs beside the document: the window, or a panel at least 760 px wide.
+  get split() { return this.wide || (this.full ?? 0) >= 760; }
+
+  at(e) { const z = settings().zoom || 1; return { x: e.position.x / z, y: e.position.y / z }; }
+
+  // The decision button: Approve ▾ with nothing to say, Send Feedback ▾ once there are notes; its menu as Plannotator's.
+  decision(t) {
+    const n = this.notes.length + this.attached.length, approvable = this.doc?.gate !== false, plan = this.item.mode === "plan";
+    const good = !n && approvable, label = good ? "Approve" : "Send Feedback", action = good ? "approve" : "changes", many = `${n} annotation${n > 1 ? "s" : ""}`;
+    const items = n ? [
+      { icon: "send", text: "Send with a note…", sub: `Add an overall note on top of your ${many}`, note: true, action: "changes" },
+      ...(approvable ? [
+        { icon: "check", text: "Approve with notes", sub: `Approve; your ${many} ride along as non-blocking guidance`, action: "approve", color: "done" },
+        { icon: "check", text: `Approve, discard ${many}…`, sub: "Asks to confirm: the annotations are not sent", action: "approve-discard", color: "ansi1" }] : []),
+    ] : [
+      ...(approvable ? [{ icon: "check", text: "Approve with a note…", sub: "Approve and send a short note with it", note: true, action: "approve", color: "done" }] : []),
+      { icon: "send", text: plan ? "Request changes…" : "Send feedback…", sub: "Write overall feedback, sent as a change request", note: true, action: "changes" },
+    ];
+    const busy = Boolean(this.busy);
+    return stop(h_flex().id("rd-decide").flex_none().h(30).rounded(7).overflow_hidden().bg(good ? t.done : t.accent).text_color(t.accent_foreground).text_size(13).font_semibold()
+      .when(busy, (el) => el.opacity(0.6))
+      .child(h_flex().id("rd-decide-main").h_full().px(12).gap(6).items_center().when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.send(action, cx)))
+        .child(svg(`${ICONS}/${good ? "check" : "send"}.svg`).size(14)).child(busy ? "Sending…" : label))
+      .child(h_flex().id("rd-decide-more").h_full().px(7).items_center().border_l(1).border_color(tint(t.background, "40")).when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88))
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); const p = this.at(e); openNote({ review: this.item.id, items }, { x: Math.max(8, p.x - 320), y: p.y + 16 }, "decide"); }))
+        .child(svg(`${ICONS}/chevron-down.svg`).size(14))));
   }
 
   // ---- drawing
@@ -239,7 +276,8 @@ export class Reader {
   toolbar(t) {
     const { input, mode } = this.modes, words = !this.width || this.width >= 380, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
     const pick = (id, icon, tip, key, value, word) => this.iconButton(t, id, icon, tip, () => this.setMode(key, value), { active: this.modes[key] === value, text: words && this.modes[key] === value ? word : null });
-    return h_flex().flex_none().px(this.wide ? 20 : 12).py(8).gap(8).items_center().overflow_hidden()
+    return h_flex().id("rd-tools").flex_none().px(this.wide ? 20 : 12).py(8).gap(8).items_center().overflow_hidden()
+      .on_mouse_down("left", (e) => { this.pointer = this.at(e); })
       .child(group()
         .child(pick("rd-in-select", "select", "Select text", "input", "select", "Select"))
         .child(pick("rd-in-pin", "pinpoint", "Pinpoint: click a whole block", "input", "pinpoint", "Pinpoint")))
@@ -251,7 +289,7 @@ export class Reader {
       .child(div().flex_1())
       .child(h_flex().flex_none().gap(2)
         .child(this.iconButton(t, "rd-images", "image", "Attach pictures", (_e, cx) => this.attach(cx), { active: this.attached.length > 0 }))
-        .child(this.iconButton(t, "rd-global", "globe", "Global comment", (_e, cx) => { this.write(); cx.notify(); }, { active: Boolean(this.comment) }))
+        .child(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "global")))
         .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy())));
   }
 
@@ -308,6 +346,90 @@ export class Reader {
     return this.parts.map((b, k) => this.block(t, b, k));
   }
 
+  // ---- the Annotations and AI tabs
+
+  card(t, n, i) {
+    const kind = n.type === "GLOBAL_COMMENT" ? ["Global", t.ansi5 ?? t.accent] : n.type === "DELETION" ? ["Delete", t.ansi1 ?? t.blocked]
+      : n.isQuickLabel ? ["Label", t.ansi3 ?? t.blocked] : ["Comment", t.ansi3 ?? t.blocked];
+    const at = n.type === "GLOBAL_COMMENT" ? -1 : this.parts.findIndex((b) => n.start >= b.start && n.start <= b.end);
+    return v_flex().id(`rd-card-${i}`).flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
+      .when(at >= 0, (el) => el.cursor_pointer().hover((s) => s.border_color(t.input)).on_click((_e, cx) => { this.changes = false; if (!this.split) this.side = null; this.scroll.scroll_to_item(at); cx.notify(); }))
+      .child(h_flex().gap(6).items_center()
+        .child(div().text_size(12).font_semibold().text_color(kind[1]).child(kind[0]))
+        .child(div().flex_1())
+        .child(this.iconButton(t, `rd-card-x-${i}`, "close", "Drop this note", (_e, cx) => { this.notes = this.notes.filter((_, j) => j !== i); cx.notify(); })))
+      .when(n.type !== "GLOBAL_COMMENT", (el) => el.child(div().text_size(12.5).text_color(t.dim).child(`“${short(n.originalText, 120)}”`)))
+      .when(Boolean(n.text), (el) => el.child(div().whitespace_normal().child(n.text)));
+  }
+
+  notesTab(t) {
+    const notes = this.notes;
+    if (!notes.length && !this.attached.length) return v_flex().flex_1().pt(48).px(20).gap(4).items_center().text_size(13).text_color(t.dim)
+      .child(div().text_color(t.muted).child("No annotations yet")).child("Select text to annotate");
+    return v_flex().id("rd-cards").flex_1().min_h(0).overflow_y_scroll().py(10).gap(8)
+      .children(notes.map((n, i) => this.card(t, n, i)))
+      .when(this.attached.length > 0, (el) => el.child(v_flex().mx(10).p(10).gap(6).rounded(9).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
+        .child(div().text_size(12).font_semibold().text_color(t.muted).child("Images"))
+        .children(this.attached.map((a, i) => h_flex().id(`rd-att-${i}`).gap(6).items_center()
+          .child(svg(`${ICONS}/image.svg`).size(13).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(a.name))
+          .child(this.iconButton(t, `rd-att-x-${i}`, "close", "Remove", (_e, cx) => { this.attached = this.attached.filter((_, j) => j !== i); cx.notify(); }))))));
+  }
+
+  // Questions and answers; the field at the bottom asks about the whole document.
+  aiTab(t, cx) {
+    ask(this.item, cx);
+    const list = thread(this.item.id);
+    const field = stop(div().id("rd-ai-field").mx(10).mb(10).px(10).py(8).rounded(8).border_1().border_color(this.aiInput ? t.accent : t.input).bg(t.surface).cursor_text()
+      .when(Boolean(this.aiInput), (el) => el.child(Textarea.new(this.aiInput).w_full().text_size(13).text_color(t.foreground)))
+      .when(!this.aiInput, (el) => el.text_size(13).text_color(t.dim).on_click((_e, cx) => { this.askField(); cx.notify(); }).child("Ask about this document…")));
+    return v_flex().flex_1().min_h(0)
+      .child(list.length ? v_flex().id("rd-thread").flex_1().min_h(0).overflow_y_scroll().py(10).gap(12).children(list.map((q, i) =>
+        v_flex().id(`rd-q-${i}`).flex_shrink_0().mx(12).gap(6).font_family(PROSE).text_size(13)
+          .when(Boolean(q.scope), (el) => el.child(v_flex().gap(3)
+            .child(div().text_size(10.5).font_semibold().text_color(t.accent).child("SELECTION"))
+            .child(div().pl(8).border_l_2().border_color(t.border).text_size(12).text_color(t.dim).child(short(q.scope.text, 160)))))
+          .child(div().whitespace_normal().font_medium().child(q.question))
+          .child(q.state === "asking" ? div().text_color(t.dim).child("Thinking…")
+            : q.error ? div().p(8).rounded(8).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1 ?? t.blocked).child(q.error)
+            : TextView.markdown(`rd-ans-${q.id}`, q.answer ?? "").selectable(true))))
+        : v_flex().flex_1().pt(48).px(20).gap(6).items_center().text_size(13).text_color(t.dim)
+          .child(svg(`${ICONS}/sparkles.svg`).size(18).text_color(t.muted))
+          .child(div().whitespace_normal().text_center().child("Select text and click Ask AI in its comment, or ask a general question below.")))
+      .child(v_flex().flex_none().pt(6).gap(6).border_t(1).border_color(t.border)
+        .child(h_flex().px(12).gap(6).items_center().text_size(12).text_color(t.dim).child(svg(`${ICONS}/comment.svg`).size(12)).child(this.label ?? "AI"))
+        .child(field));
+  }
+
+  askField() {
+    if (this.aiInput) return this.aiInput.focus();
+    this.aiInput = TextareaState.new({ placeholder: "Ask about this document…  ⌘↵ asks" });
+    this.aiInput.set_auto_grow(1, 5);
+    this.aiInput.on("submit", (_e, cx) => {
+      const text = this.aiInput.value().trim();
+      if (!text) return;
+      addQuestion(this.item.id, text);
+      this.aiInput.set_value("");
+      cx.notify();
+    });
+    this.aiInput.focus();
+  }
+
+  sidePanel(t, cx) {
+    const tab = (id, icon, text, count) => h_flex().id(`rd-tab-${id}`).h(28).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13)
+      .when(this.side === id, (el) => el.bg(t.selected).text_color(t.foreground)).when(this.side !== id, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => { this.side = id; cx.notify(); })
+      .when(Boolean(icon), (el) => el.child(svg(`${ICONS}/${icon}.svg`).size(14))).child(text)
+      .when(count > 0, (el) => el.child(div().h(17).px(6).flex().items_center().rounded(9).bg(t.raised).text_size(11).text_color(t.muted).child(String(count))));
+    return v_flex().id("rd-side").size_full().min_h(0).bg(t.background)
+      .child(h_flex().flex_none().px(10).py(8).gap(4).items_center().border_b(1).border_color(t.border)
+        .child(tab("notes", null, "Annotations", this.notes.length)).child(tab("ai", "sparkles", "AI", thread(this.item.id).length))
+        .child(div().flex_1())
+        .child(this.iconButton(t, "rd-side-x", "close", this.split ? "Hide" : "Back to the document", (_e, cx) => { this.side = null; cx.notify(); })))
+      .child(this.side === "ai" ? this.aiTab(t, cx) : this.notesTab(t));
+  }
+
+  // ---- frame
+
   outline(t) {
     return v_flex().id("rd-outline").w(220).flex_none().h_full().overflow_y_scroll().py(12).px(8).gap(1).border_r(1).border_color(t.border)
       .child(div().px(8).pb(6).text_size(11).font_medium().text_color(t.dim).child("OUTLINE"))
@@ -317,65 +439,69 @@ export class Reader {
           .on_click((_e, cx) => { this.changes = false; this.scroll.scroll_to_item(k); cx.notify(); }).child(b.heading))));
   }
 
-  notesList(t, max) {
-    const notes = this.notes;
-    return v_flex().id("rd-notes").when(max != null, (el) => el.max_h(max)).overflow_y_scroll().gap(6).children(notes.map((n, i) => {
-      const del = n.type === "DELETION";
-      return h_flex().id(`rd-note-${i}`).flex_shrink_0().gap(8).items_start().p(8).rounded(8).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
-        .child(svg(`${ICONS}/${del ? "redline" : "comment"}.svg`).size(14).mt(2).flex_none().text_color(del ? t.ansi1 ?? t.blocked : t.accent))
-        .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().truncate().text_size(12).text_color(t.dim).child(`“${short(n.originalText, 70)}”`))
-          .when(Boolean(n.text), (el) => el.child(div().whitespace_normal().child(n.text)))
-          .when(del && !n.text, (el) => el.child(div().text_color(t.muted).child("Remove this"))))
-        .child(this.iconButton(t, `rd-note-x-${i}`, "close", "Drop this note", (_e, cx) => { this.notes = notes.filter((_, j) => j !== i); cx.notify(); }));
-    }));
-  }
-
-  // Notes, the selection's actions, the general comment and the two decisions.
-  composer(t, fill) {
-    const it = this.item, notes = this.notes;
-    const [approve, changes] = VERB[it.mode] ?? ["Looks good", "Send feedback"], approvable = this.doc?.gate !== false;
-    return v_flex().p(12).gap(8).bg(t.background).when(fill, (el) => el.flex_1().min_h(0)).when(!fill, (el) => el.flex_none().border_t(1).border_color(t.border))
-      .when(notes.length > 0, (x) => x.child(fill ? div().flex_1().min_h(0).child(this.notesList(t, null)) : this.notesList(t, 170)))
-      .when(!notes.length && fill, (x) => x.child(div().flex_1()))
-      .when(this.attached.length > 0, (x) => x.child(h_flex().flex_wrap().gap(6).children(this.attached.map((a, i) =>
-        h_flex().id(`rd-att-${i}`).h(26).pl(8).pr(2).gap(6).items_center().rounded(6).border_1().border_color(t.border).bg(t.surface).text_size(12)
-          .child(svg(`${ICONS}/image.svg`).size(13).text_color(t.muted)).child(div().max_w(160).truncate().child(a.name))
-          .child(this.iconButton(t, `rd-att-x-${i}`, "close", "Remove", (_e, cx) => { this.attached = this.attached.filter((_, j) => j !== i); cx.notify(); }))))))
-      .when(Boolean(this.comment), (x) => x.child(stop(div().id("rd-comment").px(10).py(8).rounded(8).border_1().border_color(t.accent).bg(t.surface).cursor_text()
-        .child(Textarea.new(this.comment).w_full().text_size(13).text_color(t.foreground)))))
-      .when(Boolean(this.error), (x) => x.child(div().whitespace_normal().text_size(12).text_color(t.blocked).child(this.error)))
-      .child(h_flex().gap(8).justify_end().items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(notes.length ? `${notes.length} note${notes.length > 1 ? "s" : ""}` : ""))
-        .child(this.button(t, "rd-changes", this.busy === "changes" ? "Sending…" : changes, "plain", (_e, cx) => this.send("changes", cx), Boolean(this.busy)))
-        .when(approvable, (x) => x.child(this.button(t, "rd-approve", this.busy === "approve" ? "Sending…" : approve, "primary", (_e, cx) => this.send("approve", cx), Boolean(this.busy)))));
+  sideButtons(t) {
+    const n = this.notes.length, toggle = (id) => (_e, cx) => { this.side = this.side === id ? null : id; cx.notify(); };
+    return h_flex().flex_none().gap(2)
+      .child(h_flex().relative().child(this.iconButton(t, "rd-show-notes", "comment", "Annotations", toggle("notes"), { active: this.side === "notes" }))
+        .when(n > 0, (el) => el.child(div().absolute().top(-3).right(-3).h(15).min_w(15).px(4).flex().items_center().justify_center().rounded(8)
+          .bg(t.accent).text_size(10).text_color(t.accent_foreground).child(String(n)))))
+      .child(this.iconButton(t, "rd-show-ai", "sparkles", "AI", toggle("ai"), { active: this.side === "ai" }));
   }
 
   head(t, ready) {
     const it = this.item;
-    return v_flex().flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().px(8).pt(8).gap(4).items_center()
-        .when(Boolean(this.onBack), (el) => el.child(this.iconButton(t, "rd-back", this.wide ? "close" : "back", this.wide ? "Close" : "Back to the Inbox", (_e, cx) => this.onBack(cx))))
-        .child(div().flex_1().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))
+    return v_flex().id("rd-head").flex_none().border_b(1).border_color(t.border).on_mouse_down("left", (e) => { this.pointer = this.at(e); })
+      .child(h_flex().px(8).py(8).gap(6).items_center()
+        .when(Boolean(this.onBack) && !this.wide, (el) => el.child(this.iconButton(t, "rd-back", "back", "Back to the Inbox", (_e, cx) => this.onBack(cx))))
+        .child(div().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))
         .child(this.chip(t, it.tag))
+        .child(div().flex_1())
         .when(ready && Boolean(this.diff), (el) => el.child(this.iconButton(t, "rd-changes-toggle", "changes", "Changes since the last version", (_e, cx) => { this.changes = !this.changes; cx.notify(); }, { active: this.changes })))
+        .when(this.wide && ready, (el) => el
+          .child(h_flex().id("rd-close").h(30).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
+            .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.onBack?.(cx))
+            .child(svg(`${ICONS}/close.svg`).size(14)).child("Close"))
+          .child(this.decision(t)))
+        .when(ready, (el) => el.child(this.sideButtons(t)))
         .when(!this.wide && ready, (el) => el.child(this.iconButton(t, "rd-expand", "expand", "Open in a window", () => this.expand())))
         .child(this.iconButton(t, "rd-browser", "browser", "Open in the browser", () => this.browser())))
-      .when(Boolean(it.sub), (el) => el.child(div().px(16).pt(2).truncate().font_family(mono()).text_size(11.5).text_color(t.dim).child(it.sub)))
-      .when(ready && !this.changes, (el) => el.child(this.toolbar(t)))
-      .when(!ready || this.changes, (el) => el.child(div().h(8)));
+      .when(Boolean(it.sub) && !this.wide, (el) => el.child(div().px(16).pb(6).mt(-4).truncate().font_family(mono()).text_size(11.5).text_color(t.dim).child(it.sub)))
+      .when(ready && !this.changes && !(this.side && !this.split), (el) => el.child(this.toolbar(t)));
   }
 
-  render(t, _cx) {
+  // The narrow panel's bottom row: how many notes, Close and the decision.
+  footer(t) {
+    const n = this.notes.length;
+    return v_flex().flex_none().px(12).py(10).gap(6).border_t(1).border_color(t.border)
+      .when(Boolean(this.error), (el) => el.child(div().whitespace_normal().text_size(12).text_color(t.blocked).child(this.error)))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(n ? `${n} note${n > 1 ? "s" : ""}` : ""))
+        .child(h_flex().id("rd-close").h(30).px(10).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.onBack?.(cx)).child("Close"))
+        .child(this.decision(t)));
+  }
+
+  render(t, cx) {
+    this.follow(cx);
+    if (this.split && this.side === undefined) this.side = "notes";
     const ready = Boolean(this.doc) && !this.closed;
-    const page = stop(div().id("rd-page").flex_1().min_w(0).min_h(0).when(this.wide, (el) => el.h_full()).relative()
+    if (ready) ask(this.item, cx);
+    const page = stop(div().id("rd-page").flex_1().min_w(0).min_h(0).when(this.split, (el) => el.h_full()).relative()
       .on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - this.width) > 4) { this.width = w; cx.notify(); } })
       .child(v_flex().id("rd-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(24).children(this.document(t))));
-    if (!this.wide) return v_flex().id("reader").size_full().min_h(0).child(this.head(t, ready)).child(page).when(ready, (el) => el.child(this.composer(t, false)));
+    const measure = (el) => el.on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - this.full) > 4 || !this.full) { this.full = w; cx.notify(); } });
+    if (!this.split) return measure(v_flex().id("reader").size_full().min_h(0)).child(this.head(t, ready))
+      .child(ready && this.side ? div().flex_1().min_h(0).child(this.sidePanel(t, cx)) : page)
+      .when(ready, (el) => el.child(this.footer(t)));
+    if (!this.wide) return measure(v_flex().id("reader").size_full().min_h(0)).child(this.head(t, ready))
+      .child(h_flex().flex_1().min_h(0).child(page)
+        .when(ready && Boolean(this.side), (el) => el.child(div().w(320).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))))
+      .when(ready, (el) => el.child(this.footer(t)));
     return v_flex().id("reader").size_full().min_h(0).bg(t.background).text_color(t.foreground).child(this.head(t, ready))
+      .when(Boolean(this.error) && ready, (el) => el.child(div().px(16).py(6).whitespace_normal().text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(this.error)))
       .child(h_flex().flex_1().min_h(0)
         .when(ready && this.parts.some((b) => b.kind === "heading"), (el) => el.child(this.outline(t)))
         .child(page)
-        .when(ready, (el) => el.child(v_flex().w(340).flex_none().h_full().border_l(1).border_color(t.border).child(this.composer(t, true)))));
+        .when(ready && Boolean(this.side), (el) => el.child(div().w(340).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))));
   }
 }
