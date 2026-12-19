@@ -11,9 +11,11 @@ const WIP = { kind: "wip" };
 
 export const backToChanges = (g, cx) => (g.view ? g.leaveView(cx) : g.select(WIP, cx));
 
-function pill(t, text, tone, on) {
-  return div().h(20).px(7).flex_none().flex().items_center().rounded(10).text_size(11.5).font_family(settings().font ?? "JetBrains Mono")
-    .when(on, (el) => el.bg(`${tone}26`).text_color(tone).font_semibold()).when(!on, (el) => el.text_color(t.dim)).child(text);
+function pill(t, arrow, n, tone) {
+  const on = n > 0;
+  return h_flex().id(`wr-pill-${arrow}`).h(20).px(7).gap(3).flex_none().items_center().rounded(10).text_size(11.5).font_family(settings().font ?? "JetBrains Mono")
+    .when(on, (el) => el.bg(`${tone}26`).text_color(tone).font_semibold()).when(!on, (el) => el.text_color(t.dim))
+    .child(svg(`mods/bitbucket-pr/icons/arrow-${arrow}.svg`).size(11)).child(String(n));
 }
 
 // Fetch / Pull / Push: Pull and Push outlined in their arrow's color while there is something to take or to send.
@@ -46,8 +48,8 @@ export function gitBlock(review, g, t) {
     .child(div().flex_1().min_w(0).truncate().child(name))
     .child(svg(glyph("chevron-down")).size(11).flex_none().text_color(t.dim));
   const sync = h_flex().gap(3).items_center()
-    .child(pill(t, `↑ ${ahead}`, t.ansi3, ahead > 0).tooltip(s?.upstream ? `${plural(ahead, "commit")} to push` : "Commits on no remote"))
-    .child(pill(t, `↓ ${behind}`, t.ansi4, behind > 0).tooltip(s?.upstream ? `${plural(behind, "commit")} to pull from ${s.upstream}` : "No upstream branch"))
+    .child(pill(t, "up", ahead, t.ansi3).tooltip(s?.upstream ? `${plural(ahead, "commit")} to push` : "Commits on no remote"))
+    .child(pill(t, "down", behind, t.ansi4).tooltip(s?.upstream ? `${plural(behind, "commit")} to pull from ${s.upstream}` : "No upstream branch"))
     .child(div().flex_1())
     .child(syncButton(t, "wr-fetch", "Fetch", (_e, cx) => g.command("Fetching", ["fetch", "--prune"], cx), { disabled: off }))
     .child(syncButton(t, "wr-pull", "Pull", (_e, cx) => g.pull([], cx), { disabled: off || !s?.upstream, tone: behind > 0 ? t.ansi4 : null, tip: s?.upstream ? `git pull from ${s.upstream}` : "No upstream branch" }))
@@ -96,7 +98,7 @@ export function commitSide(review, g, t) {
   const title = sel.kind === "compare" ? `${sel.name} → working tree` : c ? `${c.sha.slice(0, 7)} · ${c.message.split("\n")[0] || "(no message)"}` : "Loading…";
   return v_flex().size_full().min_w(0)
     .child(h_flex().h(34).px(8).gap(8).flex_none().items_center().border_b(1).border_color(t.border)
-      .child(button(t, "wr-back", "‹ Changes", (_e, cx) => backToChanges(g, cx), { tip: "Back to the uncommitted changes" }))
+      .child(button(t, "wr-back", h_flex().gap(4).items_center().child(svg(glyph("chevron-left")).size(12)).child("Changes"), (_e, cx) => backToChanges(g, cx), { tip: "Back to the uncommitted changes" }))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(title)))
     .when(Boolean(g.view), (el) => el.child(g.viewBar(t)))
     .child(h_flex().flex_1().min_h(0).w_full()

@@ -142,3 +142,25 @@ export async function runReviewer(root, argv, prompt) {
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `${argv[0]} exited with ${r.code}`).trim().split("\n").slice(-4).join("\n"));
   return parseSuggestions(r.stdout);
 }
+
+// ---- Ask: a question about a line, answered at once by the read-only reviewer (as Plannotator's Ask AI), not by the
+// agent at work. The thread so far goes with each follow-up.
+
+export function askPrompt({ root, c, thread }) {
+  const at = !c.path ? "the change as a whole" : `${c.path}${c.line ? `:${c.line}` : ""}${c.oldLine ? ` (a removed line, ${c.oldLine} in the old version)` : ""}`;
+  const before = thread.slice(0, -1).map((q) => `Q: ${q.question}\nA: ${q.answer ?? q.error ?? ""}`).join("\n\n");
+  return [
+    `You answer a question asked while reviewing the uncommitted changes in ${root}. Read files and run read-only git commands for context; change nothing.`,
+    `About: ${at}`,
+    c.snippet ? `Code around it (> marks the line):\n\`\`\`\n${c.snippet}\n\`\`\`` : "",
+    before ? `Earlier in this thread:\n\n${before}` : "",
+    `Question: ${thread.at(-1).question}`,
+    "Answer briefly, in Markdown, in the language of the question.",
+  ].filter(Boolean).join("\n\n");
+}
+
+export async function runAsk(root, argv, prompt) {
+  const r = await exec("sh", ["-c", 'p="$1"; shift; printf "%s" "$p" | "$@"', "sh", prompt, ...argv], { cwd: root, timeout: 180000 });
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout || `${argv[0]} exited with ${r.code}`).trim().split("\n").slice(-4).join("\n"));
+  return r.stdout.trim() || "(no answer)";
+}

@@ -1,13 +1,13 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
-import { props, theme, settings, shared, setShared, panes, agents, run, notify, window, watchFolder, openOverlay, nextCommand, checking, exec, home } from "herdr";
+import { props, theme, settings, shared, setShared, panes, agents, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
 import { DiffReview, fileTree, highlightDiff, plain } from "./review-core.js";
 import * as git from "./git.js";
 import { Job } from "./run.js";
 import { panels, newId } from "./registry.js";
 import { GIT_AT, activeSpace, gitSource, sideShown, takeFocus } from "../panels.js";
 import { HEIGHT } from "./branches.js";
-import { button, glyph, openMenu, plural } from "./widgets.js";
+import { button, glyph, openMenu, plural, togglePopup } from "./widgets.js";
 import { historyView, historyRows } from "./history.js";
 import { filesView, formView } from "./files.js";
 import { diffView, diffRows, diffShape } from "./diff.js";
@@ -883,7 +883,7 @@ export class GitPanel extends DiffReview {
 
   branchMenu(e) {
     const b = e?.bounds, zoom = settings().zoom ?? 1;
-    openOverlay({ mod: "wt-review", kind: "popup", width: 420, height: HEIGHT, ...(b ? { at: { x: b.x / zoom, y: (b.y + b.height) / zoom + 4 } } : {}), props: { view: "branches", id: this.id } });
+    togglePopup(`branches-${this.id}`, { mod: "wt-review", kind: "popup", width: 420, height: HEIGHT, ...(b ? { at: { x: b.x / zoom, y: (b.y + b.height) / zoom + 4 } } : {}), props: { view: "branches", id: this.id } });
   }
 
   // ---- keys

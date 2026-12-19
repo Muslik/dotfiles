@@ -8,7 +8,7 @@ import { GitPanel } from "./git/panel.js";
 import { BranchPopup } from "./git/branches.js";
 import { panels } from "./git/registry.js";
 import { initRepo } from "./git/git.js";
-import { button, menuRow } from "./git/widgets.js";
+import { button, menuRow, popupClosed } from "./git/widgets.js";
 
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
 
@@ -97,6 +97,7 @@ export default class WtReview extends View {
   }
 
   async close() {
+    popupClosed(props()?.key);
     this.git?.close();
     await Promise.all([...(this.reviews?.values() ?? [])].map(({ review }) => review.close()));
   }

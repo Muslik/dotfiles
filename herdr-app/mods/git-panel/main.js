@@ -5,7 +5,7 @@ import { GitPanel } from "./panel.js";
 import { BranchPopup } from "./branches.js";
 import { panels } from "./registry.js";
 import { initRepo } from "./git.js";
-import { button, menuRow } from "./widgets.js";
+import { button, menuRow, popupClosed } from "./widgets.js";
 import { activeSpace, gitSource, openSide } from "./panels.js";
 
 // Git for the checkout of the terminal in use, a tab of the sidebar: history, commit diffs, staging, commits, branches, merge / rebase and conflicts.
@@ -19,7 +19,10 @@ export default class GitMod extends View {
     this.root = this.panel.mount(cx);
   }
 
-  close() { this.panel?.close(); }
+  close() {
+    popupClosed(props()?.key);
+    this.panel?.close();
+  }
 
   initView(t, p) {
     const make = (cx) => {

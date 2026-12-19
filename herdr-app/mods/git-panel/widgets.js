@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { openOverlay } from "herdr";
+import { openOverlay, closeOverlay } from "herdr";
 
 export const glyph = (name) => `mods/workspace-chrome/${name}.svg`;
 
@@ -62,6 +62,28 @@ export function openMenu(p, items, at = "pointer") {
   const repo = p.repo;
   p.menu = items.map((it) => ({ ...it, run: (cx) => p.still(repo) && it.run(cx) }));
   openOverlay({ mod: "git-panel", kind: "popup", width: 280, height: 10 + items.reduce((h, it) => h + 30 + (it.separated ? 9 : 0), 0), at, props: { view: "menu", id: p.id } });
+}
+
+// A popup toggled by its button: a press on it while open closes it. The popup closes itself on that same press (outside
+// it), so one opening within 400 ms of a close is that press and is ignored. Its copy reports the close (popupClosed)
+// from close(), whatever closed it. On globalThis: the popup's copy may run a newer load of this module.
+const popups = (globalThis.gitPopups ??= { open: new Map(), closedAt: new Map() });
+
+export function togglePopup(key, spec) {
+  if (popups.open.has(key)) {
+    closeOverlay(popups.open.get(key));
+    popups.open.delete(key);
+    popups.closedAt.set(key, Date.now());
+    return;
+  }
+  if (Date.now() - (popups.closedAt.get(key) ?? 0) < 400) return;
+  popups.open.set(key, openOverlay({ ...spec, props: { ...spec.props, key } }));
+}
+
+export function popupClosed(key) {
+  if (!key || !popups.open.has(key)) return;
+  popups.open.delete(key);
+  popups.closedAt.set(key, Date.now());
 }
 
 export function menuRow(t, id, it, onClick) {

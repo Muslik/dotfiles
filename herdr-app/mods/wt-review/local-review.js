@@ -1,5 +1,5 @@
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, Popover } from "gpui-base";
 import { theme, settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
 import { DiffReview, fileTree, icon, hash, IMAGE } from "./review-core.js";
 import { checkoutOf, keyOf } from "./worktrees-git.js";
@@ -7,7 +7,7 @@ import { readJson, updateJson } from "./workbench-config.js";
 import { AgentPicker } from "./agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
 import { gateFor, answer } from "./plannotator.js";
-import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer } from "./agent-link.js";
+import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
 import { revertHunk, stagedCount } from "./git/git.js";
 import { checkbox, plural } from "./git/widgets.js";
 import { backToChanges, commitSide, conflictSide, diffBox, gitBlock, gitError, historyBar } from "./git-block.js";
@@ -76,10 +76,12 @@ export class LocalReview extends DiffReview {
     this.dirty = false;
     this.saveChain = Promise.resolve();
     this.handle = cx.focus_handle();
+    this.followUps = new Map(); // ask comment id -> its follow-up field
     if (checking() || !this.cwd) {
       this.loading = false;
       return;
     }
+    this.asker = new AgentPicker(cx, { reviewer: true }); // who answers an Ask: the AI reviewer as chosen in Workbench
     cx.spawn(async (cx) => this.start(cx));
     this.clock = cx.timer.every(2000, (cx) => this.tick(cx));
   }
@@ -99,12 +101,14 @@ export class LocalReview extends DiffReview {
     await exec("mkdir", ["-p", `${appHome()}/data/reviews`]).catch(() => null);
     const { data } = await readJson(this.file);
     this.load(data);
+    // Questions whose answer was being waited for when the review closed: the answer is lost.
+    for (const q of this.state.comments.flatMap((c) => c.ai ?? [])) if (q.state === "asking") Object.assign(q, { state: "done", error: "Not answered: the review was closed meanwhile. Ask again." });
     await this.reload(cx);
     this.watch(cx);
   }
 
   // Something of it still goes on, or is being written: it stays, also out of view.
-  get busy() { return Boolean(this.composer || this.editing.size || this.waiting || this.sending || this.state?.replyWatch || this.ai?.running || this.start?.open); }
+  get busy() { return Boolean(this.asking() || this.composer || this.editing.size || this.waiting || this.sending || this.state?.replyWatch || this.ai?.running || this.start?.open); }
 
   load(data) {
     this.state = { root: this.root, scope: null, selected: null, viewed: {}, nextN: 1, comments: [], suggestions: [], snapshots: [], collapsed: [], replyWatch: null, ...data };
@@ -316,7 +320,7 @@ export class LocalReview extends DiffReview {
   openComposer(key, l, cx, extra = {}) {
     if (this.composer?.key === key && this.composer.anchor.path === (l ? this.selected : null) && !extra.reply) return;
     this.composer?.state.release();
-    const state = TextareaState.new({ placeholder: "Comment for the agent…  ⌘↵ adds a draft" });
+    const state = TextareaState.new({ placeholder: "Fix: a comment for the agent, ⌘↵ adds a draft · Ask: a question, ⌘↵ asks now" });
     state.set_auto_grow(3, 12);
     state.on("submit", (_e, cx) => this.submitComposer(false, cx));
     state.focus();
@@ -335,11 +339,67 @@ export class LocalReview extends DiffReview {
     const c = this.composer;
     const text = c?.state.value().trim();
     if (!text) return;
+    if (c.kind === "ask") return this.askNow(text, cx);
     const comment = { id: newId("c"), n: null, status: "draft", kind: c.kind, ...c.anchor, text, parent: c.parent, created: Date.now(), sends: 0, reply: null };
     this.state.comments.push(comment);
     this.closeComposer(cx);
     this.save();
     if (sendNow) this.sendComments([comment], cx);
+  }
+
+  // ---- Ask, as Plannotator's Ask AI: asked at once, the answer comes back into the thread under the line
+
+  asking() { return (this.state?.comments ?? []).some((c) => c.ai?.some((q) => q.state === "asking")); }
+
+  askNow(text, cx) {
+    const c = this.composer, q = { id: newId("q"), question: text, state: "asking", at: Date.now() };
+    const comment = { id: newId("c"), n: null, status: "asked", kind: "ask", ...c.anchor, text, parent: c.parent, created: Date.now(), sends: 0, reply: null, ai: [q] };
+    this.state.comments.push(comment);
+    this.closeComposer(cx);
+    this.focusThread = comment.id;
+    this.save();
+    this.runQuestion(comment, q, cx);
+  }
+
+  followUp(c, cx) {
+    const field = this.followUps.get(c.id), text = field?.value().trim();
+    if (!text) return;
+    field.set_value("");
+    const q = { id: newId("q"), question: text, state: "asking", at: Date.now() };
+    c.ai.push(q);
+    if (c.status === "resolved") c.status = "asked";
+    this.save();
+    this.runQuestion(c, q, cx);
+  }
+
+  // Made on the first click into it, as Plannotator's AI field: a text state isn't made while drawing.
+  followUpField(c, cx) {
+    let field = this.followUps.get(c.id);
+    if (!field) {
+      field = TextareaState.new({ placeholder: "Ask a follow-up…  ⌘↵ asks" });
+      field.set_auto_grow(1, 6);
+      field.on("submit", (_e, cx) => this.followUp(c, cx));
+      this.followUps.set(c.id, field);
+      this.redraw(cx);
+    }
+    field.focus();
+  }
+
+  runQuestion(c, q, cx) {
+    const argv = (this.ai?.picker ?? this.asker)?.argv();
+    if (!argv || argv.error) {
+      Object.assign(q, { state: "done", error: "Neither Claude nor Codex is installed to answer: pick one in AI review." });
+      this.save();
+      return this.redraw(cx);
+    }
+    q.who = (this.ai?.picker ?? this.asker).summary();
+    this.redraw(cx);
+    const prompt = askPrompt({ root: this.root, c, thread: c.ai.slice(0, c.ai.indexOf(q) + 1) });
+    cx.spawn(async (cx) => {
+      try { Object.assign(q, { state: "done", answer: await runAsk(this.root, argv, prompt) }); } catch (e) { Object.assign(q, { state: "done", error: this.describe(e) }); }
+      this.save();
+      this.redraw(cx);
+    });
   }
 
   startEdit(c, cx) {
@@ -445,7 +505,7 @@ export class LocalReview extends DiffReview {
   gateBar(t, gate) {
     const drafts = this.drafts().length;
     return h_flex().px(12).py(6).gap(8).items_center().bg(`${t.accent}17`).border_b(1).border_color(t.border)
-      .child(div().flex_none().text_color(t.accent).child("◆"))
+      .child(svg(icon("comment")).size(14).flex_none().text_color(t.accent))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.foreground)
         .child(drafts ? `The agent waits for this review in Plannotator: Send gives it your ${drafts} comment${drafts > 1 ? "s" : ""}.` : "The agent waits for this review in Plannotator."))
       .child(div().id("wr-gate-approve").h(24).px(10).flex().flex_none().items_center().rounded(6).text_size(12).font_medium()
@@ -778,7 +838,6 @@ export class LocalReview extends DiffReview {
       .when(Boolean(g?.error), (el) => el.child(gitError(g, t)))
       .when(Boolean(this.ai?.open), (el) => el.child(this.aiPanel(t)))
       .when(Boolean(this.start?.open), (el) => el.child(this.startPanel(t)))
-      .when(this.agentMenu, (el) => el.child(this.agentMenuView(t)))
       .when(Boolean(g?.dialog), (el) => el.child(g.dialogView(t)));
   }
 
@@ -833,7 +892,18 @@ export class LocalReview extends DiffReview {
         .when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who} · ${drafts}`);
     }
     return h_flex().gap(2).items_center().child(button)
-      .when(list.length > 1, (el) => el.child(this.iconButton("wr-agents", "down", "Choose the agent", (_e, cx) => { this.agentMenu = !this.agentMenu; this.redraw(cx); })));
+      .when(list.length > 1, (el) => el.child(this.agentChooser(t)));
+  }
+
+  // The agent the comments go to: a menu hanging under its chevron, right edges aligned. The Popover owns the press on
+  // the chevron (again: closes), a press outside and Escape.
+  agentChooser(t) {
+    return Popover.new("wr-agents").anchor("top_right").open(this.agentMenu)
+      .on_open_change((open, cx) => { this.agentMenu = open; this.redraw(cx); })
+      .trigger(div().id("wr-agents-button").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+        .text_color(this.agentMenu ? t.foreground : t.muted).when(this.agentMenu, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Choose the agent").accessibility_label("Choose the agent").child(svg(icon("down")).size(14)))
+      .content(this.agentMenuView(t));
   }
 
   // Only the review, nothing here goes to git: what is looked at, the AI pre-review, the comments for the agent.
@@ -862,9 +932,9 @@ export class LocalReview extends DiffReview {
       .child(div().flex_1())
       .when(drafts > 0, (el) => el.child(this.tag(t, `${drafts} draft${drafts > 1 ? "s" : ""}`, t.ansi3, t.ansi3)))
       .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
-        .child(div().child("✦").loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
+        .child(svg(icon("sparkles")).size(13).loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
       .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`AI: ${ai.note}`)))
-      .when(Boolean(this.state), (el) => el.child(this.textButton("wr-ai", "AI review", "star", (_e, cx) => this.toggleAi(cx), { disabled: Boolean(ai?.running) })))
+      .when(Boolean(this.state), (el) => el.child(this.textButton("wr-ai", "AI review", "sparkles", (_e, cx) => this.toggleAi(cx), { disabled: Boolean(ai?.running) })))
       .child(this.iconButton("wr-refresh", "refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx))))
       .when(Boolean(this.state), (el) => el.child(this.sendButton(t)));
   }
@@ -936,7 +1006,7 @@ export class LocalReview extends DiffReview {
       .when(Boolean(file.from && file.from !== file.path), (el) => el.child(div().text_color(t.dim).text_size(11.5).truncate().child(`from ${file.from}`)))
       .child(this.textButton("wr-viewed", this.isViewed(file) ? "Viewed" : "Mark viewed", this.isViewed(file) ? "check" : null, (_e, cx) => this.toggleViewed(file, cx)))
       .when(confirm, (el) => el.child(this.textButton("wr-revert-no", "Cancel", null, (_e, cx) => { this.confirmRevert = null; this.redraw(cx); })))
-      .child(this.textButton("wr-revert", confirm ? `Revert to ${base}?` : "↶ Revert file", null, (_e, cx) => this.revert(file, cx))
+      .child(this.textButton("wr-revert", confirm ? `Revert to ${base}?` : "Revert file", "undo", (_e, cx) => this.revert(file, cx))
         .when(confirm, (el) => el.text_color(t.ansi1)))
       .when(file.type !== "DELETE", (el) => el.child(this.textButton("wr-open", "Open", "ext", () => this.openFile(file.path))));
   }
@@ -1015,7 +1085,31 @@ export class LocalReview extends DiffReview {
       .bg(t.surface).border_1().border_color(border);
   }
 
+  askCard(t, c) {
+    const resolved = c.status === "resolved", focused = this.focusThread === c.id, field = this.followUps.get(c.id), busy = c.ai.some((q) => q.state === "asking");
+    const link = (id, label, onClick) => this.textButton(`wr-${id}-${c.id}`, label, null, onClick);
+    return this.cardFrame(t, `wr-card-${c.id}`, focused ? t.accent : t.input).when(resolved && !focused, (el) => el.opacity(0.7))
+      .child(h_flex().px(12).pt(10).gap(6).items_center()
+        .child(svg(icon("sparkles")).size(13).text_color(t.accent))
+        .child(div().font_semibold().child("Ask"))
+        .child(div().text_size(11).text_color(t.dim).truncate().child(c.ai.at(-1)?.who ?? this.asker?.summary() ?? ""))
+        .child(div().flex_1())
+        .child(link("tofix", "Make it a fix", (_e, cx) => this.turnIntoFix(c, cx)))
+        .child(link("resolve", resolved ? "Reopen" : "Resolve", (_e, cx) => this.change(c, { status: resolved ? "asked" : "resolved" }, cx)))
+        .child(link("del", "Delete", (_e, cx) => { this.followUps.get(c.id)?.release(); this.followUps.delete(c.id); this.remove(c, cx); })))
+      .child(v_flex().px(12).py(8).gap(10).children(c.ai.map((q) => v_flex().gap(5)
+        .child(div().whitespace_normal().font_medium().child(q.question))
+        .child(q.state === "asking" ? h_flex().gap(6).items_center().text_color(t.dim).child(svg(icon("sparkles")).size(12).loop("opacity", { from: 0.3, to: 1, period: 1200 })).child("Thinking…")
+          : q.error ? div().p(8).rounded(8).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1).child(q.error)
+          : TextView.markdown(`wr-ans-${q.id}`, q.answer ?? "").selectable(true)))))
+      .when(!resolved, (el) => el.child(div().id(`wr-follow-${c.id}`).mx(10).mb(10).px(8).py(6).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
+        .when(busy, (x) => x.opacity(0.6))
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.followUpField(c, cx); })
+        .child(field ? Textarea.new(field).w_full().text_size(12.5).text_color(t.foreground) : div().text_size(12.5).text_color(t.dim).child("Ask a follow-up…"))));
+  }
+
   commentCard(t, c) {
+    if (c.ai) return this.askCard(t, c);
     const draft = c.status === "draft", sent = c.status === "sent", resolved = c.status === "resolved";
     const fate = sent ? this.fates.get(c.id) : null;
     const focused = this.focusThread === c.id;
@@ -1078,7 +1172,7 @@ export class LocalReview extends DiffReview {
     return this.cardFrame(t, `wr-sug-${s.id}`, `${t.accent}66`)
       .child(v_flex().px(12).py(10).gap(6)
         .child(h_flex().gap(6).items_center()
-          .child(div().font_semibold().text_color(t.muted).child("✦ AI"))
+          .child(h_flex().gap(5).items_center().font_semibold().text_color(t.muted).child(svg(icon("sparkles")).size(13)).child("AI"))
           .child(this.tag(t, s.severity, t[SEVERITY[s.severity]] ?? t.muted))
           .child(this.tag(t, s.kind === "ask" ? "ask" : "fix", t.muted))
           .child(div().flex_1())
@@ -1098,22 +1192,23 @@ export class LocalReview extends DiffReview {
         .child(Textarea.new(c.state).w_full().text_size(12.5).text_color(t.foreground)))
       .child(h_flex().px(10).pb(10).gap(6).items_center()
         .child(h_flex().p(2).rounded(7).bg(t.background).child(kindSeg("fix", "Fix")).child(kindSeg("ask", "Ask")))
-        .child(div().text_size(11.5).text_color(t.dim).child(c.kind === "ask" ? `${where} · the agent answers, code stays` : where))
+        .child(div().text_size(11.5).text_color(t.dim).child(c.kind === "ask" ? `${where} · answered right here by the AI reviewer, code stays` : where))
         .child(div().flex_1())
         .child(this.textButton("wr-composer-cancel", "Cancel", null, (_e, cx) => this.closeComposer(cx)))
-        .child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() }))
-        .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true })));
+        .when(c.kind === "ask", (el) => el.child(this.textButton("wr-composer-ask", "Ask", "sparkles", (_e, cx) => this.submitComposer(false, cx), { strong: true })))
+        .when(c.kind !== "ask", (el) => el.child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() }))
+          .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true }))));
   }
 
   sidePanel(t) {
     const list = (this.state?.comments ?? []).filter((c) => c.status !== "resolved");
     const resolved = (this.state?.comments ?? []).length - list.length;
-    const order = { draft: 0, sent: 1 };
+    const order = { draft: 0, asked: 1, sent: 1 };
     const items = [h_flex().px(4).pb(8).items_center().child(div().flex_1().font_semibold().child("Comments"))
       .child(this.textButton("wr-side-general", "General", "comment", (_e, cx) => { this.selected = GENERAL; this.openComposer("general", null, cx); }))];
     for (const c of [...list].sort((a, b) => order[a.status] - order[b.status] || a.created - b.created)) {
       const fate = c.status === "sent" ? this.fates.get(c.id) : null;
-      const status = c.status === "draft" ? "draft" : `sent${c.reply ? ` · agent: ${c.reply.verdict}` : fate ? ` · ${fate.changed ? "changed since" : "unchanged"}` : ""}`;
+      const status = c.ai ? (c.ai.some((q) => q.state === "asking") ? "thinking…" : "answered") : c.status === "draft" ? "draft" : `sent${c.reply ? ` · agent: ${c.reply.verdict}` : fate ? ` · ${fate.changed ? "changed since" : "unchanged"}` : ""}`;
       const line = this.lineOf(c);
       items.push(v_flex().id(`wr-side-${c.id}`).p(8).mb(6).gap(3).rounded(7).border_1().border_color(t.border).cursor_pointer()
         .when(c.status !== "draft", (el) => el.opacity(0.75)).hover((s) => s.bg(t.hover))
@@ -1169,7 +1264,7 @@ export class LocalReview extends DiffReview {
   }
 
   agentMenuView(t) {
-    return v_flex().id("wr-agent-menu").on_scroll_wheel((_e, cx) => cx.stop_propagation()).absolute().top(72).right(12).w(300).p(5).rounded(9).bg(t.popover).border_1().border_color(t.input).shadow_lg()
+    return v_flex().id("wr-agent-menu").on_scroll_wheel((_e, cx) => cx.stop_propagation()).mt(4).w(300).p(5).rounded(9).bg(t.popover).border_1().border_color(t.input).shadow_lg()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .children(this.agentList().map((a, i) => h_flex().id(`wr-agent-${i}`).h(30).px(8).gap(8).items_center().rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agentPick = a.address; this.agentMenu = false; this.redraw(cx); })
