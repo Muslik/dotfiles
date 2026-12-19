@@ -403,10 +403,17 @@ def patch_layout(layout):
     dock = {"id": "agents-dock", "type": "column", "hidden": True, "size": {"px": 340}, "min": 280, "max": 900,
             "padding": panel.get("padding", [1, 0]),
             "children": [{"id": "side-agents", "type": "block", "content": {"mod": "agent-history", "props": {}}}]}
-    sheet["children"].insert(sheet["children"].index(panel) + 1, dock)
+    # The terminals and the tab's panel are one row beside it: the border between the panel and Agents then
+    # resizes Agents (the only px node on that border) and the terminals give way, instead of the panel growing
+    # to the left while the border stays.
+    at = sheet["children"].index(panel)
+    work = {"id": "sheet-work", "type": "row", "divider": json.loads(json.dumps(sheet.get("divider"))), "children": sheet["children"][:at + 1]}
+    sheet["children"] = [work, dock, *sheet["children"][at + 1:]]
     for choice in (layout.get("options", {}).get("pane_gaps", {}).get("set") or {}).values():
         if "panel" in choice:
             choice["agents-dock"] = json.loads(json.dumps(choice["panel"]))
+        if "sheet" in choice:
+            choice["sheet-work"] = {k: v for k, v in choice["sheet"].items() if k in ("gap", "divider")}
     # Headless helpers: always shown, so they start with the window, not when something is first opened.
     helpers = [helper("pr-poller", "bitbucket-pr", {"headless": True}), helper("prefix-launcher", "prefix-keys", {"launcher": True}),
                helper("contexts", "contexts", {"headless": True}), helper("panels", "panels", {"headless": True}),
