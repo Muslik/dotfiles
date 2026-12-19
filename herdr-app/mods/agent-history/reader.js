@@ -7,8 +7,6 @@ import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
 import { openNote, addNote, DRAFTS } from "./note.js";
 
-export { DRAFTS };
-
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
 // pictures, the annotation toolbar, notes on what you select (a comment or "remove this"), a general comment, then
 // Approve or Request changes. In the Agents panel it is one column; ⤢ opens the same review in a window with the
