@@ -1,4 +1,4 @@
-import { appHome, exec, terminals } from "herdr";
+import { appHome, exec, terminals, home } from "herdr";
 import * as fs from "fs/promises";
 
 // The one bridge to Plannotator: pending(), document(id), decide(id, decision, feedback), history().
@@ -124,6 +124,34 @@ async function settle(r) {
   if (r.terminal && local(r.terminal) && terminals().find((t) => t.address === r.terminal)?.labels?.[LABEL] === r.id) await unlabel(r.terminal);
 }
 
-export async function history() {
-  return [];
+const ARCHIVE = () => `${home()}/.plannotator/feedback`;
+const titleOfDecision = (d) => {
+  const t = d.target ?? {}, name = (p) => String(p ?? "").split("/").filter(Boolean).at(-1) ?? "";
+  if (d.surface === "plan") return t.slug ?? "Plan";
+  if (d.surface === "review") return t.review?.gitRef ?? "Code review";
+  if (d.surface === "annotate-last") return "Last message";
+  if (t.documents?.length) return `${name(t.documents[0].path)}${t.documents.length > 1 ? ` +${t.documents.length - 1}` : ""}`;
+  return name(t.filePath) || d.surface;
+};
+
+// The newest decisions Plannotator archived, from any client (browser or Herdr), newest first:
+// { id, at, project, surface, decision, title, notes, record, document }. record and document are files to read.
+export async function history(limit = 30) {
+  const projects = await fs.readdir(ARCHIVE()).catch(() => []);
+  const all = [];
+  await Promise.all(projects.map(async (project) => {
+    const dir = `${ARCHIVE()}/${project}`, text = await fs.readFile(`${dir}/index.jsonl`, "utf8").catch(() => "");
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const d = JSON.parse(line), at = Date.parse(d.ts);
+        if (Number.isNaN(at)) continue;
+        all.push({ id: `${project}@${d.ts}`, at, project: d.project ?? project, surface: d.surface, decision: d.decision, title: titleOfDecision(d),
+          notes: d.counts?.annotations ?? 0, feedback: typeof d.feedback === "string" ? d.feedback : null,
+          record: d.recordFile ? `${dir}/${d.recordFile}` : null,
+          document: d.target?.planVersionFile ?? (d.target?.filePath?.startsWith("/") ? d.target.filePath : null) ?? d.target?.documents?.[0]?.path ?? null });
+      } catch { /* a line being written */ }
+    }
+  }));
+  return all.sort((a, b) => b.at - a.at).slice(0, limit);
 }

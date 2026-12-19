@@ -4,6 +4,7 @@ import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify,
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { Reader } from "./reader.js";
+import { Decided } from "./decided.js";
 import { programIcon, segments, mono } from "./widgets.js";
 import { openInbox, openSide, waiting } from "./panels.js";
 
@@ -168,6 +169,7 @@ export class InboxPanel {
   constructor() {
     this.selected = null;
     this.reader = null;
+    this.decided = new Decided();
   }
 
   open(it, cx) {
@@ -224,11 +226,14 @@ export class InboxPanel {
   render(t, cx, items) {
     this.follow(cx, items);
     if (this.reader) return this.reader.render(t, cx);
+    if (this.decided.open) return this.decided.view(t);
+    this.decided.refresh(cx, items.filter((i) => i.kind === "review").map((i) => i.id).join(","));
     return div().size_full().relative().child(v_flex().id("ib-list").absolute().inset_0().overflow_y_scroll().py(6).gap(2)
       .when(items.length > 0, (el) => el.children(items.map((it) => this.row(t, it))))
-      .when(!items.length, (el) => el.child(v_flex().pt(40).px(16).gap(4).items_center().text_size(12.5).text_color(t.dim)
+      .when(!items.length, (el) => el.child(v_flex().flex_shrink_0().pt(40).pb(20).px(16).gap(4).items_center().text_size(12.5).text_color(t.dim)
         .child(div().text_color(t.muted).child("Nothing is waiting."))
-        .child(div().whitespace_normal().text_center().child("Сюда приходят ревью Plannotator и агенты, которым нужны вы.")))));
+        .child(div().whitespace_normal().text_center().child("Plannotator reviews and agents that need you show up here."))))
+      .children(this.decided.section(t)));
   }
 }
 
