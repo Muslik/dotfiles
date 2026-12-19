@@ -6,15 +6,16 @@ import { addQuestion } from "./ai.js";
 import { attachment } from "./images.js";
 
 // The popups of the review reader, as in Plannotator. The reader puts what they are about in shared "reader.ask" and
-// opens one there. Comment: a field, Ask AI (sends the field as a question to the AI tab) and Save. Markup: a small
-// menu first (Comment, Delete, Label, Copy). Label: Plannotator's quick labels. Global: the same field for the whole
+// opens one there. Comment: a field, Ask AI (sends the field as a question to the AI tab) and Save. Markup: Plannotator's
+// icon bar first (Copy | Delete, Comment, Label, 👍 Looks good | Close). Label: Plannotator's quick labels. Global: the same field for the whole
 // document, then Add (or the decision it was opened for). Decide: the decision button's menu. Attach: pictures, for
 // the whole review (shared "inbox.attachments") or for the comment being written (it reopens with them). Notes are saved straight
 // into the review's drafts (shared "inbox.drafts"); what the reader must do is shared "reader.cmd".
 
 export const ASK = "reader.ask", DRAFTS = "inbox.drafts", CMD = "reader.cmd", SIDE = "reader.side";
 const ICONS = "mods/agent-history/icons";
-const SIZE = { comment: [440, 240], global: [460, 240], markup: [384, 52], label: [300, 404], decide: [340, 0], attach: [360, 290] };
+const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
+const SIZE = { comment: [440, 240], global: [460, 240], markup: [264, 44], label: [300, 404], decide: [340, 0], attach: [360, 290] };
 export const ATTACHED = "inbox.attachments";
 
 // Plannotator's quick labels: the person's own from ~/.plannotator/config.json, else its defaults.
@@ -147,11 +148,22 @@ export class NotePopup {
       if (it.note) openNote({ review: a.review, then: it.action }, a.at, "global");
       else command(a.review, it.action);
     }, { sub: it.sub, color: it.color ? t[it.color] ?? it.color : null })));
-    if (a.mode === "markup") return shell.child(h_flex().p(4).gap(2).items_center()
-      .child(this.item(t, "nt-comment", "comment", "Comment", () => this.switchTo("comment")))
-      .child(this.item(t, "nt-delete", "redline", "Delete", () => { addNote(a.review, this.note({ type: "DELETION" })); this.done(); }))
-      .child(this.item(t, "nt-label", "label", "Label", () => this.switchTo("label")))
-      .child(this.item(t, "nt-copy", "copy", "Copy", () => { exec("sh", ["-c", "printf %s \"$1\" | pbcopy", "sh", a.text]).catch(() => null); this.done(); })));
+    if (a.mode === "markup") {
+      const icon = (id, name, tip, color, onClick) => h_flex().id(id).w(32).h(32).flex_none().justify_center().items_center().rounded(7).cursor_pointer()
+        .text_color(color).hover((s) => s.bg(t.hover)).tooltip(tip).on_click(onClick).child(svg(`${ICONS}/${name}.svg`).size(16));
+      const bar = () => div().w(1).h(20).mx(3).bg(t.border);
+      return shell.child(h_flex().p(4).gap(2).items_center()
+        .child(icon("nt-copy", "copy", "Copy", t.muted, () => { exec("sh", ["-c", "printf %s \"$1\" | pbcopy", "sh", a.text]).catch(() => null); this.done(); }))
+        .child(bar())
+        .child(icon("nt-delete", "trash", "Delete", t.ansi1 ?? t.blocked, () => { addNote(a.review, this.note({ type: "DELETION" })); this.done(); }))
+        .child(icon("nt-comment", "comment", "Comment", t.ansi3 ?? t.blocked, () => this.switchTo("comment")))
+        .child(icon("nt-label", "label", "Label", t.ansi3 ?? t.blocked, () => this.switchTo("label")))
+        .child(h_flex().id("nt-good").w(32).h(32).flex_none().justify_center().items_center().rounded(7).cursor_pointer().text_size(16)
+          .bg(tint(t.done, "22")).hover((s) => s.bg(tint(t.done, "40"))).tooltip("Looks good")
+          .on_click(() => { addNote(a.review, this.note({ type: "COMMENT", text: "👍 Looks good", isQuickLabel: true })); this.done(); }).child("👍"))
+        .child(bar())
+        .child(icon("nt-x", "close", "Close", t.muted, () => this.done())));
+    }
     if (a.mode === "label") return shell.p(4).gap(1).id("nt-labels").overflow_y_scroll()
       .children((this.labels ?? []).map((l, i) => this.item(t, `nt-l-${i}`, null, `${l.emoji}  ${l.text}`, () => {
         addNote(a.review, this.note({ type: "COMMENT", text: `${l.emoji} ${l.text}`, isQuickLabel: true, ...(l.tip ? { quickLabelTip: l.tip } : {}) }));

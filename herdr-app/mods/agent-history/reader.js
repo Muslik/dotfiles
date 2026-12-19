@@ -377,6 +377,7 @@ export class Reader {
         .child(pick("rd-m-comment", "comment", "Comment right away", "mode", "comment", "Comment"))
         .child(pick("rd-m-redline", "redline", "Redline: mark for removal", "mode", "redline", "Redline"))
         .child(pick("rd-m-label", "label", "Quick label", "mode", "label", "Label")))
+      .when(this.previous != null && this.docWidth >= 560, (el) => el.child(this.sinceLast(t)))
       .child(div().flex_1())
       .when(Boolean(this.questions?.length) && this.docWidth >= 480, (el) => el.child(this.progress(t)))
       .child(h_flex().flex_none().gap(2)
@@ -460,6 +461,15 @@ export class Reader {
       }))))
       .when(q.kind === "text", (el) => el.child(field(`a-${q.key}`, a.text, "Your answer…", make(`a-${q.key}`, a.text, "Your answer…", (v) => this.setAnswer(q.key, { text: v })))))
       .child(field(`n-${q.key}`, a.note, "Comment on the answer (optional)…", make(`n-${q.key}`, a.note, "Comment on the answer (optional)…", (v) => this.setAnswer(q.key, { note: v }))));
+  }
+
+  // "+18 / −4 since last review", in the toolbar when there is an earlier version; a click shows the changes.
+  sinceLast(t) {
+    const d = memoDiff(this.previous, this.doc.original), add = d.filter((x) => x.kind === "add").length, del = d.filter((x) => x.kind === "del").length;
+    return h_flex().id("rd-since").flex_none().h(22).px(7).gap(4).items_center().rounded(6).cursor_pointer().bg(t.surface).text_size(11.5)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.changes = this.changes === "version" ? false : "version"; cx.notify(); })
+      .child(div().text_color(t.done).child(`+${add}`)).child(div().text_color(t.dim).child("/")).child(div().text_color(t.ansi1 ?? t.blocked).child(`−${del}`))
+      .child(div().text_color(t.dim).child("since last review"));
   }
 
   // "2/3 answered", in the toolbar of a document with questions.
