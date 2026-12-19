@@ -419,10 +419,13 @@ def patch_layout(layout):
     helpers = [helper("pr-poller", "bitbucket-pr", {"headless": True}), helper("prefix-launcher", "prefix-keys", {"launcher": True}),
                helper("contexts", "contexts", {"headless": True}), helper("panels", "panels", {"headless": True}),
                helper("inbox-watch", "agent-history", {"watch": True})]
-    ids = {h["id"] for h in helpers} | {"usage", "workbench-watch"}
+    ids = {h["id"] for h in helpers} | {"usage", "workbench-watch", "ports", "settings"}
     bottom["size"] = {"px": 26}
     helpers.append(helper("workbench-watch", "workbench", {"watch": True}))
     helpers.insert(0, {"id": "usage", "type": "block", "size": {"weight": 1}, "content": {"mod": "workbench", "props": {"usage": True}}})
+    # Right after usage: the open ports, then the settings gear at the far right.
+    helpers[1:1] = [{"id": "ports", "type": "block", "size": {"px": 44}, "content": {"mod": "ports"}},
+                    {"id": "settings", "type": "block", "size": {"px": 34}, "content": {"mod": "workbench", "props": {"gear": True}}}]
     bottom["children"] = [c for c in bottom.get("children", []) if c.get("id") not in ids] + helpers
     layout.get("options", {}).pop("worktree_tool", None)
     layout["terminal_menu"] = "ctx-menu"
