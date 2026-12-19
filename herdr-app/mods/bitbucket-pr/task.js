@@ -1,7 +1,10 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { settings, setShared, window } from "herdr";
+import { settings, setShared, window, exec, agents, panes, notify } from "herdr";
 import { ui, icon, openMenu } from "./ui.js";
+import { findLinks, linkTitle, contextMessage } from "./links.js";
+import { checkoutOf, inside } from "./worktrees-git.js";
+import { readJson, updateJson } from "./workbench-config.js";
 import { jira, readJiraToken } from "./jira.js";
 import { flagsOf, parseWhy } from "./task-data.js";
 import { openSide } from "./panels.js";
@@ -11,6 +14,12 @@ import { openSide } from "./panels.js";
 
 export const OPEN_TASK = "bitbucket-pr.open-task"; // { key, pr, at }: the board shows this task, opened from that PR
 const SHOWN = ["summary", "status", "issuetype", "assignee", "issuelinks"]; // in the block already
+const TASKS = "tasks.json"; // { tasks: { <key>: { links: [url] } } }: what Jira doesn't know about a task
+const titles = new Map();   // confluence page id -> title, once asked
+
+// Programs that queue a message typed while they work; a blocked one shows a dialog that typing could answer.
+const QUEUES = new Set(["claude-code", "codex"]);
+const takesMessage = (a) => a.status !== "blocked" && (a.status !== "working" || QUEUES.has(a.app));
 
 export const moveItems = (list) => list.map((tr) => ({ id: `move:${tr.id}`, label: tr.to || tr.name,
   hint: tr.required.length ? "in Jira ↗" : tr.to && tr.to !== tr.name ? tr.name : undefined }));
@@ -18,8 +27,11 @@ export const moveItems = (list) => list.map((tr) => ({ id: `move:${tr.id}`, labe
 export class TaskBlock {
   // config()/save(): the panel's settings; current(): the task's key on screen or null; pr(): the PR's number; editing(): the settings are open;
   // why(key): the text saying why it was sent back, null when there is no script for it.
-  constructor(cx, { config, save, current, pr, editing, why, ago, changed }) {
-    Object.assign(this, { config, save, current, pr, editing, why, ago, changed });
+  // place(): { cwd, on, branch } of the terminal the panel is about.
+  constructor(cx, { config, save, current, pr, editing, why, ago, changed, place }) {
+    Object.assign(this, { config, save, current, pr, editing, why, ago, changed, place });
+    this.linkInput = InputState.new({ placeholder: "Paste a Confluence, Figma or Loop link" });
+    this.linkInput.on("submit", (_e, cx) => this.addLink(cx));
     this.entries = new Map(); // key -> { key, data, error, at, loading, returned, askedWhy, moveError, open, moves, busy }
     this.all = null;          // every field of this Jira, for the settings
     this.search = InputState.new({ placeholder: "Add a field: type its name" });
@@ -60,6 +72,7 @@ export class TaskBlock {
       try {
         e.data = await (await this.api()).task(e.key, this.fields().map((f) => f.id));
         e.error = null;
+        await this.loadLinks(e, cx);
       } catch (err) {
         e.error = this.describe(err);
       }
@@ -130,6 +143,114 @@ export class TaskBlock {
     });
   }
 
+  // Links from the task's Jira text, the checkout's notes (.ai/workspace/<KEY>/*.md) and those added by hand.
+  async loadLinks(e, cx) {
+    const where = this.place(), out = where?.on ? null : await checkoutOf(where?.cwd ?? "").catch(() => null);
+    e.root = out?.root ?? null;
+    e.branch = out?.branch ?? where?.branch ?? null;
+    const notes = e.root ? await exec("sh", ["-c", 'cat .ai/workspace/"$1"/*.md 2>/dev/null; true', "sh", e.key], { cwd: e.root }).then((r) => r.stdout).catch(() => "") : "";
+    const hand = (await readJson(TASKS)).data.tasks?.[e.key]?.links ?? [];
+    e.links = findLinks([...e.data.texts.map((text) => ({ text, from: "jira" })), { text: notes, from: "notes" }, { text: hand.join(" "), from: "hand" }]);
+    for (const l of e.links) if (l.kind === "confluence" && !l.title && titles.has(l.id)) l.title = titles.get(l.id);
+    const ask = e.links.filter((l) => l.kind === "confluence" && !titles.has(l.id) && /^\d+$/.test(l.id));
+    if (ask.length) cx.spawn(async (cx) => {
+      for (const l of ask) {
+        const r = await exec("confluence", ["get", "--json", l.id], { timeout: 20000 }).catch(() => null);
+        let title = null;
+        try { title = r?.code === 0 ? JSON.parse(r.stdout).title ?? null : null; } catch { title = null; }
+        titles.set(l.id, title);
+        if (title) l.title = title;
+      }
+      this.changed(cx);
+    });
+  }
+
+  addLink(cx) {
+    const key = this.adding, text = this.linkInput.value().trim();
+    if (!key || !text) { this.adding = null; this.changed(cx); return; }
+    if (!findLinks([{ text, from: "hand" }]).length) { this.linkError = "Not a Confluence, Figma or Loop link"; this.changed(cx); return; }
+    cx.spawn(async (cx) => {
+      try {
+        await updateJson(TASKS, (d) => {
+          const t = ((d.tasks ??= {})[key] ??= {});
+          t.links = [...new Set([...(t.links ?? []), text])];
+          return d;
+        });
+        this.adding = null;
+        this.linkError = null;
+        this.linkInput.set_value("");
+        const e = this.entries.get(key);
+        if (e) e.at = 0;
+      } catch (err) {
+        this.linkError = String(err?.message ?? err);
+      }
+      this.changed(cx);
+    });
+  }
+
+  // The whole task in one message to the agent working in its checkout; without one it goes to the clipboard.
+  giveContext(e, cx) {
+    const d = e.data, text = contextMessage({ key: d.key, url: this.url(d.key), summary: d.summary, status: d.status, type: d.type, branch: e.branch, links: e.links ?? [] });
+    const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
+    const agent = e.root && agents().filter((a) => inside(cwd.get(a.pane), e.root)).sort((a, b) => Number(b.focused) - Number(a.focused))[0];
+    if (!agent || !takesMessage(agent)) {
+      cx.write_to_clipboard(text);
+      notify({ title: "Copied the task’s context", body: agent ? "The agent here is waiting for an answer: paste it yourself" : "No agent works in this checkout" });
+      return;
+    }
+    cx.spawn(async () => {
+      const r = await exec("hc", ["send", agent.address, text], { timeout: 60000 }).catch((err) => ({ code: 1, stderr: String(err?.message ?? err) }));
+      notify(r.code === 0 ? { title: `Sent ${d.key} to the agent`, body: `${(e.links ?? []).length} links` } : { title: "Couldn’t send to the agent", body: (r.stderr || r.stdout || "").trim(), level: "error" });
+    });
+  }
+
+  // DOCS: the task's pages, a row each; frames of one Figma file folded into one row.
+  docsRows(t, key) {
+    const e = this.entries.get(key), k = ui(t, settings().font ?? "JetBrains Mono"), stop = (_e, cx) => cx.stop_propagation();
+    if (!e?.data) return [];
+    this.openDocs ??= new Set();
+    const from = (l) => ({ jira: `from ${key}`, notes: "from notes", hand: "added" }[l.from] ?? l.from);
+    const kind = { confluence: "Confluence", figma: "Figma", loop: "Loop" };
+    const glyph = { confluence: "details", figma: "figma", loop: "comment" };
+    const row = (id, l, title, sub, { indent = false, onClick } = {}) => h_flex().id(id).min_h(34).px(8).mx(-8).gap(10).items_center().rounded(7).cursor_pointer()
+      .when(indent, (el) => el.pl(36)).hover((s) => s.bg(t.hover))
+      .on_click(onClick ?? ((ev, cx) => ev?.modifiers?.platform ? cx.write_to_clipboard(l.url) : cx.open_url(l.url)))
+      .child(indent ? div().w(0) : svg(icon(glyph[l.kind])).size(14).flex_none().text_color(t.muted))
+      .child(v_flex().flex_1().min_w(0).child(div().truncate().child(title)).when(Boolean(sub), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(sub))))
+      .when(Boolean(l?.url) && !onClick, (el) => el.child(k.iconButton(`${id}-copy`, "copy", "Copy link", (_ev, cx) => { cx.stop_propagation(); cx.write_to_clipboard(l.url); })));
+    const rows = [], files = new Map();
+    for (const l of e.links ?? []) {
+      if (l.kind !== "figma") continue;
+      const file = l.id.split("#")[0];
+      files.set(file, [...(files.get(file) ?? []), l]);
+    }
+    const done = new Set();
+    for (const l of e.links ?? []) {
+      if (l.kind !== "figma") { rows.push(row(`pt-doc-${l.kind}-${l.id}`, l, linkTitle(l), `${kind[l.kind]} · ${from(l)}`)); continue; }
+      const file = l.id.split("#")[0], frames = files.get(file);
+      if (done.has(file)) continue;
+      done.add(file);
+      if (frames.length === 1) { rows.push(row(`pt-doc-f-${l.id}`, l, `Figma · ${linkTitle(l)}`, from(l))); continue; }
+      const open = this.openDocs.has(file);
+      rows.push(row(`pt-doc-f-${file}`, l, h_flex().gap(6).items_center().child(`Figma · ${l.title ?? "file"}`).child(div().text_size(11).text_color(t.dim).child(`${frames.length} frames`))
+        .child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim)), [...new Set(frames.map(from))].join(", "),
+        { onClick: (_ev, cx) => { if (open) this.openDocs.delete(file); else this.openDocs.add(file); this.changed(cx); } }));
+      if (open) for (const f of frames) rows.push(row(`pt-doc-ff-${f.id}`, f, `frame ${f.node ?? "—"}`, null, { indent: true }));
+    }
+    if (!rows.length) rows.push(div().py(4).text_color(t.dim).child("No Confluence, Figma or Loop links in the task"));
+    if (this.adding === key) {
+      rows.push(h_flex().id("pt-link-input").mt(6).h(30).px(10).gap(8).items_center().rounded(7).bg(t.raised).border_1().border_color(t.input).cursor_text()
+        .on_mouse_down("left", stop).on_click(stop)
+        .child(Input.new(this.linkInput).h_full().flex_1().text_color(t.foreground))
+        .child(k.iconButton("pt-link-cancel", "x", "Cancel", (_ev, cx) => { this.adding = null; this.linkError = null; this.changed(cx); })));
+      if (this.linkError) rows.push(div().mt(4).text_size(11.5).text_color(t.ansi1).child(this.linkError));
+    } else {
+      rows.push(div().id("pt-link-add").mt(2).py(4).self_start().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+        .on_click((_ev, cx) => { this.adding = key; this.linkError = null; this.linkInput.focus(); this.changed(cx); }).child("+ Add a link"));
+    }
+    return rows;
+  }
+
   url(key) { return `${this.config().jira.replace(/\/+$/, "")}/browse/${key}`; }
 
   openCard(key) {
@@ -155,6 +276,7 @@ export class TaskBlock {
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().when(folded && flags.length > 0, (el) => el
         .child(k.dot(tones[flags[0]?.tone])).child(div().min_w(0).truncate().text_size(12).text_color(tones[flags[0]?.tone]).child(flags[0]?.text ?? ""))
         .when(flags.length > 1, (x) => x.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`+${flags.length - 1}`)))))
+      .child(k.iconButton("pt-context", "agent", "Give the task’s context to the agent", (_e, cx) => { cx.stop_propagation(); this.giveContext(e, cx); }))
       .child(status).child(k.iconButton("pt-jira", "ext", `Open ${d.key} in Jira`, (_e, cx) => { cx.stop_propagation(); cx.open_url(this.url(d.key)); }));
     const note = (tone, body) => v_flex().mt(8).px(10).py(8).gap(2).rounded(8).bg(`${tones[tone]}17`).border_1().border_color(`${tones[tone]}47`).line_height("17px").children(body);
     const fact = (label, value) => h_flex().min_h(26).gap(10).items_start().py(4).child(div().w(132).flex_none().truncate().tooltip(label).text_color(t.muted).child(label)).child(div().flex_1().min_w(0).child(value));

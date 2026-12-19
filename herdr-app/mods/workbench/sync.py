@@ -62,8 +62,8 @@ CLONES = [
                 '    const place = placeOf(space), changed = place.n;\n'
                 '    // Agents: reviews and agents waiting for the person, with a dot when there are any.\n'
                 '    const inbox = waiting(), urgent = inbox.length > 0;\n'
-                '    // The buttons, as chosen in Workbench > Panels, with what each needs: Changes a repository here, Tasks and PR a Work space.\n'
-                '    const prLabel = prSummary?.id ? ` #${prSummary.id}${prSummary.open ? ` · ${prSummary.open}` : ""}${prSummary.drafts ? ` · ✎${prSummary.drafts}` : ""}` : "";\n'
+                '    // The buttons, as chosen in Workbench > Panels, with what each needs: Changes a repository here, Tasks and Task a Work space.\n'
+                '    const prLabel = "";\n'
                 '    const can = { changes: place.repo && !space?.machine, tasks: workSpace, pr: workSpace && (prSummary?.bb || prSummary?.id) };\n'
                 '    // The open panel always has its button, so it can be closed wherever you go with it.\n'
                 '    const open = sideShown(), closer = open ? 28 : 0;\n'
@@ -78,7 +78,7 @@ CLONES = [
             ),
             (
                 'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
-                'const iconWidths = buttons.length * 32 + (prLabel ? 13 : 0) + (urgent ? 13 : 0) + 28 + closer;',
+                'const iconWidths = buttons.length * 32 + (prSummary?.id ? 13 : 0) + (urgent ? 13 : 0) + 28 + closer;',
             ),
             ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
             ('  syncPanel(space, panel, body, enabled, cx) {',

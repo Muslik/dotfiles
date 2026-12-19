@@ -66,11 +66,12 @@ export function jira(server, token) {
 
     // One task for the PR panel: what every Jira has, and the chosen fields by id.
     async task(key, ids) {
-      const fields = ["summary", "status", "issuetype", "assignee", "issuelinks", ...ids].join(",");
+      const fields = ["summary", "status", "issuetype", "assignee", "issuelinks", "description", "comment", ...ids].join(",");
       const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`), x = i.fields ?? {};
       return {
         key: i.key, summary: x.summary ?? "", status: x.status?.name ?? "", type: x.issuetype?.name ?? "", assignee: x.assignee?.displayName ?? null,
         blockers: blockersOf(x.issuelinks),
+        texts: [x.description, ...(x.comment?.comments ?? []).map((c) => c.body)].filter(Boolean),
         values: Object.fromEntries(ids.map((id) => [id, { text: valueText(x[id]), html: typeof i.renderedFields?.[id] === "string" ? i.renderedFields[id] : null }])),
       };
     },

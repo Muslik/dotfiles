@@ -11,7 +11,7 @@ export const PANELS = [
   { id: "git", name: "Git", icon: "mods/workspace-chrome/git-branch.svg", block: "side-git" },
   { id: "tasks", name: "Tasks", icon: "mods/bitbucket-pr/icons/list.svg", block: "side-tasks" },
   { id: "agents", name: "Agents", icon: "mods/workspace-chrome/clock.svg", block: "agents-dock", global: true },
-  { id: "pr", name: "PR", icon: "mods/bitbucket-pr/icons/pr.svg", block: "pr" },
+  { id: "pr", name: "Task", icon: "mods/bitbucket-pr/icons/task.svg", block: "pr" },
 ];
 
 // What the Workbench saved, published by its headless copy: { panels, prefix, keys, commands }.
