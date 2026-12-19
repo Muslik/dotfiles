@@ -4,11 +4,12 @@ import { HistoryPanel } from "./history.js";
 import { Handoff, Rename, menuView, owners } from "./dialogs.js";
 import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS } from "./inbox.js";
 import { Reader } from "./reader.js";
+import { NotePopup } from "./note.js";
 
 // The Agents panel: past and running agent sessions (Claude Code, Codex, OpenCode, Cursor) and the Inbox of what waits
 // for you. Props: none, the panel · { watch: true } the headless Inbox keeper (inbox.js) ·
 // { view: "menu" | "rename" | "handoff", owner } what it opens; those reach the panel through owners ·
-// { view: "reader", id } a Plannotator review in its own window (reader.js).
+// { view: "reader", id } a Plannotator review in its own window (reader.js) · { view: "note" } its note popup (note.js).
 export default class AgentHistory extends View {
   init(_props, cx) {
     const p = props() ?? {}, owner = owners.get(p.owner);
@@ -16,6 +17,7 @@ export default class AgentHistory extends View {
     if (p.watch) this.watch = new InboxWatch(cx);
     else if (p.view === "handoff") this.dialog = owner && new Handoff(cx, owner, p.session);
     else if (p.view === "rename") this.dialog = owner && new Rename(cx, owner, p.session);
+    else if (p.view === "note") this.note = new NotePopup(cx);
     else if (p.view === "reader") {
       const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id), done = () => closeOverlay(props()?.overlay);
       if (item) this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
@@ -24,13 +26,14 @@ export default class AgentHistory extends View {
     else if (!p.view) { this.panel = new HistoryPanel(cx); this.inbox = new InboxPanel(); }
   }
 
-  close() { this.panel?.close(); this.inbox?.close(); this.reader?.release(); this.watch?.close(); }
+  close() { this.note?.close(); this.panel?.close(); this.inbox?.close(); this.reader?.release(); this.watch?.close(); }
 
   render(cx) {
     const t = theme(), p = props() ?? {};
     if (this.watch) return div();
     if (this.panel) return agentsPanel(t, cx, this.panel, this.inbox);
     if (this.reader) return this.reader.render(t, cx);
+    if (this.note) return this.note.render(t, cx);
     if (this.gone) return div().id("rd-gone").size_full().p(20).bg(t.background).text_color(t.dim).text_size(12.5).cursor_pointer()
       .on_click(() => this.gone()).child("This review is closed. Click to close the window.");
     if (this.dialog) return this.dialog.render(t, cx);

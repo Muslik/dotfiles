@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Feedback for a Plannotator review written by Plannotator's own code, so Herdr's Inbox sends exactly what the
 // browser would. Argument: a file holding JSON { markdown, title, subject, annotations: [{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT",
-// text?, originalText?, start?, end? }] } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
+// text?, originalText?, start?, end?, isQuickLabel?, quickLabelTip? }] } with start/end as offsets into markdown. Prints JSON { feedback, annotations }.
 
 const SRC = process.env.PLANNOTATOR_SRC ?? `${process.env.HOME}/.claude/plugins/marketplaces/plannotator`;
 const { parseMarkdownToBlocks, exportAnnotations } = await import(`${SRC}/packages/ui/utils/parser.ts`);
@@ -12,7 +12,8 @@ const blocks = parseMarkdownToBlocks(markdown);
 const lineAt = (offset: number) => markdown.slice(0, offset).split("\n").length;
 
 const annotations = (input.annotations ?? []).map((a: any, n: number) => {
-  const base = { id: `herdr-${n}`, type: a.type, text: a.text ?? "", originalText: a.originalText ?? "", createdA: n + 1 };
+  const base = { id: `herdr-${n}`, type: a.type, text: a.text ?? "", originalText: a.originalText ?? "", createdA: n + 1,
+    ...(a.isQuickLabel ? { isQuickLabel: true, ...(a.quickLabelTip ? { quickLabelTip: a.quickLabelTip } : {}) } : {}) };
   if (a.type === "GLOBAL_COMMENT") return { ...base, blockId: "", startOffset: 0, endOffset: 0 };
   const line = lineAt(a.start ?? 0);
   const block = blocks.filter((b: any) => b.startLine <= line).at(-1) ?? blocks[0];

@@ -173,6 +173,7 @@ function browse(it) {
 
 export class InboxPanel {
   constructor() {
+    this.born = Date.now() - 2000;
     this.selected = null;
     this.reader = null;
     this.decided = new Decided();
@@ -224,7 +225,7 @@ export class InboxPanel {
   // you are writing in stays open; the new one waits in the list (its toast still opens it).
   follow(cx, items) {
     const ask = shared(OPEN);
-    if (!ask?.at || ask.at === this.asked || Date.now() - ask.at > 10000) return;
+    if (!ask?.at || ask.at === this.asked || ask.at < this.born) return;
     this.asked = ask.at;
     if (this.reader && this.reader.item.id !== ask.id && this.reader.writing && !ask.click) return;
     const it = items.find((i) => i.id === ask.id);

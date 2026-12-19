@@ -5,6 +5,9 @@ import { document, decide, exportFeedback } from "./plannotator.js";
 import { blocks } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./widgets.js";
+import { openNote, addNote, DRAFTS } from "./note.js";
+
+export { DRAFTS };
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
 // pictures, the annotation toolbar, notes on what you select (a comment or "remove this"), a general comment, then
@@ -14,7 +17,6 @@ import { mono } from "./widgets.js";
 
 const VERB = { plan: ["Approve", "Request changes"] };
 const MODES = "reader.modes", ICONS = "mods/agent-history/icons", PROSE = "Geist";
-export const DRAFTS = "inbox.drafts";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -50,8 +52,6 @@ export class Reader {
     this.busy = null;
     this.comment = null;
     this.spent = [];
-    this.sel = null;
-    this.noting = null;
     this.changes = false;
     this.images = {};
     this.width = 0;
@@ -67,16 +67,15 @@ export class Reader {
   }
 
   // Text you are typing that switching away would lose.
-  get writing() { return Boolean(this.noting || this.comment?.value().trim()); }
+  get writing() { return Boolean(this.comment?.value().trim()); }
 
   // Gone from the Inbox: decided elsewhere, or the agent stopped waiting.
   get closed() { return !this.busy && !(shared("inbox.items") ?? []).some((x) => x.id === this.item.id); }
 
   release() {
     this.comment?.release();
-    this.noting?.state.release();
     for (const s of this.spent) s.release();
-    this.comment = this.noting = null;
+    this.comment = null;
     this.spent = [];
   }
 
@@ -139,34 +138,13 @@ export class Reader {
     this.comment.focus();
   }
 
-  note(type) {
-    const sel = this.sel;
-    if (!sel?.range) return;
-    if (type === "DELETION") {
-      this.notes = [...this.notes, { type, originalText: sel.text, start: sel.range.start, end: sel.range.end }];
-      this.sel = null;
-      return;
-    }
-    const state = TextareaState.new({ placeholder: "Your comment…  ⌘↵ adds it" });
-    state.set_auto_grow(2, 6);
-    state.on("submit", (_e, cx) => { this.addNote(); cx.notify(); });
-    this.noting?.state.release();
-    this.noting = { sel, state };
-    this.sel = null;
-    state.focus();
-  }
-
-  addNote() {
-    const n = this.noting, text = n?.state.value().trim();
-    if (!text) return;
-    this.notes = [...this.notes, { type: "COMMENT", text, originalText: n.sel.text, start: n.sel.range.start, end: n.sel.range.end }];
-    this.cancelNote();
-  }
-
-  // Released later, not now: this may run inside the text state's own submit.
-  cancelNote() {
-    if (this.noting) this.spent.push(this.noting.state);
-    this.noting = null;
+  // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
+  select(sel, b, cx) {
+    if (!sel?.range || !sel.text.trim()) return;
+    const ask = { review: this.item.id, text: sel.text, range: { start: b.start + sel.range.start, end: b.start + sel.range.end } };
+    const { mode } = this.modes;
+    if (mode === "redline") { addNote(ask.review, { type: "DELETION", originalText: ask.text, start: ask.range.start, end: ask.range.end }); cx.notify(); return; }
+    openNote(ask, sel.position ?? { x: 200, y: 200 }, mode);
   }
 
   send(decision, cx) {
@@ -213,8 +191,8 @@ export class Reader {
   iconButton(t, id, icon, tip, onClick, { active = false, text = null } = {}) {
     return stop(h_flex().id(id).h(30).when(!text, (el) => el.w(30).justify_center()).when(Boolean(text), (el) => el.px(9).gap(6))
       .flex_none().items_center().rounded(7).cursor_pointer().text_size(13)
-      .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.background))
-      .hover((s) => s.bg(active ? t.background : t.hover).text_color(t.foreground))
+      .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(active ? t.selected : t.hover).text_color(t.foreground))
       .tooltip(tip).on_click(onClick)
       .child(svg(`${ICONS}/${icon}.svg`).size(16).flex_none())
       .when(Boolean(text), (el) => el.child(text)));
@@ -222,10 +200,6 @@ export class Reader {
 
   chip(t, text, color) {
     return div().h(20).px(7).flex().flex_none().items_center().rounded(5).bg(t.raised).font_family(mono()).text_size(11).text_color(color ?? t.muted).child(text);
-  }
-
-  quote(t, text) {
-    return div().flex_1().min_w(0).truncate().pl(8).border_l_2().border_color(t.border).text_size(12).text_color(t.muted).child(`“${short(text)}”`);
   }
 
   toolbar(t) {
@@ -259,14 +233,9 @@ export class Reader {
     if (b.kind === "image") return wrap(this.picture(t, b, k));
     const end = b.end;
     let view = TextView.markdown(`rd-md-${this.item.id}-${k}`, b.text).selectable(true)
-      .on_selection_change((sel, cx) => {
-        if (!sel?.range || !sel.text.trim()) return;
-        this.sel = { text: sel.text, range: { start: b.start + sel.range.start, end: b.start + sel.range.end } };
-        cx.notify();
-      });
+      .on_selection_change((sel, cx) => this.select(sel, b, cx));
     const mark = (a, z, color) => { if (z > b.start && a < end) view = view.highlight_range(Math.max(a, b.start) - b.start, Math.min(z, end) - b.start, color); };
     for (const n of this.notes) mark(n.start, n.end, n.type === "DELETION" ? tint(t.ansi1 ?? t.blocked, "40") : tint(t.accent, "40"));
-    if (this.noting) mark(this.noting.sel.range.start, this.noting.sel.range.end, tint(t.accent, "66"));
     return wrap(div().font_family(PROSE).text_size(14.5).line_height(1.6).child(view));
   }
 
@@ -312,30 +281,13 @@ export class Reader {
     }));
   }
 
-  selection(t) {
-    if (this.noting) return v_flex().gap(6)
-      .child(h_flex().child(this.quote(t, this.noting.sel.text)))
-      .child(stop(div().id("rd-note-input").p(8).rounded(8).border_1().border_color(t.accent).bg(t.background).cursor_text()
-        .child(Textarea.new(this.noting.state).w_full().text_size(13).text_color(t.foreground))))
-      .child(h_flex().gap(6).justify_end()
-        .child(this.button(t, "rd-note-cancel", "Cancel", "plain", (_e, cx) => { this.cancelNote(); cx.notify(); }))
-        .child(this.button(t, "rd-note-add", "Add note", "primary", (_e, cx) => { this.addNote(); cx.notify(); })));
-    if (!this.sel) return null;
-    return h_flex().gap(6).items_center()
-      .child(this.quote(t, this.sel.text))
-      .child(this.iconButton(t, "rd-sel-comment", "comment", "Comment", (_e, cx) => { this.note("COMMENT"); cx.notify(); }))
-      .child(this.iconButton(t, "rd-sel-delete", "redline", "Mark for removal", (_e, cx) => { this.note("DELETION"); cx.notify(); }))
-      .child(this.iconButton(t, "rd-sel-x", "close", "Clear", (_e, cx) => { this.sel = null; cx.notify(); }));
-  }
-
   // Notes, the selection's actions, the general comment and the two decisions.
   composer(t, fill) {
-    const it = this.item, notes = this.notes, sel = this.selection(t);
+    const it = this.item, notes = this.notes;
     const [approve, changes] = VERB[it.mode] ?? ["Looks good", "Send feedback"], approvable = this.doc?.gate !== false;
     return v_flex().p(12).gap(8).bg(t.background).when(fill, (el) => el.flex_1().min_h(0)).when(!fill, (el) => el.flex_none().border_t(1).border_color(t.border))
       .when(notes.length > 0, (x) => x.child(fill ? div().flex_1().min_h(0).child(this.notesList(t, null)) : this.notesList(t, 170)))
       .when(!notes.length && fill, (x) => x.child(div().flex_1()))
-      .when(Boolean(sel), (x) => x.child(sel))
       .child(stop(div().id("rd-comment").px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.surface).cursor_text()
         .when(Boolean(this.comment), (el) => el.child(Textarea.new(this.comment).w_full().text_size(13).text_color(t.foreground)))
         .when(!this.comment, (el) => el.text_size(13).text_color(t.dim).on_click((_e, cx) => { this.write(); cx.notify(); }).child("General comment…"))))
