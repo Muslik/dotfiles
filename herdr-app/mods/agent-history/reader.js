@@ -168,7 +168,9 @@ export class Reader {
   // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
   select(sel, b, cx) {
     if (!sel?.range || !sel.text.trim()) return;
-    const ask = { review: this.item.id, text: sel.text, range: { start: b.start + sel.range.start, end: b.start + sel.range.end } };
+    const range = { start: b.start + sel.range.start, end: b.start + sel.range.end }, line = (o) => this.doc.text.slice(0, o).split("\n").length;
+    const [l0, l1] = [line(range.start), line(range.end)], where = [this.item.target, l0 === l1 ? `line ${l0}` : `lines ${l0}-${l1}`].filter(Boolean).join(", ");
+    const ask = { review: this.item.id, text: sel.text, range, port: this.item.port, mode: this.item.mode, target: this.item.target ?? null, source: where };
     const { mode } = this.modes;
     if (mode === "redline") { addNote(ask.review, { type: "DELETION", originalText: ask.text, start: ask.range.start, end: ask.range.end }); cx.notify(); return; }
     openNote(ask, sel.position ?? { x: 200, y: 200 }, mode);
