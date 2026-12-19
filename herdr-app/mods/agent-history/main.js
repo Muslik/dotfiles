@@ -55,6 +55,8 @@ export default class AgentHistory extends View {
     if (this.watch) return div();
     // The old History window (a kept or left-over window of the whole panel): History is a popover now.
     if (p.overlay && !p.view && !p.history && !this.retired) { this.retired = true; closeOverlay(p.overlay); return div(); }
+    // The History popover: a popup shrinks to its content, and the list inside only fills a height it is given.
+    if (this.panel && p.history) return div().id("history-pop").w_full().h(p.height ?? 560).child(agentsPanel(t, cx, this.panel, this.inbox));
     if (this.panel) return agentsPanel(t, cx, this.panel, this.inbox);
     // Floated as a window (panels.js floatPane): presses stay in the reader, only the bar above drags the window.
     if (this.reader) return p.floating ? div().id("rd-float").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(this.reader.render(t, cx)) : this.reader.render(t, cx);
