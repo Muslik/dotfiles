@@ -22,7 +22,10 @@ export default class AgentHistory extends View {
     else if (p.view === "picture") this.picture = p;
     else if (p.view === "reader") {
       const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id), done = () => closeOverlay(props()?.overlay);
-      if (item) this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
+      if (item) {
+        this.reader = new Reader(item, cx, { wide: true, onBack: done, onDone: done });
+        if (!checking()) cx.timer.every(250, (cx) => this.reader?.tick(cx));
+      }
       else this.gone = done;
     }
     else if (!p.view) {

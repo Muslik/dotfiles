@@ -135,11 +135,16 @@ export class InboxWatch {
     if (json !== JSON.stringify(shared(ITEMS) ?? null)) setShared(ITEMS, items);
     const n = waiting(items).length;
     if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
+    // Drafts of a review gone for about 20 s are dropped (one bad read of a pending file drops nothing).
     const live = new Set(this.reviews.map((r) => r.id));
-    for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "reader.ai", "reader.thread"]) {
-      const kept = shared(key) ?? {};
-      if (Object.keys(kept).some((id) => !live.has(id))) setShared(key, Object.fromEntries(Object.entries(kept).filter(([id]) => live.has(id))));
+    this.missing ??= new Map();
+    for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "inbox.edits", "reader.ai", "reader.thread"]) {
+      const kept = shared(key) ?? {}, gone = Object.keys(kept).filter((id) => !live.has(id));
+      for (const id of gone) this.missing.set(id, (this.missing.get(id) ?? 0) + 1);
+      const drop = gone.filter((id) => this.missing.get(id) >= 3 * 6);
+      if (drop.length) setShared(key, Object.fromEntries(Object.entries(kept).filter(([id]) => !drop.includes(id))));
     }
+    for (const id of live) this.missing.delete(id);
     this.announce(items.filter((i) => i.kind === "review"));
   }
 
@@ -189,7 +194,7 @@ export class InboxPanel {
     if (it.worktree && it.terminal) return this.review(it, cx);
     if (!it.native) return browse(it);
     this.reader?.release();
-    this.reader = new Reader(it, cx, { onBack: (cx) => { this.reader?.release(); this.reader = null; cx.notify(); } });
+    const reader = this.reader = new Reader(it, cx, { onBack: (cx) => { if (this.reader !== reader) return; reader.release(); this.reader = null; cx.notify(); } });
   }
 
   // A diff the agent asked to have reviewed: its worktree in the Changes panel (wt-review), which answers it.
@@ -229,6 +234,7 @@ export class InboxPanel {
   // the panel's timer, never while drawing (a reader's scroll and text states can't be made then). A review you are
   // writing in stays open; the new one waits in the list (its toast still opens it).
   follow(cx, items) {
+    this.reader?.tick(cx);
     const ask = shared(OPEN);
     if (!ask?.at || ask.at === this.asked || ask.at < this.born) return;
     const it = items.find((i) => i.id === ask.id);

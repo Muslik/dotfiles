@@ -15,7 +15,6 @@ import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 // "inbox.drafts" (both places see them) until sent; the toolbar's modes are shared "reader.modes". A plan's earlier
 // version shows as changes. The browser does the rest.
 
-const VERB = { plan: ["Approve", "Request changes"] };
 const MODES = "reader.modes", ANSWERS = "inbox.answers", EDITS = "inbox.edits", VIEW = "reader.view", ICONS = "mods/agent-history/icons", PROSE = "Geist";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
@@ -38,6 +37,10 @@ export function lineDiff(a, b) {
   while (j < m) out.push({ kind: "add", text: y[j++] });
   return out;
 }
+
+// The last line diff asked for, kept: drawing asks for it on every frame.
+let lastDiff = null;
+const memoDiff = (a, b) => (lastDiff?.a === a && lastDiff?.b === b ? lastDiff : (lastDiff = { a, b, d: lineDiff(a, b) })).d;
 
 export class Reader {
   // opts: { wide, onBack, onDone }: onBack leaves the reader, onDone after a decision is sent.
@@ -82,19 +85,22 @@ export class Reader {
 
   finishEdit(keep, cx) {
     const state = this.editing;
-    if (!state) return;
-    this.editing = null;
+    if (!state || this.saving) return;
     const text = state.value(), was = this.doc.text, base = this.doc.original;
-    this.spentEditors = [...(this.spentEditors ?? []), state];
-    if (!keep || text === was) return cx.notify();
+    const close = () => { this.editing = null; this.spentEditors = [...(this.spentEditors ?? []), state]; };
+    if (!keep || text === was) { close(); return cx.notify(); }
+    this.saving = true;
     cx.spawn(async (cx) => {
       const path = this.filePath;
       try {
         if (path) await writeTextFile(path, text, was);
+        close();
         this.edit = text === base ? null : { base, text, ...(path ? { path } : {}) };
         this.apply(text, cx);
         if (path) notify({ title: "Saved", body: path, level: "success", timeout: 1500 });
-      } catch (e) { this.error = `Couldn't save: ${e?.message ?? e}`; cx.notify(); }
+      } catch (e) { this.error = `Couldn't save, your text is still in the editor: ${e?.message ?? e}`; }
+      this.saving = false;
+      cx.notify();
     });
   }
 
@@ -105,7 +111,7 @@ export class Reader {
     this.pictures(cx);
     const lost = this.reanchor();
     if (lost) this.error = `${lost} note${lost > 1 ? "s" : ""} no longer matched the edited text and ${lost > 1 ? "were" : "was"} dropped.`;
-    cx.spawn(async (cx) => { this.questions = await questions(text).catch(() => []); cx.notify(); });
+    cx.spawn(async (cx) => { const qs = await questions(text).catch(() => []); if (this.doc?.text === text) { this.questions = qs; cx.notify(); } });
     cx.notify();
   }
 
@@ -145,7 +151,8 @@ export class Reader {
   }
 
   // Text you are typing that switching away would lose.
-  get writing() { return false; }
+  // Something unsent here that switching away would hide: notes, answers, pictures, an edit, the editor.
+  get writing() { return Boolean(this.editing || this.notes.length || this.attached.length || this.edit || Object.keys(this.answers).length); }
 
   // Gone from the Inbox: decided elsewhere, or the agent stopped waiting.
   get closed() { return !this.busy && !(shared("inbox.items") ?? []).some((x) => x.id === this.item.id); }
@@ -172,7 +179,7 @@ export class Reader {
       if (best >= 0) kept.push({ ...n, start: best, end: best + src.length });
     }
     const lost = this.notes.length - kept.length;
-    this.notes = kept;
+    if (JSON.stringify(kept) !== JSON.stringify(this.notes)) this.notes = kept;
     return lost;
   }
 
@@ -229,7 +236,7 @@ export class Reader {
 
   // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
   select(sel, b, cx) {
-    exec("sh", ["-c", 'printf "%s\\n" "$1" >> "$2"', "sh", JSON.stringify({ at: Date.now(), text: sel?.text?.slice(0, 40), range: sel?.range ?? null, position: sel?.position ?? null, pointer: this.pointer ?? null }), `${appHome()}/data/plans/selection.log`]).catch(() => null);
+    if (sel?.range && !sel.position) exec("sh", ["-c", 'printf "%s\\n" "$1" >> "$2"', "sh", JSON.stringify({ at: Date.now(), text: sel?.text?.slice(0, 40), range: sel?.range ?? null, position: sel?.position ?? null, pointer: this.pointer ?? null }), `${appHome()}/data/plans/selection.log`]).catch(() => null);
     if (!sel?.range || !sel.text.trim()) return;
     const range = { start: b.start + sel.range.start, end: b.start + sel.range.end }, line = (o) => this.doc.text.slice(0, o).split("\n").length;
     const [l0, l1] = [line(range.start), line(range.end)], where = [this.item.target, l0 === l1 ? `line ${l0}` : `lines ${l0}-${l1}`].filter(Boolean).join(", ");
@@ -241,7 +248,7 @@ export class Reader {
 
   send(decision, cx) {
     if (this.busy || !this.doc || this.closed) return;
-    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached, answers = discard ? [] : this.answerList(), edit = discard ? null : this.edit;
+    const discard = decision === "approve-discard", notes = discard ? [] : this.notes, images = discard ? [] : this.attached, answers = discard ? [] : this.answerList(), edit = discard && !this.edit?.path ? null : this.edit;
     if (discard) decision = "approve";
     if (decision === "changes" && !notes.length && !images.length && !answers.length && !edit) { this.error = "Add a note or a comment first."; cx.notify(); return; }
     this.busy = decision;
@@ -269,13 +276,26 @@ export class Reader {
     });
   }
 
+  // The copy's timer (never while drawing): commands from popups, questions to run, the edit another copy made,
+  // answer fields left.
+  tick(cx) {
+    if (!this.doc || this.closed) return;
+    this.follow(cx);
+    ask(this.item, cx);
+    const want = this.edit?.base === this.doc.original ? this.edit.text : this.doc.original;
+    if (!this.editing && this.doc.text !== want) this.apply(want, cx);
+    for (const f of this.spentFields ?? []) f.release();
+    this.spentFields = [];
+  }
+
   // What another place asked of this review (a popup's menu, the comment's Ask AI): done once, by one reader.
   follow(cx) {
     const c = shared(CMD), side = shared(SIDE), id = this.item.id, done = (globalThis.readerCommands ??= new Set());
     if (side?.review === id && side.at > this.born && side.at !== this.sideAt) { this.sideAt = side.at; this.side = side.tab; }
     if (c?.review !== id || c.at <= this.born || done.has(c.at)) return;
     done.add(c.at);
-    if (c.action === "approve-discard") return openNote({ review: id, items: [{ icon: "check", text: `Discard ${this.notes.length} and approve`, sub: "The annotations are not sent", action: "approve-discard-yes", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 60 }, "decide");
+    const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
+    if (c.action === "approve-discard") return openNote({ review: id, items: [{ icon: "check", text: `Discard ${n} and approve`, sub: "The annotations are not sent", action: "approve-discard-yes", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 60 }, "decide");
     this.send({ send: "changes", "approve-discard-yes": "approve-discard" }[c.action] ?? c.action, cx);
   }
 
@@ -358,7 +378,7 @@ export class Reader {
         .child(pick("rd-m-redline", "redline", "Redline: mark for removal", "mode", "redline", "Redline"))
         .child(pick("rd-m-label", "label", "Quick label", "mode", "label", "Label")))
       .child(div().flex_1())
-      .when(Boolean(this.questions?.length), (el) => el.child(this.progress(t)))
+      .when(Boolean(this.questions?.length) && this.docWidth >= 480, (el) => el.child(this.progress(t)))
       .child(h_flex().flex_none().gap(2)
         .child(this.iconButton(t, "rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "attach"), { active: this.attached.length > 0 }))
         .child(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "global")))
@@ -415,6 +435,7 @@ export class Reader {
       const st = this.fields[id] = TextareaState.new({ placeholder, value: value ?? "" });
       st.set_auto_grow(1, 6);
       st.on("change", () => save(st.value()));
+      st.on("blur", (_e, cx) => { if (this.fields[id] === st) { delete this.fields[id]; (this.spentFields ??= []).push(st); cx.notify(); } });
       st.focus();
     };
     return v_flex().id(`rd-q-${q.key}`).p(14).gap(8).rounded(10).border_1().border_color(this.answered(q) ? tint(t.accent, "88") : t.input).bg(t.surface).font_family(PROSE)
@@ -451,9 +472,8 @@ export class Reader {
 
   // Changes shown in place of the document: since the last version (±), or the person's edit (its card's Diff).
   get diff() {
-    if (this.changes === "edit" && this.edit) return lineDiff(this.edit.base, this.edit.text);
-    if (this.changes && this.previous != null) return lineDiff(this.previous, this.doc.original);
-    return null;
+    const pair = this.changes === "edit" && this.edit ? [this.edit.base, this.edit.text] : this.changes && this.previous != null ? [this.previous, this.doc.original] : null;
+    return pair && memoDiff(pair[0], pair[1]);
   }
 
   diffView(t) {
@@ -497,7 +517,7 @@ export class Reader {
 
   // The person's edit as Plannotator shows it: where, +added / −removed, Diff, and what happens with it.
   editCard(t) {
-    const e = this.edit, d = lineDiff(e.base, e.text), add = d.filter((x) => x.kind === "add").length, del = d.filter((x) => x.kind === "del").length;
+    const e = this.edit, d = memoDiff(e.base, e.text), add = d.filter((x) => x.kind === "add").length, del = d.filter((x) => x.kind === "del").length;
     return v_flex().id("rd-edits").flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
       .child(h_flex().gap(8).items_center()
         .child(div().text_size(12).font_semibold().text_color(t.accent).child("Edits"))
@@ -534,7 +554,6 @@ export class Reader {
 
   // Questions and answers; the field at the bottom asks about the whole document.
   aiTab(t, cx) {
-    ask(this.item, cx);
     const list = thread(this.item.id);
     const field = stop(div().id("rd-ai-field").mx(10).mb(10).px(10).py(8).rounded(8).border_1().border_color(this.aiInput ? t.accent : t.input).bg(t.surface).cursor_text()
       .when(Boolean(this.aiInput), (el) => el.child(Textarea.new(this.aiInput).w_full().text_size(13).text_color(t.foreground)))
@@ -654,10 +673,8 @@ export class Reader {
   }
 
   render(t, cx) {
-    this.follow(cx);
     if (this.split && this.side === undefined) this.side = "notes";
     const ready = Boolean(this.doc) && !this.closed;
-    if (ready) ask(this.item, cx);
     const page = stop(div().id("rd-page").flex_1().min_w(0).min_h(0).when(this.split, (el) => el.h_full()).relative()
       .child(this.editing ? div().id("rd-editor").absolute().inset_0().p(8).child(Editor.new(this.editing).size_full())
         : v_flex().id("rd-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(24).children(this.document(t))));

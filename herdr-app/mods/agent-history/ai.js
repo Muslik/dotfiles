@@ -7,7 +7,9 @@ import { shared, setShared } from "herdr";
 
 export const THREAD = "reader.thread";
 const SESSIONS = "reader.ai";
-const running = (globalThis.readerAsking ??= new Set());
+// Questions a copy is running, with when it took them: one taken longer ago than the time limit was lost with a closed
+// copy, and another copy runs it again.
+const running = (globalThis.readerRunning ??= new Map()), LIMIT = 190000;
 
 export const thread = (review) => (shared(THREAD) ?? {})[review] ?? [];
 const setThread = (review, list) => setShared(THREAD, { ...(shared(THREAD) ?? {}), [review]: list });
@@ -69,12 +71,11 @@ export function addQuestion(review, question, scope = null) {
 
 // Run the review's questions still asking; three minutes at most each. cx is the caller's task context.
 export function ask(r, cx) {
-  for (const q of thread(r.id).filter((x) => x.state === "asking" && !running.has(x.id))) {
-    running.add(q.id);
+  for (const q of thread(r.id).filter((x) => x.state === "asking" && !(Date.now() - (running.get(x.id) ?? 0) < LIMIT))) {
+    running.set(q.id, Date.now());
     cx.spawn(async (cx) => { await cx.sleep(180000); if (thread(r.id).find((x) => x.id === q.id)?.state === "asking") patch(r.id, q.id, { state: "done", error: "No answer in 3 minutes." }); });
     cx.spawn(async () => {
-      try { patch(r.id, q.id, { state: "done", answer: await query(r, q.scope, q.question) }); } catch (e) { patch(r.id, q.id, { state: "done", error: String(e?.message ?? e) }); }
-      running.delete(q.id);
+      try { patch(r.id, q.id, { state: "done", answer: await query(r, q.scope, q.question) }); } catch (e) { patch(r.id, q.id, { state: "done", error: String(e?.message ?? e) }); } finally { running.delete(q.id); }
     });
   }
 }
