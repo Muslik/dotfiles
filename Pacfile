@@ -108,8 +108,9 @@ fnm-bin
 #########################################
 [pacman]
 bat
-btop
+htop
 yazi
+zoxide
 ripgrep
 fd
 jq
@@ -117,6 +118,7 @@ tree
 curl
 wget
 asciinema
+ffmpeg
 
 #########################################
 # Fonts                                  #
