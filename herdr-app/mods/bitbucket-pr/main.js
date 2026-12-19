@@ -9,7 +9,7 @@ import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
 import { agentMessage } from "./loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
-import { renderMenu, seenMenuChoices, takeMenuChoice } from "./ui.js";
+import { renderMenu, seenMenuChoices, takeMenuChoice, ui } from "./ui.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
 import { sideShown } from "./panels.js";
@@ -472,8 +472,8 @@ export default class BitbucketPr extends View {
     });
   }
 
-  // LOOP: the task's threads, the new replies first; a click opens the thread and counts it read.
-  loopSection(t, key) {
+  // The Loop tab: the task's threads, the new replies first; a click opens the thread and counts it read.
+  loopRows(t, key) {
     const data = shared(LOOP_KEY)?.[key], threads = data?.threads ?? [];
     const act = (fn) => (_e, cx) => { cx.stop_propagation(); cx.spawn(async (cx) => { try { await fn(cx); } catch (e) { notify({ title: "Loop", body: String(e?.message ?? e), level: "error" }); } run("bitbucket-pr.loop"); }); };
     const rows = threads.map((th) => {
@@ -496,8 +496,8 @@ export default class BitbucketPr extends View {
             .child(this.iconButton(`pr-loop-read-${th.root}`, "check", "Mark read", act(() => markRead(key, th.root, th.at)))))
           .child(this.iconButton(`pr-loop-hide-${th.root}`, "x", "Not about this task: hide", act(() => hideThread(key, th.root)))));
     });
-    if (!rows.length) rows.push(div().py(4).text_color(t.dim).child(data ? `No threads mention ${key} · add one with + Add a link` : "Looking in Loop…"));
-    return this.section(t, "Loop", data?.unread ? `${data.unread} new` : null, rows);
+    if (!rows.length) rows.push(div().py(4).text_color(t.dim).child(data ? `No threads mention ${key}` : "Looking in Loop…"));
+    return [div().h(8), ...rows, ...this.task.addLinkRows(t, key, "+ Link a thread")];
   }
 
   openUrl(url) { exec("open", [url]).catch(() => null); }
@@ -518,56 +518,71 @@ export default class BitbucketPr extends View {
   }
 
   main(t) {
-    const r = this.result;
+    const r = this.result, { tones } = this.ui;
     const pr = r?.kind === "pr" ? r.pr : null, key = pr ? pr.task : r?.kind === "none" ? r.task : null;
-    const actions = [
-      this.iconButton("pr-settings", "gear", "Settings", (_e, cx) => this.openSettings(cx)),
-      this.iconButton("pr-refresh", this.loading ? "spin" : "refresh", "Refresh", (_e, cx) => { this.bot?.stale(); this.task.stale(); this.askRefresh(); this.loadCheckout(cx, true); }, { spin: this.loading }),
-    ];
-    const head = this.header(t, key ?? "Task", actions);
-    if (!r) return [head, this.skeleton(t)];
-    if (!pr && r.kind !== "none") return [head, this.empty(t, r)];
-    const { tones } = this.ui;
-    const content = [
-      this.strip(t),
-      ...(key ? [
-        ...(this.task.chainRows(t, key).length ? [this.section(t, "Chain", null, this.task.chainRows(t, key))] : []),
-        this.task.render(t, tones, key, this.taskLink(t, key)), this.section(t, "Docs", null, this.task.docsRows(t, key))]
-        : [div().mt(18).p(12).rounded(9).border_1().border_color(t.border).text_color(t.muted).whitespace_normal().child(`No task key in branch ${r.kind === "none" ? r.branch : pr.from}`)]),
-      this.section(t, "Pull request", null, pr ? this.prCard(t, pr) : [h_flex().p(8).gap(10).items_center().rounded(9).border_1().border_color(t.border)
-        .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))
-        .when(Boolean(key && r.createUrl), (el) => el.child(this.button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" })))]),
-      ...(key ? [this.loopSection(t, key)] : []),
-    ];
-    return [head, ...this.scroll("pr-task", content)];
+    const actions = h_flex().flex_none().gap(2).items_center()
+      .child(this.iconButton("pr-settings", "gear", "Settings", (_e, cx) => this.openSettings(cx)))
+      .child(this.iconButton("pr-refresh", this.loading ? "spin" : "refresh", "Refresh", (_e, cx) => { this.bot?.stale(); this.task.stale(); this.askRefresh(); this.loadCheckout(cx, true); run("bitbucket-pr.loop"); }, { spin: this.loading }));
+    if (!r) return [this.header(t, "Task", [actions]), this.skeleton(t)];
+    if (!pr && r.kind !== "none") return [this.header(t, "Task", [actions]), this.empty(t, r)];
+    if (!key) {
+      const top = v_flex().flex_none().px(14).pt(10).pb(10).gap(6).border_b_1().border_color(t.border)
+        .child(h_flex().gap(8).items_center().child(div().flex_1().text_color(t.muted).child(`No task key in branch ${pr?.from ?? r.branch}`)).child(actions))
+        .child(this.strip(t));
+      return [top, ...this.scroll("pr-task", pr ? this.prTab(t, pr) : [this.noPr(t, r, key)])];
+    }
+    const loop = shared(LOOP_KEY)?.[key], unread = loop?.unread ?? 0;
+    const tab = this.tabOf(key);
+    const label = (text, extra) => h_flex().gap(6).items_center().child(text).when(Boolean(extra), (el) => el.child(extra));
+    const prDot = pr ? div().size(7).rounded(4).bg(tones[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? t.dim) : null;
+    const loopBadge = unread > 0 ? div().px(6).rounded(8).text_size(10.5).font_semibold().bg(`${t.accent}26`).text_color(t.accent).child(String(unread)) : null;
+    const k = ui(t, settings().font ?? "JetBrains Mono");
+    const top = v_flex().flex_none().px(14).pt(10).gap(6).border_b_1().border_color(t.border)
+      .child(this.task.head(t, tones, key))
+      .child(this.strip(t))
+      .child(h_flex().items_end()
+        .child(k.tabs("pr-tab", [["task", label("Task")], ["pr", label("PR", prDot)], ["loop", label("Loop", loopBadge)]], tab, (value, cx) => { this.setTab(key, value); cx.notify(); }))
+        .child(div().flex_1()).child(div().pb(4).child(actions)));
+    const body = tab === "pr" ? (pr ? this.prTab(t, pr) : [this.noPr(t, r, key)])
+      : tab === "loop" ? this.loopRows(t, key)
+      : this.taskTab(t, key);
+    return [top, ...this.scroll(`pr-tab-${tab}`, body)];
   }
 
-  // The PR in one card: what it is and its signals; open, it has everything the panel used to show.
-  prCard(t, pr) {
-    const { tones } = this.ui, open = Boolean(this.prOpen);
-    const build = pr.build && (BUILD[pr.build.state] ?? { label: pr.build.state, tone: null, icon: "dot-pending" });
-    const bot = this.bot?.entry(pr), botS = bot?.data ? botState(bot, Date.now()) : null;
-    const approved = pr.reviewers.filter((x) => x.status === "APPROVED").length, unresolved = (pr.threads ?? []).filter(countsAsOpen).length;
-    const sig = (tone, mark, text) => h_flex().gap(4).items_center().text_size(11.5).text_color(t.muted)
-      .when(Boolean(mark), (el) => el.child(svg(icon(mark)).size(12).text_color(tone ? tones[tone] : t.dim).when(mark === "spin", (x) => x.spin(900)))).child(text);
-    const signals = h_flex().mt(6).gap(12).flex_wrap()
-      .child(build ? sig(build.tone, build.icon, "build") : sig(null, "dot-pending", "no build"))
-      .child(pr.mergeUnknown ? sig(null, "dot-pending", "merge") : sig(pr.conflicted ? "bad" : pr.vetoed ? "warn" : "ok", pr.conflicted || pr.vetoed ? "x" : "check", "merge"))
-      .when(Boolean(botS), (el) => el.child(sig(botS.tone, botS.icon, "bot")))
-      .when(pr.reviewers.length > 0, (el) => el.child(sig(null, null, `${approved}/${pr.reviewers.length} approved`)))
-      .when(unresolved > 0, (el) => el.child(sig(null, null, `${unresolved} thread${unresolved === 1 ? "" : "s"}`)));
-    const card = v_flex().id("pr-card").px(10).py(8).rounded(9).bg(t.surface).border_1().border_color(open ? t.input : t.border).cursor_pointer()
-      .hover((s) => s.border_color(t.input)).on_click((_e, cx) => { this.prOpen = !open; cx.notify(); })
-      .child(h_flex().gap(8).items_center()
+  tabOf(key) { return this.tabs?.[key] ?? localStorage.getItem(`task.tab.${key}`) ?? "task"; }
+
+  setTab(key, value) {
+    (this.tabs ??= {})[key] = value;
+    localStorage.setItem(`task.tab.${key}`, value);
+  }
+
+  taskTab(t, key) {
+    const { tones } = this.ui, chain = this.task.chainRows(t, key);
+    return [
+      ...(chain.length ? [this.section(t, "Chain", null, chain).mt(10)] : []),
+      this.section(t, "Docs", null, this.task.docsRows(t, key)).when(!chain.length, (el) => el.mt(10)),
+      this.section(t, "Fields", null, this.task.fieldRows(t, tones, key)),
+    ];
+  }
+
+  noPr(t, r, key) {
+    return h_flex().mt(10).p(8).gap(10).items_center().rounded(9).border_1().border_color(t.border)
+      .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))
+      .when(Boolean(key && r.createUrl), (el) => el.child(this.button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" })));
+  }
+
+  // The PR tab: what it is, a failed build's reason, then all its details.
+  prTab(t, pr) {
+    return [
+      h_flex().mt(10).gap(8).items_center()
         .child(div().flex_none().px(8).py(1).rounded(10).text_size(11.5).font_semibold().bg(pr.draft ? `${t.muted}29` : `${t.ansi2}24`).text_color(pr.draft ? t.muted : t.ansi2).child(pr.draft ? "Draft" : "Open"))
         .child(div().flex_none().font_semibold().child(`#${pr.id}`))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(pr.title))
-        .child(this.iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => { cx.stop_propagation(); this.copy(pr.url, cx); }, { color: this.copied ? t.ansi2 : undefined }))
-        .child(this.iconButton("pr-open", "ext", "Open in Bitbucket", (_e, cx) => { cx.stop_propagation(); cx.open_url(pr.url); }))
-        .child(svg(icon(open ? "down" : "right")).size(12).flex_none().text_color(t.dim)))
-      .child(signals)
-      .when(pr.build?.state === "FAILED", (el) => el.child(this.failureBlock(t, pr)));
-    return [card, ...(open ? this.prDetails(t, pr) : [])];
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).tooltip(pr.title).child(pr.title))
+        .child(this.iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => this.copy(pr.url, cx), { color: this.copied ? t.ansi2 : undefined }))
+        .child(this.iconButton("pr-open", "ext", "Open in Bitbucket", (_e, cx) => cx.open_url(pr.url))),
+      ...(pr.build?.state === "FAILED" ? [this.failureBlock(t, pr)] : []),
+      ...this.prDetails(t, pr),
+    ];
   }
 
   scroll(id, children) {

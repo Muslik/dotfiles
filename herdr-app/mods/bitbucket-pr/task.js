@@ -276,6 +276,13 @@ export class TaskBlock {
       if (open) for (const f of frames) rows.push(row(`pt-doc-ff-${f.id}`, f, `frame ${f.node ?? "—"}`, null, { indent: true }));
     }
     if (!rows.length) rows.push(div().py(4).text_color(t.dim).child("No Confluence, Figma or Loop links in the task"));
+    rows.push(...this.addLinkRows(t, key, "+ Add a link"));
+    return rows;
+  }
+
+  // "+ Add a link", then the field to paste it in (Confluence, Figma or a Loop thread).
+  addLinkRows(t, key, label) {
+    const k = ui(t, settings().font ?? "JetBrains Mono"), stop = (_e, cx) => cx.stop_propagation(), rows = [];
     if (this.adding === key) {
       rows.push(h_flex().id("pt-link-input").mt(6).h(30).px(10).gap(8).items_center().rounded(7).bg(t.raised).border_1().border_color(t.input).cursor_text()
         .on_mouse_down("left", stop).on_click(stop)
@@ -283,8 +290,8 @@ export class TaskBlock {
         .child(k.iconButton("pt-link-cancel", "x", "Cancel", (_ev, cx) => { this.adding = null; this.linkError = null; this.changed(cx); })));
       if (this.linkError) rows.push(div().mt(4).text_size(11.5).text_color(t.ansi1).child(this.linkError));
     } else {
-      rows.push(div().id("pt-link-add").mt(2).py(4).self_start().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
-        .on_click((_ev, cx) => { this.adding = key; this.linkError = null; this.linkInput.focus(); this.changed(cx); }).child("+ Add a link"));
+      rows.push(div().id(`pt-link-add-${label.length}`).mt(2).py(4).self_start().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+        .on_click((_ev, cx) => { this.adding = key; this.linkError = null; this.linkInput.focus(); this.changed(cx); }).child(label));
     }
     return rows;
   }
@@ -299,68 +306,54 @@ export class TaskBlock {
   // ---- the block
 
   // link: what stands for the task when Jira can't be asked. Until it answers the block is there at its size, so nothing jumps.
-  render(t, tones, key, link) {
-    const e = this.entries.get(key) ?? { key, open: new Set() }, d = e.data, waiting = !d && !e.error;
-    if (waiting) return this.waitingView(t, key);
-    if (!d) return v_flex().child(link).when(Boolean(e.error), (el) => el.child(div().mt(3).whitespace_normal().text_size(11.5).text_color(t.dim).child(e.error)));
-    const k = ui(t, settings().font ?? "JetBrains Mono"), folded = Boolean(this.config().taskFolded), flags = flagsOf(e, this.fields(), this.ago);
-    const stop = (_e, cx) => cx.stop_propagation();
-    const title = this.foldTitle(t, folded);
+  // The top of the Task tab, always in view: key, type, status with its moves, context for the agent, Jira; the summary.
+  head(t, tones, key) {
+    const e = this.entries.get(key) ?? { key, open: new Set() }, d = e.data, k = ui(t, settings().font ?? "JetBrains Mono");
+    const bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
+    const top = h_flex().gap(8).items_center().child(div().flex_none().font_semibold().text_color(t.accent).child(key));
+    if (!d) return v_flex().gap(4)
+      .child(top.child(div().flex_1()).when(!e.error, (el) => el.child(bar(90))).child(k.iconButton("pt-jira", "ext", `Open ${key} in Jira`, (_e, cx) => cx.open_url(this.url(key)))))
+      .child(e.error ? div().whitespace_normal().text_size(11.5).text_color(t.dim).child(e.error) : h_flex().h(17).items_center().child(bar(320)));
     const status = k.button("pt-status", h_flex().gap(5).items_center().child(d.status).child(svg(icon(e.busy ? "spin" : "down")).size(11).when(Boolean(e.busy), (el) => el.spin(900))),
-      (_e, cx) => { cx.stop_propagation(); this.openMoves(e, cx); }).h(26).px(9).when(Boolean(e.returned), (el) => el.text_color(tones.bad));
-    const head = h_flex().gap(8).items_center()
-      .child(div().flex_none().font_semibold().text_color(t.accent).child(d.key))
-      .when(!folded, (el) => el.child(k.tag(d.type)))
-      .child(h_flex().flex_1().min_w(0).gap(6).items_center().when(folded && flags.length > 0, (el) => el
-        .child(k.dot(tones[flags[0]?.tone])).child(div().min_w(0).truncate().text_size(12).text_color(tones[flags[0]?.tone]).child(flags[0]?.text ?? ""))
-        .when(flags.length > 1, (x) => x.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`+${flags.length - 1}`)))))
-      .child(k.iconButton("pt-context", "agent", "Give the task’s context to the agent", (_e, cx) => { cx.stop_propagation(); this.giveContext(e, cx); }))
-      .child(status).child(k.iconButton("pt-jira", "ext", `Open ${d.key} in Jira`, (_e, cx) => { cx.stop_propagation(); cx.open_url(this.url(d.key)); }));
-    const note = (tone, body) => v_flex().mt(8).px(10).py(8).gap(2).rounded(8).bg(`${tones[tone]}17`).border_1().border_color(`${tones[tone]}47`).line_height("17px").children(body);
+      (_e, cx) => this.openMoves(e, cx)).h(26).px(9).when(Boolean(e.returned), (el) => el.text_color(tones.bad));
+    return v_flex().gap(3)
+      .child(top.child(k.tag(d.type)).child(div().flex_1())
+        .child(k.iconButton("pt-context", "agent", "Give the task’s context to the agent", (_e, cx) => this.giveContext(e, cx)))
+        .child(status).child(k.iconButton("pt-jira", "ext", `Open ${d.key} in Jira`, (_e, cx) => cx.open_url(this.url(d.key)))))
+      .child(div().truncate().text_color(t.muted).tooltip(d.summary).child(d.summary));
+  }
+
+  // The Task tab's own part: why it was sent back, what blocks it, its fields.
+  fieldRows(t, tones, key) {
+    const e = this.entries.get(key) ?? { key, open: new Set() }, d = e.data, stop = (_e, cx) => cx.stop_propagation();
+    const bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
     const fact = (label, value) => h_flex().min_h(26).gap(10).items_start().py(4).child(div().w(132).flex_none().truncate().tooltip(label).text_color(t.muted).child(label)).child(div().flex_1().min_w(0).child(value));
+    if (!d) return e.error ? [] : ["Assignee", ...this.fields().map((f) => f.name)].map((name) => fact(name, bar(130)));
+    const note = (tone, body) => v_flex().mb(6).px(10).py(8).gap(2).rounded(8).bg(`${tones[tone]}17`).border_1().border_color(`${tones[tone]}47`).line_height("17px").children(body);
     const back = e.returned;
-    const body = folded ? [] : [
-      div().mt(6).whitespace_normal().line_height("17px").text_color(t.muted).child(d.summary),
+    return [
       ...(back ? [note("bad", [
         h_flex().gap(6).flex_wrap().child(div().font_semibold().child(`${back.from} → ${back.to}`)).child(div().text_color(t.muted).child(`${this.ago(back.at)} · ${back.by}`)),
         ...back.reasons.slice(0, 2).map((r, i) => h_flex().id(`pt-why-${i}`).gap(6).items_start().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`Open ${r.job}`)
-          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(r.url); })
+          .on_click((_e, cx) => cx.open_url(r.url))
           .child(div().flex_1().min_w(0).whitespace_normal().child(r.text)).child(svg(icon("ext")).size(12).mt(3).flex_none())),
       ])] : []),
       ...(e.moveError ? [note("warn", [div().font_semibold().child(`Jira didn’t move it to ${e.moveError.to}`), div().whitespace_normal().text_color(t.muted).child(e.moveError.text)])] : []),
-      v_flex().mt(6)
-        .children(d.blockers.map((b) => fact("Blocked by", h_flex().id(`pt-block-${b.key}`).gap(7).cursor_pointer().tooltip(b.summary)
-          .on_click((_e, cx) => { cx.stop_propagation(); this.openCard(b.key); })
-          .child(div().text_color(t.accent).child(b.key)).child(div().text_color(tones.warn).child(b.status)))))
-        .child(fact("Assignee", d.assignee ?? div().text_color(t.dim).child("nobody")))
-        .children(this.fields().map((f) => {
-          const v = d.values[f.id], open = e.open.has(f.id);
-          if (!v?.text) return fact(f.name, div().text_color(f.warn ? tones.warn : t.dim).child("empty"));
-          if (!f.long) return fact(f.name, div().whitespace_normal().child(v.text));
-          return v_flex().child(fact(f.name, h_flex().id(`pt-long-${f.id}`).gap(6).items_center().cursor_pointer()
-            .on_click((_e, cx) => { cx.stop_propagation(); if (open) e.open.delete(f.id); else e.open.add(f.id); this.changed(cx); })
-            .child(svg(icon("check")).size(12).text_color(tones.ok)).child(div().text_color(tones.ok).child("filled")).child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim))))
-            .when(open, (el) => el.child(div().id(`pt-text-${f.id}`).mb(6).p(10).rounded(7).bg(t.raised).on_click(stop)
-              .child(v.html ? TextView.html(`pt-html-${e.key}-${f.id}`, v.html).selectable(true) : div().whitespace_normal().child(v.text))));
-        })),
+      ...d.blockers.map((b) => fact("Blocked by", h_flex().id(`pt-block-${b.key}`).gap(7).cursor_pointer().tooltip(b.summary).on_click(() => this.openCard(b.key))
+        .child(div().text_color(t.accent).child(b.key)).child(div().text_color(tones.warn).child(b.status)))),
+      fact("Assignee", d.assignee ?? div().text_color(t.dim).child("nobody")),
+      ...this.fields().map((f) => {
+        const v = d.values[f.id], open = e.open.has(f.id);
+        if (!v?.text) return fact(f.name, div().text_color(f.warn ? tones.warn : t.dim).child("empty"));
+        if (!f.long) return fact(f.name, div().whitespace_normal().child(v.text));
+        return v_flex().child(fact(f.name, h_flex().id(`pt-long-${f.id}`).gap(6).items_center().cursor_pointer()
+          .on_click((_e, cx) => { if (open) e.open.delete(f.id); else e.open.add(f.id); this.changed(cx); })
+          .child(svg(icon("check")).size(12).text_color(tones.ok)).child(div().text_color(tones.ok).child("filled")).child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim))))
+          .when(open, (el) => el.child(div().id(`pt-text-${f.id}`).mb(6).p(10).rounded(7).bg(t.raised).on_click(stop)
+            .child(v.html ? TextView.html(`pt-html-${e.key}-${f.id}`, v.html).selectable(true) : div().whitespace_normal().child(v.text))));
+      }),
       ...(e.error ? [div().mt(4).whitespace_normal().text_size(11.5).text_color(t.dim).child(`Not updated: ${e.error}`)] : []),
     ];
-    return v_flex().child(title).child(v_flex().id("pt-card").px(12).py(folded ? 5 : 10).rounded(9).bg(t.surface).border_1().border_color(t.border)
-      .cursor_pointer().hover((s) => s.border_color(t.input)).on_click(() => this.openCard(d.key)).child(head).children(body));
-  }
-
-  foldTitle(t, folded) {
-    return h_flex().id("pt-fold").mt(18).mb(6).gap(5).items_center().self_start().cursor_pointer().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { this.save({ taskFolded: !folded }); this.changed(cx); })
-      .child(svg(icon(folded ? "right" : "down")).size(11)).child("TASK");
-  }
-
-  waitingView(t, key) {
-    const folded = Boolean(this.config().taskFolded), bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
-    const line = (label) => h_flex().h(28).gap(10).items_center().child(div().w(132).flex_none().truncate().text_color(t.muted).child(label)).child(bar(130));
-    return v_flex().child(this.foldTitle(t, folded)).child(v_flex().px(12).py(folded ? 5 : 10).rounded(9).bg(t.surface).border_1().border_color(t.border)
-      .child(h_flex().h(26).gap(8).items_center().child(div().flex_1().font_semibold().text_color(t.accent).child(key)).child(bar(90)))
-      .when(!folded, (el) => el.child(h_flex().mt(6).h(17).items_center().child(bar(320))).child(v_flex().mt(6).child(line("Assignee")).children(this.fields().map((f) => line(f.name))))));
   }
 
   // ---- the settings: which fields, in what order, and which of them must not stay empty
