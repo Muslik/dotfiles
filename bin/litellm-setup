@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Прописывает LiteLLM как провайдера в codex и opencode.
+#   LITELLM_API_KEY=sk-… litellm-setup https://litellm.example.com [model1,model2,…]
+# Без второго аргумента только печатает модели, доступные ключу, и ничего не меняет.
+# В opencode попадают ВСЕ модели прокси; аргумент задаёт лишь профили codex.
+# Раннеру evals профили не нужны: он передаёт модель флагом --model.
+set -euo pipefail
+
+BASE="${1:?нужен базовый URL LiteLLM, например https://litellm.example.com}"
+BASE="${BASE%/}"; BASE="${BASE%/ui}"; BASE="${BASE%/v1}"; BASE="${BASE%/}"
+MODELS="${2:-}"
+: "${LITELLM_API_KEY:?экспортируй LITELLM_API_KEY (виртуальный ключ из Virtual Keys)}"
+
+CATALOG="$(mktemp -t litellm-models)"
+trap 'rm -f "$CATALOG"' EXIT
+echo "== проверяю $BASE/v1/models"
+curl -sS --max-time 20 -H "Authorization: Bearer $LITELLM_API_KEY" "$BASE/v1/models" -o "$CATALOG"
+python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));ids=[m["id"] for m in d.get("data",[])];print(f"доступно моделей: {len(ids)}");[print(" ",i) for i in sorted(ids)]' "$CATALOG"
+
+if [ -z "$MODELS" ]; then
+  echo; echo "Конфиги не тронуты. Повтори с нужными моделями:"
+  echo "  LITELLM_API_KEY=… $0 $BASE claude-sonnet-5,gpt-5.6-sol"
+  exit 0
+fi
+
+python3 - "$BASE" "$MODELS" "$CATALOG" <<'PY'
+import json, os, re, shutil, sys
+base, models = sys.argv[1], [m.strip() for m in sys.argv[2].split(',') if m.strip()]
+catalog = sorted(m['id'] for m in json.load(open(sys.argv[3]))['data'])
+home = os.path.expanduser('~')
+
+codex = os.path.join(home, '.codex/config.toml')
+block = f'[model_providers.litellm]\nname = "LiteLLM"\nbase_url = "{base}/v1"\nenv_key = "LITELLM_API_KEY"\nwire_api = "responses"\n'
+# профили с codex 0.154 живут отдельными файлами: --profile <name> подкладывает $CODEX_HOME/<name>.config.toml
+aliases = []
+for m in models:
+    alias = 'lite-' + re.sub(r'[^a-z0-9]+', '-', m.lower()).strip('-')
+    aliases.append(alias)
+    open(os.path.join(home, '.codex', alias + '.config.toml'), 'w').write(
+        f'model = "{m}"\nmodel_provider = "litellm"\nmodel_reasoning_effort = "medium"\n')
+src = open(codex).read()
+src = re.sub(r'\n\[profiles\.lite-[^\]]+\]\n(?:[a-z_]+ = .*\n)+', '\n', src)
+shutil.copy(codex, codex + '.bak')
+marker_start, marker_end = '# >>> litellm >>>\n', '# <<< litellm <<<\n'
+new = marker_start + block + marker_end
+if marker_start in src:
+    src = re.sub(re.escape(marker_start) + r'.*?' + re.escape(marker_end), new, src, flags=re.S)
+else:
+    src = src.rstrip('\n') + '\n\n' + new
+open(codex, 'w').write(src)
+print(f'codex: провайдер записан в {codex} (бэкап .bak)')
+print('codex: профили ' + ', '.join(f'~/.codex/{a}.config.toml' for a in aliases))
+
+oc = os.path.join(home, '.config/opencode/opencode.jsonc')
+raw = open(oc).read() if os.path.exists(oc) else '{}'
+cfg = json.loads(re.sub(r'^\s*//.*$', '', raw, flags=re.M) or '{}')
+cfg.setdefault('$schema', 'https://opencode.ai/config.json')
+cfg.setdefault('provider', {})['litellm'] = {
+    'npm': '@ai-sdk/openai-compatible',
+    'name': 'LiteLLM',
+    'options': {'baseURL': f'{base}/v1', 'apiKey': '{env:LITELLM_API_KEY}'},
+    'models': {m: {} for m in catalog},
+}
+if os.path.exists(oc):
+    shutil.copy(oc, oc + '.bak')
+open(oc, 'w').write(json.dumps(cfg, indent=2, ensure_ascii=False) + '\n')
+print(f'opencode: провайдер litellm со всеми {len(catalog)} моделями прокси записан в {oc}')
+
+print('\nПроверка:')
+first = 'lite-' + re.sub(r'[^a-z0-9]+', '-', models[0].lower()).strip('-')
+print(f'  codex exec --profile {first} "скажи ok"')
+print(f'  opencode run --model litellm/{models[0]} "скажи ok"')
+PY
