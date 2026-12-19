@@ -67,12 +67,55 @@ export async function pending() {
   return kept.sort((a, b) => (a.openedAt ?? 0) - (b.openedAt ?? 0)).map(({ file: _file, ...r }) => r);
 }
 
-export async function document(_id) {
-  throw new Error("Reading a plan in Herdr comes in stage 2: open it in the browser");
+const api = (r, path) => `http://127.0.0.1:${r.port}${path}`;
+
+// The document of a waiting review: { text, serverSession, planRevision?, previous? }. Throws when the server is gone or
+// answers in a shape this doesn't know (then the browser is the way).
+export async function document(r) {
+  const res = await fetch(api(r, "/api/plan"));
+  if (!res.ok) throw new Error(`Plannotator answered ${res.status}`);
+  const body = await res.json();
+  if (typeof body?.plan !== "string" || typeof body?.serverSession !== "string") throw new Error("Plannotator's answer has no plan");
+  return { text: body.plan, serverSession: body.serverSession, planRevision: typeof body.planRevision === "number" ? body.planRevision : undefined,
+    previous: typeof body.previousPlan === "string" ? body.previousPlan : null };
 }
 
-export async function decide(_id, _decision, _feedback) {
-  throw new Error("Deciding in Herdr comes in stage 2: decide in the browser");
+const SUBJECT = { plan: ["Plan Feedback", "plan"] };
+
+// What the agent reads, as Plannotator's exportAnnotations writes one general comment.
+export function feedbackText(mode, comment) {
+  const [title, subject] = SUBJECT[mode] ?? ["Annotation Feedback", "document"];
+  const text = comment.trim();
+  if (!text) return "No changes detected.";
+  return `# ${title}\n\nI've reviewed this ${subject} and have 1 piece of feedback:\n\n## 1. General feedback about the ${subject}\n> ${text}\n\n---\n`;
+}
+
+// decision: "approve" | "changes". Resolves "sent", "decided" (someone answered first) or "stale" (a new version came);
+// throws when the server can't be reached.
+export async function decide(r, doc, decision, comment = "") {
+  const plan = r.mode === "plan", base = { serverSession: doc.serverSession, ...(doc.planRevision !== undefined ? { planRevision: doc.planRevision } : {}) };
+  const [path, body] = decision === "approve"
+    ? ["/api/approve", plan ? { ...base, ...(comment.trim() ? { feedback: comment.trim() } : {}) } : { ...base, feedback: comment.trim(), annotations: [] }]
+    : [plan ? "/api/deny" : "/api/feedback", { ...base, feedback: feedbackText(r.mode, comment), annotations: [] }];
+  const res = await fetch(api(r, path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await res.json().catch(() => ({}));
+  if (res.status === 409 && answer?.code === "already_decided") return "decided";
+  if (answer?.code === "plan_revised") return "stale";
+  if (!res.ok) throw new Error(answer?.error ?? `Plannotator answered ${res.status}`);
+  if (answer?.duplicate) return "decided";
+  await settle(r);
+  return "sent";
+}
+
+// A decided review leaves at once: its file and its terminal's label.
+async function settle(r) {
+  const files = await fs.readdir(pendingDir()).catch(() => []);
+  for (const name of files.filter((n) => n.endsWith(".json"))) {
+    const file = `${pendingDir()}/${name}`;
+    const rec = await fs.readFile(file, "utf8").then(JSON.parse).catch(() => null);
+    if (rec?.id === r.id) await fs.unlink(file).catch(() => null);
+  }
+  if (r.terminal && local(r.terminal) && terminals().find((t) => t.address === r.terminal)?.labels?.[LABEL] === r.id) await unlabel(r.terminal);
 }
 
 export async function history() {

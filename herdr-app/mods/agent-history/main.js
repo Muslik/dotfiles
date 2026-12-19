@@ -1,8 +1,8 @@
 import { View, div } from "gpui-kit";
-import { props, theme } from "herdr";
+import { props, theme, checking } from "herdr";
 import { HistoryPanel } from "./history.js";
 import { Handoff, Rename, menuView, owners } from "./dialogs.js";
-import { InboxPanel, InboxWatch, agentsPanel } from "./inbox.js";
+import { InboxPanel, InboxWatch, agentsPanel, listen } from "./inbox.js";
 
 // The Agents panel: past and running agent sessions (Claude Code, Codex, OpenCode, Cursor) and the Inbox of what waits
 // for you. Props: none, the panel · { watch: true } the headless Inbox keeper (inbox.js) ·
@@ -10,13 +10,14 @@ import { InboxPanel, InboxWatch, agentsPanel } from "./inbox.js";
 export default class AgentHistory extends View {
   init(_props, cx) {
     const p = props() ?? {}, owner = owners.get(p.owner);
+    if ((p.watch || !p.view) && !checking()) listen(cx);
     if (p.watch) this.watch = new InboxWatch(cx);
     else if (p.view === "handoff") this.dialog = owner && new Handoff(cx, owner, p.session);
     else if (p.view === "rename") this.dialog = owner && new Rename(cx, owner, p.session);
     else if (!p.view) { this.panel = new HistoryPanel(cx); this.inbox = new InboxPanel(); }
   }
 
-  close() { this.panel?.close(); this.watch?.close(); }
+  close() { this.panel?.close(); this.inbox?.close(); this.watch?.close(); }
 
   render(cx) {
     const t = theme(), p = props() ?? {};

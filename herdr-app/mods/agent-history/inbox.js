@@ -3,6 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
+import { Reader } from "./reader.js";
 import { programIcon, segments, mono } from "./widgets.js";
 import { openInbox, waiting } from "./panels.js";
 
@@ -10,7 +11,7 @@ import { openInbox, waiting } from "./panels.js";
 // or done. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
 // draws them. shared "agents.segment" says which part of the panel shows: "sessions" | "inbox".
 
-export const ITEMS = "inbox.items", SEGMENT = "agents.segment";
+export const ITEMS = "inbox.items", SEGMENT = "agents.segment", OPEN = "inbox.open";
 const NOTIFIED = "inbox.notified";
 const BEAT = () => `${appHome()}/data/plans/watch.beat`;
 
@@ -40,7 +41,7 @@ export function inboxItems(reviews) {
   const items = reviews.map((r) => {
     const { space, tab } = where(r.terminal);
     return { id: r.id, kind: "review", terminal: r.terminal ?? null, space: space?.id ?? null, tab: tab?.id ?? null, title: titleOf(r), sub: subOf(space, tab, r.terminal),
-      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.mode, pid: r.pid };
+      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.mode, pid: r.pid, port: r.port, native: r.kind === "native" };
   });
   for (const a of agents()) {
     if ((a.status !== "blocked" && a.status !== "done") || reviewed.has(a.address)) continue;
@@ -52,8 +53,22 @@ export function inboxItems(reviews) {
   return items.sort((x, y) => rank(x) - rank(y) || (x.since ?? Infinity) - (y.since ?? Infinity));
 }
 
-// The toast's action and any other way in: the Agents panel on its Inbox.
+// The toast's action and any other way in: the Agents panel on its Inbox. Commands reach whichever copy is shown,
+// the panel or the headless keeper, so both listen. "inbox.latest" also opens the newest review Herdr can read.
 export const showInbox = openInbox;
+export function listen(cx) {
+  cx.spawn(async (cx) => {
+    for (;;) {
+      const command = await nextCommand();
+      if (command === "inbox.latest") {
+        const id = (shared(ITEMS) ?? []).filter((i) => i.kind === "review" && i.native).sort((a, b) => (a.since ?? 0) - (b.since ?? 0)).at(-1)?.id ?? null;
+        if (id) setShared(OPEN, { id, at: Date.now() });
+      }
+      if (command === "inbox" || command === "inbox.latest") showInbox();
+      cx.notify();
+    }
+  });
+}
 export const inboxWatched = () => inLayout("inbox-watch");
 
 const onScreen = (tabId) => window()?.visible !== false && spaces().some((s) => s.active && s.tabs.some((t) => t.id === tabId && t.active));
@@ -65,14 +80,6 @@ export class InboxWatch {
     this.notified = new Set(JSON.parse(localStorage.getItem(NOTIFIED) ?? "[]"));
     globalThis.inboxWatch?.watch?.cancel?.();
     globalThis.inboxWatch = this;
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const command = await nextCommand();
-        if (!this.mine()) return;
-        cx.notify();
-        if (command === "inbox") showInbox();
-      }
-    });
     cx.spawn(async (cx) => {
       await fs.mkdir(pendingDir(), { recursive: true }).catch(() => null);
       while (this.mine()) {
@@ -137,7 +144,7 @@ export class InboxWatch {
       changed = true;
       const { agent, space } = where(r.terminal);
       notify({ title: r.tag === "diff" ? "Diff waiting for review" : r.tag === "html" ? "Page waiting for review" : "Plan waiting for review",
-        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: "agent-history.inbox" } });
+        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: r.native ? "agent-history.inbox.latest" : "agent-history.inbox" } });
       if (!onScreen(r.tab)) playSound("blocked");
     }
     if (changed) localStorage.setItem(NOTIFIED, JSON.stringify([...this.notified]));
@@ -154,15 +161,25 @@ const age = (at) => {
 
 const programOf = (terminal) => agents().find((a) => a.address === terminal)?.program ?? panes().find((p) => p.terminal === terminal)?.program ?? terminals().find((x) => x.address === terminal)?.program ?? null;
 
-function open(it) {
-  if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
+function browse(it) {
   if (it.url) exec("open", [it.url]).catch((e) => notify({ title: "Couldn't open the review", body: String(e?.message ?? e), level: "error" }));
 }
 
 export class InboxPanel {
   constructor() {
     this.selected = null;
+    this.reader = null;
   }
+
+  open(it, cx) {
+    this.selected = it.id;
+    if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
+    if (!it.native) return browse(it);
+    this.reader?.release();
+    this.reader = new Reader(it, cx, (cx) => { this.reader?.release(); this.reader = null; cx.notify(); });
+  }
+
+  close() { this.reader?.release(); this.reader = null; }
 
   mark(t, it) {
     if (it.kind === "review") {
@@ -178,7 +195,7 @@ export class InboxPanel {
     const selected = this.selected === it.id;
     return h_flex().id(`ib-${it.id}`).flex_shrink_0().mx(6).px(10).py(7).gap(10).items_start().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.selected = it.id; open(it); cx.notify(); })
+      .on_click((_e, cx) => { this.open(it, cx); cx.notify(); })
       .child(div().pt(2).flex_none().child(programIcon(programOf(it.terminal), 14, t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(13).font_medium().child(it.title))
@@ -187,7 +204,18 @@ export class InboxPanel {
         .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(age(it.since))));
   }
 
-  render(t, items) {
+  // A toast clicked or `agent-history.inbox.latest` run: shared OPEN names the review to read.
+  follow(cx, items) {
+    const ask = shared(OPEN);
+    if (!ask?.at || ask.at === this.asked || Date.now() - ask.at > 10000) return;
+    this.asked = ask.at;
+    const it = items.find((i) => i.id === ask.id);
+    if (it) this.open(it, cx);
+  }
+
+  render(t, cx, items) {
+    this.follow(cx, items);
+    if (this.reader) return this.reader.render(t, cx);
     return div().size_full().relative().child(v_flex().id("ib-list").absolute().inset_0().overflow_y_scroll().py(6).gap(2)
       .when(items.length > 0, (el) => el.children(items.map((it) => this.row(t, it))))
       .when(!items.length, (el) => el.child(v_flex().pt(40).px(16).gap(4).items_center().text_size(12.5).text_color(t.dim)
@@ -204,5 +232,5 @@ export function agentsPanel(t, cx, history, inbox) {
       .child(h_flex().gap(8).items_baseline().child(div().text_size(13).font_semibold().child("Agents"))
         .when(n > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${n} waiting`))))
       .child(h_flex().child(segments(t, "ag-part", [["sessions", "Sessions"], ["inbox", n ? `Inbox ${n}` : "Inbox"]], part, (v) => setShared(SEGMENT, v)))))
-    .child(v_flex().flex_1().min_h(0).child(part === "inbox" ? inbox.render(t, items) : history.render(t, cx)));
+    .child(v_flex().flex_1().min_h(0).child(part === "inbox" ? inbox.render(t, cx, items) : history.render(t, cx)));
 }
