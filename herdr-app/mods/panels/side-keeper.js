@@ -4,9 +4,11 @@
 
 const SETTLE = 600; // ms the layout gets to follow before what it shows counts again
 
+// Global panels (Agents) have their own column, the same on every tab: they are neither remembered nor opened here.
 export class SideKeeper {
-  constructor(sides = {}) {
-    this.sides = { ...sides };  // tab -> { id, px }, only tabs with an open panel
+  constructor(sides = {}, global = []) {
+    this.global = global;
+    this.sides = Object.fromEntries(Object.entries(sides).filter(([, side]) => !global.includes(side?.id)));  // tab -> { id, px }, only tabs with an open panel
     this.tab = undefined;
     this.last = null;           // what the tab in view has: { id, px } or null
     this.away = null;           // its panel, put aside while the folder has no use for it
@@ -20,6 +22,7 @@ export class SideKeeper {
   step({ tab, now, px, enabled, asked, time, known }) {
     this.changed = false;
     if (!tab) return null;
+    if (this.global.includes(asked?.id)) asked = null;
     const opened = asked?.tab === tab && asked.at !== this.handled;
     if (opened) this.handled = asked.at;
     if (tab !== this.tab) {

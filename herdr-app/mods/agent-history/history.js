@@ -5,7 +5,8 @@ import { NAMES, agentFor, archive, canFork, goTo, keyOf, loadDetail, loadSession
 import { shellLine } from "./workbench-config.js";
 import { openMenu, openDialog, owners } from "./dialogs.js";
 import { locate } from "./worktrees-entry.js";
-import { gitSource, sideShown, takeFocus } from "./panels.js";
+import { gitSource, panelShown, takeFocus } from "./panels.js";
+import { inboxWatched, showInbox } from "./inbox.js";
 
 const ROW = 120, HEAD = 34, DAY = 86400000, NARROW = 430, TURNS = 3;
 const TEXT = "Geist"; // sessions are prose: the app's own proportional font, whatever the rest uses
@@ -58,12 +59,13 @@ export class HistoryPanel {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") this.handle.focus();
+        else if (command === "inbox" && !inboxWatched()) showInbox();
       }
     });
     let beat = 0;
     cx.timer.every(100, (cx) => {
       for (const fn of this.todo.splice(0)) fn(cx);
-      if (window()?.visible === false || sideShown() !== "agents") return;
+      if (window()?.visible === false || !panelShown("agents")) return;
       if (takeFocus("agents", this)) this.handle.focus();
       if (this.stretch().join("|") !== this.drawn || this.folder() !== this.drawnFor) cx.notify();
       if (++beat % 100 === 0) this.load(cx);

@@ -32,7 +32,7 @@ CLONES = [
         "patches": {"main.js": [
             (
                 '} from "./sidebar.js";',
-                '} from "./sidebar.js";\nimport { closeSide, isWide, openById, panelList, placeOf, sideShown, sideWidth, toggleWide } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
+                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting } from "./panels.js";\nimport { SideKeeper } from "./side-keeper.js";\nimport { panelHint } from "./keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./worktree-tabs.js";',
             ),
             # The row shows the tabs of one worktree at a time; keys and the wheel stay among them.
             ('    this.pressed = null;\n    this.scroll = ScrollHandle.new();', '    if (!checking()) watchTabs(cx);\n    this.pressed = null;\n    this.scroll = ScrollHandle.new();'),
@@ -43,6 +43,13 @@ CLONES = [
              '        .when(Boolean(t[shared("tabs.color")?.[c.id]]), el => el.child(div().size(7).rounded(4).flex_none().bg(t[shared("tabs.color")[c.id]])))\n'
              '        .child(div().min_w(0).max_w(170).truncate().child(name))\n        .when(!squeeze && Boolean(c.zoomed)'),
             ('const shown = space?.tabs ?? [];', 'const shown = placeTabs(space);'),
+            ('        this.rowWidth = width;', '        this.rowWidth = width;\n        if (Math.abs((shared(ROOM) ?? 0) - width / settings().zoom) > 4) setShared(ROOM, width / settings().zoom);'),
+            # A tab whose agent waits for a review: its pill instead of the spinner; a click opens the Inbox.
+            ('        .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))',
+             '        .when(!squeeze && Boolean(reviewOf({ tab: c.id })), el => el.child(h_flex().id(`review-${c.id}`).h(18).px(6).flex_none().items_center().rounded(5)\n'
+             '          .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().cursor_pointer().tooltip(reviewOf({ tab: c.id }).title || "Waiting for your review")\n'
+             '          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); openInbox(); }).child(reviewLabel(reviewOf({ tab: c.id })))))\n'
+             '        .when(!squeeze && !reviewOf({ tab: c.id }) && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))'),
             ('run("tab.move", { id: from, index: i + 1 });', 'run("tab.move", { id: from, index: space.tabs.findIndex(tab => tab.id === c.id) + 1 });'),
             (
                 'openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })',
@@ -53,32 +60,38 @@ CLONES = [
                 '    const prSummary = space ? shared(`bitbucket-pr.${space.id}`) : null;\n'
                 '    const workSpace = (shared("contexts.of")?.[space?.id] ?? "work") === "work";\n'
                 '    const place = placeOf(space), changed = place.n;\n'
+                '    // Agents: reviews and agents waiting for the person, with a dot when there are any.\n'
+                '    const inbox = waiting(), urgent = inbox.length > 0;\n'
                 '    // The buttons, as chosen in Workbench > Panels, with what each needs: Changes a repository here, Tasks and PR a Work space.\n'
                 '    const prLabel = prSummary?.id ? ` #${prSummary.id}${prSummary.open ? ` · ${prSummary.open}` : ""}${prSummary.drafts ? ` · ✎${prSummary.drafts}` : ""}` : "";\n'
                 '    const can = { changes: place.repo && !space?.machine, tasks: workSpace, pr: workSpace && (prSummary?.bb || prSummary?.id) };\n'
                 '    // The open panel always has its button, so it can be closed wherever you go with it.\n'
                 '    const open = sideShown(), closer = open ? 28 : 0;\n'
                 '    const buttons = panelList().filter(p => p.id === open || (!p.hidden && can[p.id] !== false && (p.id !== "pr" || can.pr)))\n'
-                '      .map(p => ({ ...p, label: p.name + (p.id === "changes" && changed ? ` ${changed}` : p.id === "pr" ? prLabel : "") }));\n'
+                '      .map(p => ({ ...p, label: p.name + (p.id === "changes" && changed ? ` ${changed}` : p.id === "agents" && inbox.length ? ` ${inbox.length}` : p.id === "pr" ? prLabel : "") }));\n'
                 '    // What has a use here; an open panel without one steps aside.\n'
                 '    const enabled = ["files", "agents", ...(place.repo ? ["git"] : []), ...(can.changes ? ["changes"] : []), ...(workSpace ? ["tasks"] : []), ...(workSpace && (!prSummary || can.pr) ? ["pr"] : [])];',
             ),
             (
                 'const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);',
-                'const panelWidths = buttons.reduce((n, p) => n + 33 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0), 28 + closer);',
+                'const panelWidths = buttons.reduce((n, p) => n + 33 + 7.6 * p.label.length + (p.id === "pr" && prSummary?.id ? 13 : 0) + (p.id === "agents" && urgent ? 13 : 0), 28 + closer);',
             ),
             (
                 'const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;',
-                'const iconWidths = buttons.length * 32 + (prLabel ? 13 : 0) + 28 + closer;',
+                'const iconWidths = buttons.length * 32 + (prLabel ? 13 : 0) + (urgent ? 13 : 0) + 28 + closer;',
             ),
             ('this.syncPanel(space, panel, body, enabled, cx);', 'this.keepPanel(space, enabled, cx);'),
             ('  syncPanel(space, panel, body, enabled, cx) {',
              '  // Every tab has its own sidebar: open or not, which panel, how wide (side-keeper.js).\n'
              '  keepPanel(space, enabled, cx) {\n'
-             '    const keeper = this.keeper ??= new SideKeeper(shared("panels.tabs") ?? {});\n'
+             '    const keeper = this.keeper ??= new SideKeeper(shared("panels.tabs") ?? {}, GLOBAL);\n'
              '    const todo = keeper.step({ tab: space?.tabs.find(tab => tab.active)?.id, now: sideShown(), px: sideWidth(), enabled,\n'
              '      asked: shared("panels.focus"), time: Date.now(), known: new Set(spaces().flatMap(s => s.tabs.map(tab => tab.id))) });\n'
              '    if (keeper.changed) cx.timer.after(1, () => setShared("panels.tabs", keeper.sides));\n'
+             '    // A narrow sheet has no room for a tab\'s panel and the Agents column both (panels.js).\n'
+             '    const fit = fitGlobal();\n'
+             '    if (fit?.run) cx.timer.after(1, () => fit.run());\n'
+             '    else if (fit?.later && !this.fitLater) { this.fitLater = true; cx.timer.after(fit.later, cx => { this.fitLater = false; cx.notify(); }); }\n'
              '    if (!todo) return;\n'
              '    cx.timer.after(700, cx => cx.notify());\n'
              '    if (todo.hide) {\n'
@@ -91,10 +104,10 @@ CLONES = [
              '    run("layout.show", { id: "panel" });\n'
              '  }\n\n'
              '  syncPanel(space, panel, body, enabled, cx) {'),
-            ('const on = panel && !panel.hidden && body?.active === id;', 'const on = sideShown() === id, key = panelHint(id);'),
+            ('const on = panel && !panel.hidden && body?.active === id;', 'const on = panelShown(id), key = panelHint(id);'),
             ('.accessibility_label(label).when(!panelLabels, el => el.tooltip(label))', '.accessibility_label(label).tooltip([!panelLabels && label, key].filter(Boolean).join("  ") || label)'),
             ('.hover(s => s.bg(t.hover)).on_mouse_down("left", stop)\n        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx))',
-             '.hover(s => s.bg(t.hover)).on_mouse_down("left", (e, cx) => { cx.stop_propagation(); const z = settings().zoom ?? 1, b = e.bounds; this.pressedBox = b ? { x: b.x / z, y: b.y / z, width: b.width / z, height: b.height / z } : null; })\n        .on_click(() => openById(id, this.pressedBox))'),
+             '.hover(s => s.bg(t.hover)).on_mouse_down("left", (e, cx) => { cx.stop_propagation(); const z = settings().zoom ?? 1, b = e.bounds; this.pressedBox = b ? { x: b.x / z, y: b.y / z, width: b.width / z, height: b.height / z } : null; })\n        .on_click(() => id === "agents" && urgent && !on ? openInbox() : openById(id, this.pressedBox))'),
             ('const panelButton = (id, label, icon) => {', 'const panelButton = (id, label, icon, extra) => {'),
             (
                 ".child(svg(icon).size(14)).when(panelLabels, el => el.child(label));",
@@ -104,7 +117,7 @@ CLONES = [
                 '.when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))\n'
                 '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
                 '.children(!panelIcons ? [] : buttons.map(p => panelButton(p.id, p.label, p.icon,\n'
-                '          p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))\n'
+                '          p.id === "agents" ? urgent && div().size(7).rounded(4).bg(t.blocked) : p.id === "pr" && prSummary?.id && div().size(7).rounded(4).bg({ ok: t.ansi2, warn: t.ansi3, bad: t.ansi1 }[prSummary.tone] ?? t.dim))))\n'
                 '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-wide", svg(`mods/panels/${isWide() ? "narrow" : "widen"}.svg`).size(14), isWide() ? "Back to its width" : "Widen the sidebar", () => toggleWide(rowWidth))))\n'
                 '        .when(panelIcons && Boolean(sideShown()), el => el.child(button("panel-close", svg("mods/workspace-chrome/x.svg").size(14), "Close the sidebar", () => closeSide())))',
             ),
@@ -155,6 +168,18 @@ CLONES = [
                     'import { contextSections } from "./contexts-ui.js";\nimport { WorktreeTree } from "./worktrees-tree.js";\nimport { spaceIcon, spaceTile } from "./space-icons.js";',
                 ),
                 (
+                    # The rail: how many reviews and agents wait for the person in a space, over its status glyph.
+                    'import { spaceIcon, spaceTile } from "./space-icons.js";',
+                    'import { spaceIcon, spaceTile } from "./space-icons.js";\nimport { waiting } from "./panels.js";',
+                ),
+                (
+                    '      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));',
+                    '      .child(waiting().some(i => i.space === w.id)\n'
+                    '        ? h_flex().absolute().right(0).top(0).min_w(13).h(13).px(3).rounded(7).justify_center().items_center().bg(t.blocked)\n'
+                    '          .text_size(9).font_bold().text_color(t.background).child(String(waiting().filter(i => i.space === w.id).length))\n'
+                    '        : div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));',
+                ),
+                (
                     'kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id }',
                     'kind: "popup", width: 236, height: 480, props: { menu: "space", space: w.id }',
                 ),
@@ -199,7 +224,29 @@ CLONES = [
                 (
                     'export const groupedBySpace = () => shared("agents.sort") === "grouped";',
                     'export const groupedBySpace = () => shared("agents.sort") === "grouped";\n'
-                    'import { contextOf, contextRank, contextLabel } from "./contexts-ui.js";',
+                    'import { contextOf, contextRank, contextLabel } from "./contexts-ui.js";\n'
+                    'import { openInbox, reviewLabel, reviewOf } from "./panels.js";',
+                ),
+                # An agent waiting for a review: its own pill, apart from "Needs you" and before working; a click opens the Inbox.
+                (
+                    'function mark(t, status, compact = false) {',
+                    'function reviewPill(t, address, compact = false) {\n'
+                    '  const item = reviewOf({ terminal: address });\n'
+                    '  if (!item) return null;\n'
+                    '  return h_flex().id(`review-${address}`).h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)\n'
+                    '    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().cursor_pointer().tooltip(item.title || "Waiting for your review")\n'
+                    '    .on_click((_e, cx) => { cx.stop_propagation(); openInbox(); }).child(compact ? "\\u25C6" : reviewLabel(item));\n'
+                    '}\n\n'
+                    'function mark(t, status, compact = false) {',
+                ),
+                (
+                    '      .child(mark(t, a.status, byPriority && !a.pinned));',
+                    '      .when(Boolean(reviewOf({ terminal: a.address })), el => el.child(reviewPill(t, a.address)))\n'
+                    '      .when(!reviewOf({ terminal: a.address }) || a.status === "blocked", el => el.child(mark(t, a.status, byPriority && !a.pinned)));',
+                ),
+                (
+                    '      .child(mark(t, a.status, true))));',
+                    '      .child(reviewPill(t, a.address, true) ?? mark(t, a.status, true))));',
                 ),
                 (
                     '    const byPriority = !groupedBySpace();\n    if (byPriority) top.sort(',
@@ -349,10 +396,23 @@ def patch_layout(layout):
     body["children"] = [c for c in body["children"] if c.get("id") == "files"] + [
         {"id": node_id, "type": "block", "content": {"mod": mod, "props": props}}
         for node_id, mod, props in (("side-changes", "wt-review", {}), ("side-git", "git-panel", {}), ("side-tasks", "bitbucket-pr", {"view": "board"}),
-                                    ("side-agents", "agent-history", {}), ("pr", "bitbucket-pr", {"bare": True}))]
+                                    ("pr", "bitbucket-pr", {"bare": True}))]
+    # Agents is of the whole window, not of a tab: its own column right of the sidebar, shown on every tab until
+    # closed (the "global" panels of panels.js), with the sidebar's look in every pane_gaps choice.
+    sheet = find(layout, "sheet")
+    if not sheet or panel not in sheet.get("children", []):
+        raise SystemExit("layout main changed: the 'panel' column is not in the 'sheet' row")
+    dock = {"id": "agents-dock", "type": "column", "hidden": True, "size": {"px": 340}, "min": 280, "max": 900,
+            "padding": panel.get("padding", [1, 0]),
+            "children": [{"id": "side-agents", "type": "block", "content": {"mod": "agent-history", "props": {}}}]}
+    sheet["children"].insert(sheet["children"].index(panel) + 1, dock)
+    for choice in (layout.get("options", {}).get("pane_gaps", {}).get("set") or {}).values():
+        if "panel" in choice:
+            choice["agents-dock"] = json.loads(json.dumps(choice["panel"]))
     # Headless helpers: always shown, so they start with the window, not when something is first opened.
     helpers = [helper("pr-poller", "bitbucket-pr", {"headless": True}), helper("prefix-launcher", "prefix-keys", {"launcher": True}),
-               helper("contexts", "contexts", {"headless": True}), helper("panels", "panels", {"headless": True})]
+               helper("contexts", "contexts", {"headless": True}), helper("panels", "panels", {"headless": True}),
+               helper("inbox-watch", "agent-history", {"watch": True})]
     ids = {h["id"] for h in helpers} | {"usage", "workbench-watch"}
     bottom["size"] = {"px": 26}
     helpers.append(helper("workbench-watch", "workbench", {"watch": True}))

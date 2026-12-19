@@ -1,0 +1,208 @@
+import { div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome } from "herdr";
+import * as fs from "fs/promises";
+import { pending, pendingDir } from "./plannotator.js";
+import { programIcon, segments, mono } from "./widgets.js";
+import { openInbox, waiting } from "./panels.js";
+
+// Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
+// or done. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
+// draws them. shared "agents.segment" says which part of the panel shows: "sessions" | "inbox".
+
+export const ITEMS = "inbox.items", SEGMENT = "agents.segment";
+const NOTIFIED = "inbox.notified";
+const BEAT = () => `${appHome()}/data/plans/watch.beat`;
+
+const base = (p) => String(p ?? "").split("/").filter(Boolean).at(-1) ?? "";
+const find = (n, id) => !n || typeof n !== "object" ? null : n.id === id ? n : [...(n.children ?? []), ...(n.floating ?? [])].reduce((hit, c) => hit ?? find(c, id), null);
+const inLayout = (id) => Boolean(find(layout(), id));
+
+// A terminal without a pane (one an agent started with hc run) is where its parent is.
+function tabOf(terminal, depth = 0) {
+  const tab = agents().find((a) => a.address === terminal)?.tab ?? panes().find((p) => p.terminal === terminal)?.tab;
+  const parent = !tab && depth < 5 && terminals().find((x) => x.address === terminal)?.parent;
+  return tab ?? (parent ? tabOf(parent, depth + 1) : null);
+}
+
+function where(terminal) {
+  const agent = agents().find((a) => a.address === terminal), tabId = tabOf(terminal);
+  const space = spaces().find((s) => s.tabs.some((t) => t.id === tabId));
+  return { agent, space, tab: space?.tabs.find((t) => t.id === tabId) };
+}
+
+const tagOf = (r) => r.mode === "plan" ? "plan" : r.mode === "review" ? "diff" : r.kind === "native" ? "md" : "html";
+const titleOf = (r) => r.label || base(Array.isArray(r.target) ? r.target[0] : r.target) || r.project || "Review";
+const subOf = (space, tab, terminal) => [space?.name, tab?.name, terminal].filter(Boolean).join(" · ");
+
+export function inboxItems(reviews) {
+  const reviewed = new Set(reviews.map((r) => r.terminal));
+  const items = reviews.map((r) => {
+    const { space, tab } = where(r.terminal);
+    return { id: r.id, kind: "review", terminal: r.terminal ?? null, space: space?.id ?? null, tab: tab?.id ?? null, title: titleOf(r), sub: subOf(space, tab, r.terminal),
+      tag: tagOf(r), since: r.openedAt ?? null, url: r.url, mode: r.mode, pid: r.pid };
+  });
+  for (const a of agents()) {
+    if ((a.status !== "blocked" && a.status !== "done") || reviewed.has(a.address)) continue;
+    const { space, tab } = where(a.address);
+    items.push({ id: `${a.status}:${a.address}`, kind: a.status, terminal: a.address, space: a.space, tab: a.tab,
+      title: a.pane_name || (tab?.named ? tab.name : a.title || a.tab_name), sub: subOf(space, tab, a.address), tag: null, since: a.since });
+  }
+  const rank = (i) => i.kind === "done" ? 1 : 0;
+  return items.sort((x, y) => rank(x) - rank(y) || (x.since ?? Infinity) - (y.since ?? Infinity));
+}
+
+// The toast's action and any other way in: the Agents panel on its Inbox.
+export const showInbox = openInbox;
+export const inboxWatched = () => inLayout("inbox-watch");
+
+const onScreen = (tabId) => window()?.visible !== false && spaces().some((s) => s.active && s.tabs.some((t) => t.id === tabId && t.active));
+
+export class InboxWatch {
+  constructor(cx) {
+    this.reviews = null;
+    if (checking()) return;
+    this.notified = new Set(JSON.parse(localStorage.getItem(NOTIFIED) ?? "[]"));
+    globalThis.inboxWatch?.watch?.cancel?.();
+    globalThis.inboxWatch = this;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (!this.mine()) return;
+        cx.notify();
+        if (command === "inbox") showInbox();
+      }
+    });
+    cx.spawn(async (cx) => {
+      await fs.mkdir(pendingDir(), { recursive: true }).catch(() => null);
+      while (this.mine()) {
+        try {
+          const w = this.watch = watchFolder(pendingDir());
+          await this.sync();
+          await w;
+        } catch { await cx.sleep(5000); }
+      }
+    });
+    cx.spawn(async (cx) => {
+      await fs.mkdir(pendingDir(), { recursive: true }).catch(() => null);
+      for (; this.mine(); await cx.sleep(3000)) await exec("touch", [BEAT()]).catch(() => null);
+    });
+    cx.spawn(async (cx) => {
+      for (let beat = 1; this.mine(); beat++) {
+        await cx.sleep(1000);
+        if (beat % (window()?.visible === false ? 10 : 5) === 0) await this.sync();
+        else this.publish();
+      }
+      this.watch?.cancel();
+    });
+  }
+
+  // One writer: a copy left from an older build or a closed block stops once a newer one starts.
+  mine() { return globalThis.inboxWatch === this; }
+
+  close() {
+    this.watch?.cancel();
+    if (!this.mine()) return;
+    globalThis.inboxWatch = null;
+    setBadge(null);
+  }
+
+  async sync() {
+    if (this.busy) { this.again = true; return; }
+    this.busy = true;
+    do {
+      this.again = false;
+      try { this.reviews = await pending(); } catch (e) { console.log(`inbox: ${e?.message ?? e}`); }
+    } while (this.again);
+    this.busy = false;
+    this.publish();
+  }
+
+  publish() {
+    if (!this.reviews || !this.mine()) return;
+    const items = inboxItems(this.reviews), json = JSON.stringify(items);
+    if (json !== JSON.stringify(shared(ITEMS) ?? null)) setShared(ITEMS, items);
+    const n = waiting(items).length;
+    if (n !== this.badge) { this.badge = n; setBadge(n ? String(n) : null); }
+    this.announce(items.filter((i) => i.kind === "review"));
+  }
+
+  announce(reviews) {
+    const ids = new Set(reviews.map((r) => r.id));
+    let changed = false;
+    for (const id of this.notified) if (!ids.has(id)) { this.notified.delete(id); changed = true; }
+    for (const r of reviews) {
+      if (this.notified.has(r.id)) continue;
+      this.notified.add(r.id);
+      changed = true;
+      const { agent, space } = where(r.terminal);
+      notify({ title: r.tag === "diff" ? "Diff waiting for review" : r.tag === "html" ? "Page waiting for review" : "Plan waiting for review",
+        body: [agent?.program?.name, space?.name, r.title].filter(Boolean).join(" · "), level: "info", action: { name: "agent-history.inbox" } });
+      if (!onScreen(r.tab)) playSound("blocked");
+    }
+    if (changed) localStorage.setItem(NOTIFIED, JSON.stringify([...this.notified]));
+  }
+}
+
+// ---- the panel
+
+const age = (at) => {
+  if (!at) return "";
+  const m = Math.floor((Date.now() - at) / 60000);
+  return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
+};
+
+const programOf = (terminal) => agents().find((a) => a.address === terminal)?.program ?? panes().find((p) => p.terminal === terminal)?.program ?? terminals().find((x) => x.address === terminal)?.program ?? null;
+
+function open(it) {
+  if (it.kind !== "review") return run("agent.focus", { terminal: it.terminal });
+  if (it.url) exec("open", [it.url]).catch((e) => notify({ title: "Couldn't open the review", body: String(e?.message ?? e), level: "error" }));
+}
+
+export class InboxPanel {
+  constructor() {
+    this.selected = null;
+  }
+
+  mark(t, it) {
+    if (it.kind === "review") {
+      const text = it.tag === "diff" || it.tag === "html" ? `${it.tag} ↗` : it.tag;
+      return div().h(17).px(5).flex().items_center().rounded(4).border_1().border_color(t.border).font_family(mono()).text_size(10.5).text_color(t.muted).child(text);
+    }
+    const blocked = it.kind === "blocked";
+    return div().h(17).px(6).flex().items_center().rounded(4).text_size(10.5).font_medium()
+      .bg(blocked ? t.blocked : `${t.done}2e`).text_color(blocked ? t.background : t.done).child(blocked ? "Needs you" : "Done");
+  }
+
+  row(t, it) {
+    const selected = this.selected === it.id;
+    return h_flex().id(`ib-${it.id}`).flex_shrink_0().mx(6).px(10).py(7).gap(10).items_start().rounded(7).cursor_pointer()
+      .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => { this.selected = it.id; open(it); cx.notify(); })
+      .child(div().pt(2).flex_none().child(programIcon(programOf(it.terminal), 14, t)))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().truncate().text_size(13).font_medium().child(it.title))
+        .child(div().truncate().font_family(mono()).text_size(11).text_color(t.dim).child(it.sub)))
+      .child(v_flex().flex_none().items_end().gap(4).child(this.mark(t, it))
+        .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(age(it.since))));
+  }
+
+  render(t, items) {
+    return div().size_full().relative().child(v_flex().id("ib-list").absolute().inset_0().overflow_y_scroll().py(6).gap(2)
+      .when(items.length > 0, (el) => el.children(items.map((it) => this.row(t, it))))
+      .when(!items.length, (el) => el.child(v_flex().pt(40).px(16).gap(4).items_center().text_size(12.5).text_color(t.dim)
+        .child(div().text_color(t.muted).child("Nothing is waiting."))
+        .child(div().whitespace_normal().text_center().child("Сюда приходят ревью Plannotator и агенты, которым нужны вы.")))));
+  }
+}
+
+// The Agents panel: its head with the two parts, then the part shown.
+export function agentsPanel(t, cx, history, inbox) {
+  const items = shared(ITEMS) ?? [], n = waiting(items).length, part = shared(SEGMENT) === "inbox" ? "inbox" : "sessions";
+  return v_flex().id("agents-panel").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground)
+    .child(v_flex().flex_none().px(12).pt(9).pb(8).gap(8).border_b(1).border_color(t.border)
+      .child(h_flex().gap(8).items_baseline().child(div().text_size(13).font_semibold().child("Agents"))
+        .when(n > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${n} waiting`))))
+      .child(h_flex().child(segments(t, "ag-part", [["sessions", "Sessions"], ["inbox", n ? `Inbox ${n}` : "Inbox"]], part, (v) => setShared(SEGMENT, v)))))
+    .child(v_flex().flex_1().min_h(0).child(part === "inbox" ? inbox.render(t, items) : history.render(t, cx)));
+}

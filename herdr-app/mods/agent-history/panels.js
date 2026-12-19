@@ -2,18 +2,20 @@ import { run, panes, agents, spaces, openOverlay, notify, shared, setShared, exe
 
 // My panels: the tabs of the one sidebar at the right, in the order and with the names chosen in Workbench > Panels.
 // Everything that opens or names one goes through here. Copied by workbench/sync.py into the mods that import it.
-// block: its child of the layout's "panel-body" stack (built by sync.py).
+// block: its child of the layout's "panel-body" stack (built by sync.py). global: not of a tab but of the whole window, in
+// its own column of the layout (block), shown on every tab until closed; side-keeper.js leaves it alone.
 
 export const PANELS = [
   { id: "files", name: "Files", icon: "mods/files/file.svg", block: "files" },
   { id: "changes", name: "Changes", icon: "mods/workspace-chrome/git-compare.svg", block: "side-changes" },
   { id: "git", name: "Git", icon: "mods/workspace-chrome/git-branch.svg", block: "side-git" },
   { id: "tasks", name: "Tasks", icon: "mods/bitbucket-pr/icons/list.svg", block: "side-tasks" },
-  { id: "agents", name: "Agents", icon: "mods/workspace-chrome/clock.svg", block: "side-agents" },
+  { id: "agents", name: "Agents", icon: "mods/workspace-chrome/clock.svg", block: "agents-dock", global: true },
   { id: "pr", name: "PR", icon: "mods/bitbucket-pr/icons/pr.svg", block: "pr" },
 ];
 
 // What the Workbench saved, published by its headless copy: { panels, prefix, keys, commands }.
+export const GLOBAL = PANELS.filter((p) => p.global).map((p) => p.id);
 export const config = () => shared("workbench.config") ?? {};
 
 // saved: [{ id, name?, hidden? }] in the person's order; panels it doesn't know yet come last.
@@ -54,13 +56,23 @@ export function sideShown() {
   return panel && !panel.hidden ? PANELS.find((p) => p.block === node(root, "panel-body")?.active)?.id ?? null : null;
 }
 
+// Whether a panel is in view: a tab's in the sidebar, a global one in its own column.
+export function panelShown(id) {
+  const p = PANELS.find((x) => x.id === id);
+  if (!p?.global) return sideShown() === id;
+  const col = node(layout(), p.block);
+  return Boolean(col && !col.hidden);
+}
+
 const FOCUS = "panels.focus";
 
 // Every tab has its own sidebar (side-keeper.js): an opening says for which tab it is.
 const askFocus = (id, tab = inTab().tab) => setShared(FOCUS, { id, tab, at: Date.now() });
 
 export function openSide(id, tab) {
+  if (GLOBAL.includes(id)) return showGlobal(id);
   noteTerminal();
+  if (narrow()) putAside();
   run("layout.select", { stack: "panel-body", child: PANELS.find((p) => p.id === id).block });
   run("layout.show", { id: "panel" });
   askFocus(id, tab);
@@ -68,6 +80,7 @@ export function openSide(id, tab) {
 
 export function closeSide() {
   run("layout.hide", { id: "panel" });
+  bringBack();
   const back = gitSource();
   if (back) run("pane.focus", { pane: back.pane });
 }
@@ -96,6 +109,7 @@ export function toggleWide(room) {
 // drop-down offering to make one, not an empty panel: `under` the pressed button (its box in window points), in the
 // middle when it came from a key.
 export async function openById(id, under = null) {
+  if (GLOBAL.includes(id)) return toggleGlobal(id);
   if (sideShown() === id) return closeSide();
   if ((id === "tasks" || id === "pr") && shared("contexts.of")?.[activeSpace()?.id] === "personal")
     return notify({ title: `${panelList().find((p) => p.id === id).name} is for Work spaces`, body: "Switch to a Work space to open it.", timeout: 4000 });
@@ -130,3 +144,68 @@ export function gitAt(path) {
 // What the tab row knows of a space's folder (a repository until found otherwise, so nothing pops in late):
 // { repo, n } (n: changed files), counted by the headless copy of this mod.
 export const placeOf = (space) => shared("panels.places")?.[space?.id] ?? { repo: true, n: 0 };
+
+// ---- the global panels (Agents): their own columns, beside the sidebar
+
+// The width of the sheet (the tab row's), published by my-sheet-tabs. Below NARROW a tab's panel and the Agents column
+// don't both fit: opening a tab's panel puts the column aside, closing it brings the column back.
+export const ROOM = "panels.room", NARROW = 1100;
+const ASIDE = "panels.aside"; // { ids: the global panels put aside, to come back; at: the last change of the columns }
+const SETTLE = 800; // ms the layout gets to follow before the tab row corrects it
+const narrow = () => (shared(ROOM) ?? Infinity) < NARROW;
+const blockOf = (id) => PANELS.find((p) => p.id === id).block;
+const aside = () => shared(ASIDE)?.ids ?? [];
+const setAside = (ids) => setShared(ASIDE, { ids, at: Date.now() });
+
+function putAside() {
+  const shown = GLOBAL.filter(panelShown);
+  if (!shown.length) return;
+  setAside([...new Set([...aside(), ...shown])]);
+  for (const id of shown) run("layout.hide", { id: blockOf(id) });
+}
+
+function bringBack() {
+  const back = aside();
+  if (!back.length) return;
+  setAside([]);
+  for (const id of back) run("layout.show", { id: blockOf(id) });
+}
+
+export function showGlobal(id) {
+  setAside(aside().filter((x) => x !== id));
+  if (narrow() && sideShown()) run("layout.hide", { id: "panel" });
+  run("layout.show", { id: blockOf(id) });
+  askFocus(id);
+}
+
+export function toggleGlobal(id) {
+  if (!panelShown(id)) return showGlobal(id);
+  setAside(aside().filter((x) => x !== id));
+  run("layout.hide", { id: blockOf(id) });
+  const back = gitSource();
+  if (back) run("pane.focus", { pane: back.pane });
+}
+
+// Asked by the tab row on every render: on a narrow sheet a tab's panel that came by itself (a switch of tabs) puts
+// the global columns aside too, and its leaving brings them back. Returns { run } to do in a timer, { later: ms } to
+// ask again once the layout had time to follow, or null.
+export function fitGlobal(now = Date.now()) {
+  const both = narrow() && Boolean(sideShown());
+  const todo = both && GLOBAL.some(panelShown) ? putAside : !both && aside().length ? bringBack : null;
+  if (!todo) return null;
+  const wait = SETTLE - (now - (shared(ASIDE)?.at ?? 0));
+  return wait > 0 ? { later: wait + 50 } : { run: todo };
+}
+
+// ---- the Inbox (published by agent-history's watcher): reviews and agents waiting for the person
+
+export const inboxItems = () => shared("inbox.items") ?? [];
+export const waiting = (items = inboxItems()) => items.filter((i) => i.kind === "review" || i.kind === "blocked");
+export const reviewOf = ({ terminal, tab }) => inboxItems().find((i) => i.kind === "review" && (terminal ? i.terminal === terminal : i.tab === tab)) ?? null;
+export const reviewLabel = (item) => (item.tag === "diff" ? "\u25C6 Diff" : "\u25C6 Review");
+
+// The Agents column on its Inbox.
+export function openInbox() {
+  setShared("agents.segment", "inbox");
+  if (!panelShown("agents")) showGlobal("agents");
+}

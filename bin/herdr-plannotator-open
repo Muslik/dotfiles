@@ -1,0 +1,128 @@
+#!/usr/bin/env -S python3 -I
+"""PLANNOTATOR_BROWSER for Herdr: Plannotator runs `<this> <url>` instead of a browser.
+
+Its parent process is the Plannotator server, whose ~/.plannotator/sessions/<ppid>.json says
+what the review is. Inside a Herdr terminal, while Herdr's Inbox watcher beats
+(data/plans/watch.beat fresher than 10 s), the review goes to the Inbox: a pending file in
+<herdr-app home>/data/plans/pending/ and the label plannotator.review=<id> on the waiting
+agent's terminal. Reviews Herdr cannot show natively
+(HTML, URL, code review, goal setup) also open in the browser. Everything else, or anything
+outside Herdr, opens in the browser as before.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+BEAT_FRESH_S = 10
+NATIVE_EXT = (".md", ".markdown", ".mdx", ".txt")
+QUEUED_BROWSER_MODES = {"review", "goal-setup", "setup-goal"}
+
+
+def browser(url):
+    os.execvp("open", ["open", url])
+
+
+def watcher_alive(home):
+    try:
+        return time.time() - os.stat(os.path.join(home, "data", "plans", "watch.beat")).st_mtime < BEAT_FRESH_S
+    except OSError:
+        return False
+
+
+def tool(name):
+    return shutil.which(name) or next(
+        (p for p in (os.path.expanduser(f"~/.local/bin/{name}"), f"/opt/homebrew/bin/{name}") if os.access(p, os.X_OK)),
+        None,
+    )
+
+
+def quiet(argv, timeout=3):
+    try:
+        return subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def session(pid):
+    path = os.path.expanduser(f"~/.plannotator/sessions/{pid}.json")
+    for _ in range(10):
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            time.sleep(0.05)
+    return None
+
+
+def native(info):
+    mode = info.get("mode") or ""
+    if mode == "plan":
+        return True
+    if not mode.startswith("annotate"):
+        return False
+    target = info.get("target")
+    targets = target if isinstance(target, list) else [target] if target else []
+    if not targets:
+        return True
+    return all(isinstance(t, str) and (t.lower().endswith(NATIVE_EXT) or os.path.isdir(t)) for t in targets)
+
+
+def main(url):
+    terminal = os.environ.get("HC_TERMINAL_ID")
+    home = os.environ.get("HERDR_APP_HOME") or os.path.expanduser("~/.config/herdr-app")
+    hc = tool("hc")
+    if not terminal or not hc or not watcher_alive(home):
+        browser(url)
+    info = session(os.getppid())
+    if not info:
+        browser(url)
+    mode = info.get("mode") or ""
+    is_native = native(info)
+    if not is_native and mode not in QUEUED_BROWSER_MODES and not mode.startswith("annotate"):
+        browser(url)
+    if not is_native:
+        subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    pid = info.get("pid") or os.getppid()
+    item = {
+        "id": info.get("reviewId") or f"pid-{pid}",
+        "pid": pid,
+        "port": info.get("port"),
+        "url": url,
+        "mode": mode,
+        "target": info.get("target"),
+        "label": info.get("label"),
+        "project": info.get("project"),
+        "hostSession": info.get("hostSession"),
+        "reviewId": info.get("reviewId"),
+        "terminal": terminal,
+        "startedAt": info.get("startedAt"),
+        "kind": "native" if is_native else "browser",
+        "openedAt": int(time.time() * 1000),
+    }
+    pending = os.path.join(home, "data", "plans", "pending")
+    try:
+        os.makedirs(pending, exist_ok=True)
+        tmp = os.path.join(pending, f"{pid}.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(item, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, os.path.join(pending, f"{pid}.json"))
+    except OSError:
+        if is_native:
+            browser(url)
+        return
+    quiet([hc, "label", terminal, f"plannotator.review={item['id']}"])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(2)
+    try:
+        main(sys.argv[1])
+    except Exception:
+        browser(sys.argv[1])
