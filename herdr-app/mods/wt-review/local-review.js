@@ -58,11 +58,12 @@ import { icon } from "./lib/ui/icons.js";
  * @typedef {import("./lib/review/review-core.js").DiffLine} DiffLine
  * @typedef {import("./lib/review/review-core.js").Hunk} Hunk
  * @typedef {import("./lib/review/review-core.js").Thread} Thread
- * @typedef {import("./lib/review/review-core.js").Diff} Diff
+ * @typedef {import("./lib/review/review-core.js").Diff<import("./lib/clients/git.js").Hunk>} Diff a local diff is git's (fileDiff):
+ *   its hunks carry their own patch
  * @typedef {import("./lib/review/review-core.js").TreeRow<LocalFile>} TreeRow
  * @typedef {import("./lib/git-ui/panel.js").GitPanel} GitPanel
  * @typedef {import("./lib/clients/git.js").StatusFile} StatusFile
- * @typedef {import("./lib/clients/plannotator.js").Review} Gate
+ * @typedef {import("./lib/config/state.js").InboxItem} Gate the code review an agent waits for
  * @typedef {import("./local-git.js").LocalFile} LocalFile
  * @typedef {import("./local-git.js").Revisions} Revisions
  * @typedef {import("./agent-link.js").Reply} Reply
@@ -144,7 +145,7 @@ function numbered(text, line, radius = 3) {
 
 /**
  * The local review of one worktree: its changes in three scopes, comments for its agent, the AI pre-review, Ask.
- * @extends {DiffReview<LocalFile>}
+ * @extends {DiffReview<LocalFile, Diff>}
  */
 export class LocalReview extends DiffReview {
   /**
@@ -1614,7 +1615,7 @@ export class LocalReview extends DiffReview {
         .when(Boolean(index), (el) =>
           el.child(
             at && !at.conflict && g.canToggle(at)
-              ? checkbox(`wr-stage-${i}`, /** @type {0 | 1 | 2} */ (at.check), (_e, cx) => g.toggleStage([at], cx), {
+              ? checkbox(`wr-stage-${i}`, at.check, (_e, cx) => g.toggleStage([at], cx), {
                   tip: at.check === 1 ? "Staged: uncheck to unstage" : "Stage for the commit",
                 })
               : div().w(HEIGHT.badge).flex_none(),
@@ -1650,7 +1651,8 @@ export class LocalReview extends DiffReview {
     };
     /** @type {(TreeRow | ListItem)[]} */
     const items = [...this.treeRows(new Set(files.map((f) => f.path)))];
-    const draw = (/** @type {any} */ r) => (r.el ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12));
+    const draw = (/** @type {TreeRow | ListItem} */ r) =>
+      "el" in r ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12);
     // Everything uncommitted at once: stage all, or unstage all.
     const all = index && !g.conflictMode() ? [...index.values()].filter((f) => !f.conflict) : [];
     if (all.length) {
@@ -1793,8 +1795,7 @@ export class LocalReview extends DiffReview {
       hi = Number(r.key.slice(1)),
       key = `${this.selected}\0${hi}`;
     const file = this.files?.find((f) => f.path === this.selected),
-      // a local diff is git's (fileDiff): its hunks carry their own patch
-      h = /** @type {import("./lib/clients/git.js").Hunk | undefined} */ (this.diffs.get(this.selected)?.diff?.hunks[hi]);
+      h = this.diffs.get(this.selected)?.diff?.hunks[hi];
     if (this.state?.scope !== "uncommitted" || !h?.patch || (file?.from && file.from !== file.path)) return row;
     const confirm = this.confirmHunk === key;
     return row
@@ -1895,7 +1896,8 @@ export class LocalReview extends DiffReview {
         ...diff.threads.map(card),
       ]);
     }
-    /** @type {any[]} the diff's rows with the header and the composer mixed in */
+    /** @type {(import("./lib/review/review-core.js").Row<ReviewThread> | { kind: "header", h: number } | { kind: "composer", key: string })[]} the
+     *  diff's rows with the header and the composer mixed in */
     const rows = [{ h: HEIGHT.header, kind: "header" }, ...this.rowsOf(entry, diff.threads)];
     if (this.composer) {
       const at = this.composer.afterThread

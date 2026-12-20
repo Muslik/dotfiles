@@ -12,8 +12,26 @@ import { call } from "./http.js";
 
 /**
  * A waiting review, as its pending file says.
- * @typedef {{ id: string, pid?: number, port?: number, mode?: string, label?: string, terminal?: string | null, target?: string | null,
- *   project?: string | null, hostSession?: string, openedAt?: number, startedAt?: string, url?: string, [more: string]: any }} Review
+ * @typedef {{ id: string, pid?: number, port?: number, mode?: string, label?: string, terminal?: string | null,
+ *   target?: string | string[] | null, kind?: "native" | "worktree", project?: string | null, hostSession?: string, openedAt?: number,
+ *   startedAt?: string, url?: string, [more: string]: any }} Review
+ *   kind: "native" a document Herdr reads, "worktree" a code review of a checkout
+ * @typedef {Pick<Review, "id" | "pid" | "port" | "mode" | "terminal" | "target" | "project">} ReviewAt a review's server and what
+ *   it is about: a Review, or its Inbox item
+ * @typedef {{ label: string, description?: string, recommended?: boolean, settled?: boolean }} QuestionChoice settled: already
+ *   decided, stays on
+ * @typedef {{ key: string, kind: string, prompt: string, line: number, context?: string, choices?: QuestionChoice[] }} Question
+ *   a `:::question` block as Plannotator reads it · kind: "single" | "multi" | "text" · line: 1-based, in the document
+ * @typedef {{ path: string, name: string }} Attachment a picture sent with the feedback: an absolute path
+ * @typedef {{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT", text?: string, originalText?: string, source?: string,
+ *   start?: number, end?: number, images?: Attachment[], isQuickLabel?: boolean, quickLabelTip?: string }} Note
+ *   a draft note, in Plannotator's shape: start, end are offsets into the whole document; source: the Markdown there
+ * @typedef {{ selected: string[], text?: string, note?: string }} Answer the person's answer to a `:::question` block
+ * @typedef {{ base: string, text: string, path?: string }} Edit the person's edit: base is the text it was made on; path when
+ *   saved to that file
+ * @typedef {{ text: string, source?: string }} AiScope the selection an Ask AI question is about
+ * @typedef {{ id: string, question: string, scope?: AiScope, answer?: string, error?: string, state: "asking" | "done",
+ *   at: number }} AiQuestion a question to the review server's AI and its answer
  * @typedef {{ text: string, serverSession: string, gate?: boolean, planRevision?: number, previous: string | null, original?: string }} ReviewDocument
  *   original: the text as the server sent it, kept by the reader while the person edits `text`
  * @typedef {{ feedback: string, annotations: any[] }} Feedback
@@ -38,9 +56,9 @@ const SCRIPTS = () => `${appHome()}/lib/clients/plannotator`;
 const local = (terminal) => Boolean(terminal) && !terminal.includes("/");
 /** @param {string} terminal */
 const unlabel = (terminal) => exec("hc", ["label", terminal, `${LABEL}=`], { timeout: 5000 }).catch(() => /** @type {ExecResult | null} */ (null));
-/** @param {Review} r @param {string} path */
+/** @param {ReviewAt} r @param {string} path */
 const api = (r, path) => `http://127.0.0.1:${r.port}${path}`;
-/** @param {Review} r @param {string} path @param {any} body */
+/** @param {ReviewAt} r @param {string} path @param {any} body */
 const post = (r, path, body) => call(api(r, path), { method: "POST", body });
 /** @param {{ json(): Promise<any> }} res @returns {Promise<any>} */
 const jsonOf = (res) => res.json().catch(() => ({}));
@@ -131,7 +149,7 @@ export async function pending() {
 /**
  * An answered review leaves at once, not when Plannotator exits: its pending file (the one of this review's server, when
  * the review says which pid it is) and its terminal's label, when the label still names this review.
- * @param {Review} r
+ * @param {ReviewAt} r
  * @returns {Promise<void>}
  */
 export async function settle(r) {
@@ -149,7 +167,7 @@ export async function settle(r) {
 /**
  * The document of a waiting review. Throws when the server is gone or answers in a shape this doesn't know (then the
  * browser is the way).
- * @param {Review} r
+ * @param {ReviewAt} r
  * @returns {Promise<ReviewDocument>}
  */
 export async function document(r) {
@@ -194,7 +212,7 @@ const SUBJECT = { plan: ["Plan Feedback", "plan"], "annotate-last": ["Message Fe
  * comment, { type: "COMMENT" | "DELETION", text?, originalText, start, end } on the document's Markdown source and pictures
  * attached to the whole review ({ path, name }), and answers to its `:::question` blocks ({ line, answer } with
  * Plannotator's QuestionAnswer). null when there's nothing to say.
- * @param {Review} r @param {ReviewDocument} doc @param {string} comment @param {any[]} notes
+ * @param {ReviewAt} r @param {ReviewDocument} doc @param {string} comment @param {any[]} notes
  * @param {{ path: string, name: string }[]} [images] @param {{ line: number, answer: any }[]} [answers]
  * @param {{ base: string, text: string, path?: string } | null} [edit]
  * @returns {Promise<Feedback | null>}
@@ -212,7 +230,7 @@ export async function exportFeedback(r, doc, comment, notes, images = [], answer
  * The document's `:::question` blocks as Plannotator reads them (questions.ts under bun): [{ blockId, line, kind, prompt,
  * context, choices, key, recommendation }]. [] when there are none or bun can't read them.
  * @param {string} markdown
- * @returns {Promise<any[]>}
+ * @returns {Promise<Question[]>}
  */
 export async function questions(markdown) {
   if (!markdown.includes(":::question")) return [];
@@ -228,7 +246,7 @@ export async function questions(markdown) {
  * Answers a plan or document review. decision: "approve" | "changes"; out: exportFeedback's answer or null.
  * Resolves "sent", "decided" (someone answered first) or "stale" (a new version came); throws when the server can't be
  * reached or refuses.
- * @param {Review} r @param {ReviewDocument} doc @param {"approve" | "changes"} decision @param {Feedback | null} out
+ * @param {ReviewAt} r @param {ReviewDocument} doc @param {"approve" | "changes"} decision @param {Feedback | null} out
  * @returns {Promise<Decision>}
  */
 export async function decide(r, doc, decision, out) {
@@ -253,7 +271,7 @@ export async function decide(r, doc, decision, out) {
 /**
  * Closes a document review without an answer, as Plannotator's Close does (/api/exit: the agent gets "dismissed").
  * Resolves true when it is closed (or someone answered first); plans have no such way and stay.
- * @param {Review} r @param {ReviewDocument} doc
+ * @param {ReviewAt} r @param {ReviewDocument} doc
  * @returns {Promise<boolean>}
  */
 export async function dismiss(r, doc) {
@@ -271,7 +289,7 @@ const cwdOf = (terminal) => panes().find((p) => p.terminal === terminal)?.cwd ??
 /**
  * The code review (`plannotator review`) an agent working in root waits for, from the Inbox's shared "inbox.items", or null.
  * @param {string} root
- * @returns {Review | null}
+ * @returns {import("../config/state.js").InboxItem | null}
  */
 export function codeReviewFor(root) {
   return (shared("inbox.items") ?? []).find((i) => i.kind === "review" && i.worktree && i.port && inside(cwdOf(i.terminal), root)) ?? null;
@@ -301,7 +319,7 @@ export function codeAnnotations(list) {
 /**
  * Answers a code review with the comments (none: approves); the text is Plannotator's exportReviewFeedback
  * (feedback-review.ts under bun). Throws when Plannotator refuses or is gone.
- * @param {Review} r @param {ReviewComment[]} list
+ * @param {ReviewAt} r @param {ReviewComment[]} list
  * @returns {Promise<void>}
  */
 export async function answerCodeReview(r, list) {
@@ -330,7 +348,7 @@ const errorOf = (body, status) => {
 
 /**
  * The review server's AI, as Plannotator's AI tab uses it.
- * @param {Review} r
+ * @param {ReviewAt} r
  * @returns the AI: capabilities, session, query
  */
 export function ai(r) {
@@ -469,7 +487,7 @@ export async function history(since = 0) {
 /**
  * The version of an annotated file before this one, from Plannotator's history (~/.plannotator/history/<project>/
  * annotate-<name>-<hash>/NNN.md): the folder whose newest version is this text. null when there is none.
- * @param {Review} r @param {string} text
+ * @param {ReviewAt} r @param {string} text
  * @returns {Promise<string | null>}
  */
 export async function previousVersion(r, text) {

@@ -9,7 +9,7 @@
  * A way to make worktrees: shell command templates with {branch} {base} {path} {repo} {main} {dir}.
  * @typedef {{ id: string, name: string, builtIn?: boolean, create?: string, attach?: string, path?: string, remove?: string,
  *   forceRemove?: string, pattern?: string, patternHint?: string, dir?: string, [more: string]: any }} Method
- * @typedef {{ methods?: Method[], default?: string, tool?: Partial<Method>, repos?: Record<string, any>, [more: string]: any }} SavedMethods worktrees.json
+ * @typedef {{ methods?: Method[], default?: string, tool?: Partial<Method>, repos?: Record<string, { method?: string, base?: string }>, [more: string]: any }} SavedMethods worktrees.json
  */
 
 /** The built-in method: plain `git worktree`. @type {Method} */

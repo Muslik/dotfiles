@@ -17,9 +17,9 @@ const INTERPRETERS = /^(node|bun|deno|python[\d.]*|ruby|php|java|uv|uvx|npx|pnpm
 const GENERIC = new Set(["index", "cli", "main", "bin", "server", "start", "run"]);
 
 /**
- * @typedef {{ key: string, pid: number, port: number, host: string, cmd: string }} Listener a listening socket as lsof shows it
- * @typedef {{ name: string, via: string | null }} Described what the process is: its name and the interpreter running it
- * @typedef {Listener & Described & { cwd: string | null, root: string | null }} Port a listening port with its process and checkout
+ * @typedef {import("./lib/config/state.js").Listener} Listener
+ * @typedef {import("./lib/config/state.js").Described} Described
+ * @typedef {import("./lib/config/state.js").Port} Port
  */
 
 /** @param {string} out */

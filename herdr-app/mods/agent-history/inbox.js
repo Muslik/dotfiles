@@ -38,10 +38,7 @@ import { HistoryPanel } from "./history.js";
 /**
  * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
  * @typedef {import("./lib/clients/plannotator.js").Review} Review
- * @typedef {{ id: string, kind: "review" | "blocked" | "done", terminal: string | null, space: string | null, tab: string | null,
- *   title: string, sub: string, tag: string | null, since: number | null, url?: string, mode?: string, pid?: number, port?: number,
- *   target?: string | null, project?: string | null, native?: boolean, worktree?: boolean }} Item
- *   what waits: a review (its tag: plan | diff | md | html; native: Herdr reads it) or an agent blocked or done
+ * @typedef {import("./lib/config/state.js").InboxItem} Item what waits: a review or an agent blocked or done
  * @typedef {{ id?: string, children?: LayoutNode[], floating?: LayoutNode[] }} LayoutNode
  * @typedef {{ spawn: (job: (cx: any) => Promise<void>) => void, notify: () => void }} Later what stands in for a cx in a popover: runs as the panel's own task
  * @typedef {any} El a gpui element
@@ -54,7 +51,7 @@ const NOTIFIED = "inbox.notified";
 const BEAT = () => `${appHome()}/data/plans/watch.beat`;
 
 /** The items, as the keeper writes them. @returns {Item[]} */
-const items = () => /** @type {Item[]} */ (shared(ITEMS) ?? []);
+const items = () => shared(ITEMS) ?? [];
 const kept = /** @type {{ inboxCommands?: Map<string, number>, inboxWatch?: InboxWatch | null }} */ (globalThis);
 
 /** @param {unknown} p */

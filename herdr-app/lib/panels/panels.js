@@ -13,14 +13,14 @@ export { PANELS, panelList };
  * @typedef {import("herdr").PaneInfo} PaneInfo
  * @typedef {import("../config/state.js").InboxItem} InboxItem
  * @typedef {{ id?: string, hidden?: boolean, active?: string, size?: { px?: number, weight?: number }, children?: LayoutNode[] }} LayoutNode
- * @typedef {{ mod: string, props: any, tab: string, title?: string }} PaneMod a mod pane we opened: what it shows
+ * @typedef {import("../config/state.js").PaneMod} PaneMod a mod pane we opened: what it shows
  * @typedef {PaneMod & { at: number }} PaneAsk a mod pane asked for, not there yet
  */
 
 // What the Workbench saved, published by its headless copy: { panels, prefix, keys, commands }.
 /** Ids of the global panels (their own column, not a tab's). */
 export const GLOBAL = PANELS.filter((p) => p.global).map((p) => p.id);
-/** What the Workbench saved (workbench.json), or {}. */
+/** What the Workbench saved (workbench.json), or {}. @returns {Partial<import("../config/workbench.js").WorkbenchConfig>} */
 export const config = () => shared("workbench.config") ?? {};
 
 /** The shown space. @returns {import("herdr").SpaceInfo | undefined} */
@@ -122,15 +122,14 @@ const STRIP = 300,
 /** The sidebar's width, px. @returns {number} */
 export const sideWidth = () => node(/** @type {LayoutNode} */ (layout()), "panel")?.size?.px ?? USUAL;
 const WIDE = "panels.wide"; // { px: widened to, back: the width before }
-/** @returns {{ px: number, back: number } | undefined} */
-const wide = () => /** @type {any} */ (shared(WIDE));
+const wide = () => shared(WIDE);
 /** Whether the sidebar is at the width toggleWide gave it. @returns {boolean} */
 export const isWide = () => Math.abs(sideWidth() - (wide()?.px ?? -100)) < 2; // dragged since: its width is the person's again
 /** Widens the sidebar to almost `room`, or back to the width it had. @param {number} room the sheet's width, px */
 export function toggleWide(room) {
   if (isWide()) return run("layout.resize", { id: "panel", px: wide().back });
   const px = Math.max(USUAL, Math.round(room - STRIP));
-  setShared(WIDE, /** @type {any} */ ({ px, back: sideWidth() < px - 40 ? sideWidth() : USUAL }));
+  setShared(WIDE, { px, back: sideWidth() < px - 40 ? sideWidth() : USUAL });
   run("layout.resize", { id: "panel", px });
 }
 
@@ -425,7 +424,7 @@ export function splitMod(host, mod, modProps, { title = mod, direction = "right"
 
 /** The headless copy, often: a new mod pane takes the oldest matching ask of its tab; gone panes leave the list. */
 export function claimPanes() {
-  const known = /** @type {Record<string, PaneMod>} */ (shared(PANE_MODS) ?? {});
+  const known = shared(PANE_MODS) ?? {};
   const all = panes(),
     live = new Set(all.map((p) => p.pane));
   /** @type {PaneAsk[]} */
@@ -455,7 +454,7 @@ const floatKey = (info) => `float-${info.mod}-${[...JSON.stringify(info.props)].
 
 /** A mod pane into a window over the workspace: a bar to drag it by (the float mod), the mod below. @param {string} pane */
 export function floatPane(pane) {
-  const info = /** @type {PaneMod} */ ((shared(PANE_MODS) ?? {})[pane]);
+  const info = (shared(PANE_MODS) ?? {})[pane];
   if (!info) return;
   const key = floatKey(info);
   setShared(FLOATS, { ...(shared(FLOATS) ?? {}), [key]: info });

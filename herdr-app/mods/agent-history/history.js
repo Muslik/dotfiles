@@ -644,7 +644,7 @@ export class HistoryPanel {
                 .items_center()
                 .child(
                   tag(this.place(s).name || "no folder", { icon: s.branch ? "git-branch" : "folder-open" })
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .max_w("100%")
                     .overflow_hidden(),
                 ),
@@ -948,7 +948,7 @@ export class HistoryPanel {
                     cx.notify();
                   },
                   { kind: "ghost", size: "sm", icon: "archive", tip: this.archived ? "Back to the others" : "Show the archive" },
-                ).when(this.archived, (/** @type {El} */ el) => el.text_color(t.accent)),
+                ).when(this.archived, (el) => el.text_color(t.accent)),
               )
               .child(
                 iconButton("ah-filter", "filter", this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu(), {

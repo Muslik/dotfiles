@@ -24,16 +24,15 @@ import { button, checkbox, count, empty, failure, iconButton, loading, pill, rad
  * @typedef {import("./blocks.js").Block} Block
  * @typedef {import("./note.js").Note} Note
  * @typedef {import("./note.js").Ask} Ask
- * @typedef {import("./images.js").Attachment} Attachment
+ * @typedef {import("./lib/clients/plannotator.js").Attachment} Attachment
  * @typedef {import("./images.js").Picture} Picture
  * @typedef {import("./lib/clients/plannotator.js").ReviewDocument} ReviewDocument
  * @typedef {{ x: number, y: number }} Point
  * @typedef {{ kind: "same" | "add" | "del", text: string }} DiffLine
- * @typedef {{ label: string, description?: string, recommended?: boolean, settled?: boolean }} QuestionChoice settled: already decided, stays on
- * @typedef {{ key: string, kind: string, prompt: string, line: number, context?: string, choices?: QuestionChoice[] }} Question
- *   a `:::question` block as Plannotator reads it · kind: "single" | "multi" | "text" · line: 1-based, in the document
- * @typedef {{ selected: string[], text?: string, note?: string }} Answer
- * @typedef {{ base: string, text: string, path?: string }} Edit the person's edit: base is the text it was made on; path when saved to that file
+ * @typedef {import("./lib/clients/plannotator.js").QuestionChoice} QuestionChoice
+ * @typedef {import("./lib/clients/plannotator.js").Question} Question
+ * @typedef {import("./lib/clients/plannotator.js").Answer} Answer
+ * @typedef {import("./lib/clients/plannotator.js").Edit} Edit
  * @typedef {Picture & { error?: string }} Shown a picture of the document as loaded: { error } alone when it couldn't be
  * @typedef {{ wide?: boolean, pane?: boolean, onBack?: (cx?: any) => void, onDone?: (cx?: any) => void }} ReaderOptions
  *   wide: in a window · pane: in a pane of its agent's tab · onBack leaves the reader, onDone after a decision is sent
@@ -236,7 +235,7 @@ export class Reader {
     const lost = this.reanchor();
     if (lost) this.error = `${lost} note${lost > 1 ? "s" : ""} no longer matched the edited text and ${lost > 1 ? "were" : "was"} dropped.`;
     cx.spawn(async (/** @type {any} */ cx) => {
-      const qs = /** @type {Question[]} */ (await questions(text).catch(() => /** @type {Question[]} */ ([])));
+      const qs = await questions(text).catch(() => /** @type {Question[]} */ ([]));
       if (this.doc?.text === text) {
         this.questions = qs;
         cx.notify();
@@ -380,7 +379,7 @@ export class Reader {
         if (this.edit?.base === this.doc.text) this.doc.text = this.edit.text;
         else if (this.edit) this.edit = null;
         this.parts = blocks(this.doc.text);
-        this.questions = /** @type {Question[]} */ (await questions(this.doc.text).catch(() => /** @type {Question[]} */ ([])));
+        this.questions = await questions(this.doc.text).catch(() => /** @type {Question[]} */ ([]));
         this.pictures(cx);
         this.previous =
           this.doc.previous ??
@@ -589,7 +588,7 @@ export class Reader {
   /** @param {any} cx */
   follow(cx) {
     const c = shared(CMD),
-      side = /** @type {{ review: string, tab: string, at: number } | undefined} */ (shared(SIDE)),
+      side = shared(SIDE),
       id = this.item.id,
       done = (kept.readerCommands ??= new Set());
     if (side?.review === id && side.at > this.born && side.at !== this.sideAt) {
@@ -1258,7 +1257,7 @@ export class Reader {
                 cx.notify();
               },
               { kind: "ghost", size: "sm" },
-            ).when(this.changes === "edit", (/** @type {El} */ x) => x.bg(t.selected).text_color(t.foreground)),
+            ).when(this.changes === "edit", (x) => x.bg(t.selected).text_color(t.foreground)),
           )
           .child(
             iconButton(

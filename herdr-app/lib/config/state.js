@@ -74,6 +74,7 @@ export const KEYS = {
   "panes.work": "lib/panels: the Changes pane of each tab",
   "ports.data": "ports: listening ports and their checkouts",
   "space.icons": "workbench: each space's mark",
+  "space.colors": "Herdr's spaces mod and my-sheet-side: each space's color (a theme color's name)",
   "tabs.color": "ctx-menu: each tab's color",
   layout: "Herdr: the layout shown",
 };
@@ -98,53 +99,70 @@ export const known = (name) => name in KEYS || FAMILIES.some((family) => family.
  * @typedef {string} TabId
  * @typedef {string} PaneId
  * @typedef {{ at: number }} Stamped a request: the time makes a repeat a new one
- * @typedef {{ id: string, kind: string, title?: string, agent?: string, space?: string, tab?: string, pane?: string, folder?: string, at?: number, [more: string]: any }} InboxItem
+ * @typedef {{ id: string, kind: "review" | "blocked" | "done", terminal: string | null, space: SpaceId | null, tab: TabId | null,
+ *   title: string, sub: string, tag: string | null, since: number | null, url?: string, mode?: string, pid?: number, port?: number,
+ *   target?: string | null, project?: string | null, native?: boolean, worktree?: boolean }} InboxItem
+ *   what waits: a review (its tag: plan | diff | md | html; native: Herdr reads it) or an agent blocked or done
  * @typedef {{ repo: boolean, n: number }} Place
  * @typedef {{ mod: string, props: any, tab: TabId, title?: string }} PaneMod a mod shown as a pane (or floating), with what it was opened with
+ * @typedef {{ op: "move", space: SpaceId, context: string } | { op: "rename", context: string, label: string }
+ *   | { op: "add", label: string } | { op: "delete", context: string } | { op: "shift", context: string, by: number }
+ *   | { op: "move-tab", tab: TabId, space: SpaceId }} ContextsOp a change asked of the contexts mod
+ * @typedef {{ key: string, pid: number, port: number, host: string, cmd: string }} Listener a listening socket as lsof shows it
+ * @typedef {{ name: string, via: string | null }} Described what the process is: its name and the interpreter running it
+ * @typedef {Listener & Described & { cwd: string | null, root: string | null }} Port a listening port with its process and checkout
+ * @typedef {{ label: string, used: number, resets_at?: number | null }} UsageWindow one plan window, as usage.py reports it: used
+ *   percent, reset time (epoch seconds)
+ * @typedef {{ at?: number | null, windows: UsageWindow[] }} UsageReport an agent's plan limits, as usage.py reports them; at: when
+ *   read (epoch seconds)
+ * @typedef {{ bb: boolean, id?: number, tone?: import("../clients/bitbucket.js").PrTone | null, open?: number | null,
+ *   drafts?: number, task: string | null }} SpacePr a space's PR for the tab row: bb, whether its checkout is on Bitbucket
+ * @typedef {{ ref?: import("../clients/bitbucket.js").PrRef, meta?: import("../clients/bitbucket.js").ReviewMeta,
+ *   path?: string | null, comment?: number | null, at: number }} ReviewGoto a thread for the PR review window to show
  */
 
 /**
  * The keys, each with its writer and what it holds.
  * @typedef {{
  *   "workbench.config": import("./workbench.js").WorkbenchConfig,
- *   "workbench.usage": { usage: Record<string, any>, prefs: Record<string, any> },
+ *   "workbench.usage": { usage: Record<string, UsageReport | null>, prefs: Record<string, boolean> },
  *   "kit.chosen": number,
  *   "agents.live": Record<string, { agent: string, session: string, model?: string, effort?: string, ctx?: number, tokens?: number, [more: string]: any }>,
  *   "agents.sort": string,
  *   "agents.segment": string,
- *   "repo-files.options": Record<string, boolean>,
+ *   "repo-files.options": { hidden: boolean, changed: boolean, collapseAt: number },
  *   "bitbucket-pr.config": Partial<import("./workbench.js").Services>,
  *   "agent-history.historyAt": { x: number, y: number, width: number, height: number },
  *   "inbox.items": InboxItem[],
  *   "inbox.open": { id: string, at: number, click?: boolean },
- *   "inbox.drafts": Record<string, any>,
- *   "inbox.attachments": Record<string, any[]>,
- *   "inbox.answers": Record<string, any>,
- *   "inbox.edits": Record<string, any>,
+ *   "inbox.drafts": Record<string, import("../clients/plannotator.js").Note[]>,
+ *   "inbox.attachments": Record<string, import("../clients/plannotator.js").Attachment[]>,
+ *   "inbox.answers": Record<string, Record<string, import("../clients/plannotator.js").Answer>>,
+ *   "inbox.edits": Record<string, import("../clients/plannotator.js").Edit>,
  *   "inbox.panes": Record<string, PaneId>,
  *   "reader.modes": { input: string, mode: string },
  *   "reader.ask": { review: string, items: any[], mode: string, at?: { x: number, y: number }, when: number },
  *   "reader.cmd": { review: string, action: string, at: number },
- *   "reader.ai": Record<string, any>,
- *   "reader.thread": Record<string, any>,
- *   "reader.side": any,
- *   "reader.view": any,
+ *   "reader.ai": Record<string, string>,
+ *   "reader.thread": Record<string, import("../clients/plannotator.js").AiQuestion[]>,
+ *   "reader.side": { review: string, tab: string, at: number },
+ *   "reader.view": { wide: boolean, focus: boolean },
  *   "bitbucket-pr.ask": number,
  *   "bitbucket-pr.token-version": number,
  *   "bitbucket-pr.open-settings": number,
- *   "bitbucket-pr.view": { loading: boolean, result: any, key?: string },
+ *   "bitbucket-pr.view": { loading: boolean, result: import("../clients/bitbucket.js").PrResult | null, key?: string },
  *   "bitbucket-pr.board-state": { viewId?: string | null, selected: string | null, folded?: string[] },
  *   "bitbucket-pr.open-task": { key: string, pr?: number, at: number },
- *   "bitbucket-pr.loop": Record<string, { threads: any[], unread: number, at: number }>,
+ *   "bitbucket-pr.loop": Record<string, { threads: import("../clients/loop-data.js").LoopThread[], unread: number, at: number }>,
  *   "bitbucket-pr.loop-links": Record<string, string[]>,
- *   "bitbucket-pr.review-goto": any,
- *   [space: `bitbucket-pr.sp${string}`]: any,
- *   [tab: `bitbucket-pr.review-state.${TabId}`]: { ref: { project: string, repo: string, id: number }, selected?: string, filter?: string, showResolved?: boolean, collapsed?: string[] },
- *   [tab: `bitbucket-pr.review-goto.${TabId}`]: { ref: any, meta: any, path: string | null, comment: number | null, at: number },
+ *   "bitbucket-pr.review-goto": ReviewGoto,
+ *   [space: `bitbucket-pr.sp${string}`]: SpacePr,
+ *   [tab: `bitbucket-pr.review-state.${TabId}`]: { ref: import("../clients/bitbucket.js").PrRef, selected?: string, filter?: string, showResolved?: boolean, collapsed?: string[] },
+ *   [tab: `bitbucket-pr.review-goto.${TabId}`]: ReviewGoto,
  *   "contexts.config": { order: string[], contexts: Record<string, { label: string, color?: string }>, fallback: string },
  *   "contexts.of": Record<SpaceId, string>,
  *   "contexts.why": Record<SpaceId, string>,
- *   "contexts.ask": { op: string, at: number, [more: string]: any },
+ *   "contexts.ask": ContextsOp & Stamped,
  *   "contexts.create": { context: string, at: number } | null,
  *   "contexts.removing": SpaceId | null,
  *   "contexts.folded": string[],
@@ -156,23 +174,24 @@ export const known = (name) => name in KEYS || FAMILIES.some((family) => family.
  *   "git-panel.split": boolean,
  *   "git-panel.left": number,
  *   "git-panel.rows": number,
- *   [root: `git-panel.${string}:${string}`]: any,
+ *   [root: `git-panel.${string}:${string}`]: import("../git-ui/panel.js").SavedState,
  *   "panels.last": Record<TabId, string>,
  *   "panels.focus": { id: string, tab: TabId, at: number },
  *   "panels.wide": { px: number, back: number },
- *   "panels.git": any,
+ *   "panels.git": { path: string, on: string | null, at: number },
  *   "panels.room": number,
  *   "panels.aside": { ids: string[], at: number },
  *   "panels.places": Record<SpaceId, Place>,
- *   "panels.toAgent": any,
+ *   "panels.toAgent": { from: PaneId, to: { space: SpaceId, tab: TabId, pane: PaneId } },
  *   "panels.tabs": Record<TabId, { id: string, px: number }>,
  *   "panes.stack": Record<TabId, boolean>,
  *   "panes.mods": Record<PaneId, PaneMod>,
  *   "panes.asked": { mod: string, props: any, tab: TabId, at: number, title?: string }[],
  *   "panes.floats": Record<string, PaneMod>,
  *   "panes.work": Record<TabId, "changes" | "git">,
- *   "ports.data": { ports: any[], roots: Record<string, string | null> },
+ *   "ports.data": { ports: Port[], roots: Record<string, string | null> },
  *   "space.icons": Record<SpaceId, { icon?: string, emoji?: string, fg?: string, bg?: string }>,
+ *   "space.colors": Record<SpaceId, string>,
  *   "tabs.color": Record<TabId, string>,
  *   "layout": string,
  * }} SharedState

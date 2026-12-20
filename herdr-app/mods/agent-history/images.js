@@ -9,7 +9,7 @@ import { TEXT } from "./lib/ui/tokens.js";
 /**
  * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
  * @typedef {{ path: string, width: number, height: number }} Picture path: relative to Herdr's folder; size in pixels
- * @typedef {{ path: string, name: string }} Attachment a picture sent with the feedback: an absolute path
+ * @typedef {import("./lib/clients/plannotator.js").Attachment} Attachment
  * @typedef {any} El a gpui element
  */
 

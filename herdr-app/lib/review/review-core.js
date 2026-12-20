@@ -29,9 +29,14 @@ import { HEIGHT, ICON, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js"
  * @typedef {{ sourceLine: number, sourceSpan: number, destinationLine: number, destinationSpan: number, lines: DiffLine[],
  *   section?: string | null, patch?: string | null }} Hunk section and patch: a local diff's (staged or not, and its own patch)
  * @typedef {{ id: string | number, line?: number | null, fileType?: string, orphaned?: boolean }} Thread a comment thread on a file
- * @typedef {{ hunks: Hunk[], threads?: Thread[], binary?: boolean, [more: string]: any }} Diff a source adds its own facts (Bitbucket: fromHash, toHash)
  * @typedef {{ path: string, from?: string | null, type?: string }} ReviewFile
  * @typedef {{ kind: "dir", h: number, path: string, label: string, depth: number, i?: number }} DirRow
+ */
+/**
+ * @template {Hunk} [H=Hunk]
+ * @template {Thread} [T=Thread]
+ * @typedef {{ hunks: H[], threads?: T[], binary?: boolean, [more: string]: any }} Diff a source adds its own facts (Bitbucket:
+ *   fromHash, toHash) and its own hunks (git's carry their patch)
  */
 /**
  * @template {{ path: string }} [F=ReviewFile]
@@ -47,7 +52,10 @@ import { HEIGHT, ICON, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js"
  *   | { kind: "line", h: number, key: string, line: DiffLine, tokens: Token[] }
  *   | { kind: "thread", h?: undefined, key: string, thread: T, line?: undefined }} Row a row of a laid out diff
  */
-/** @typedef {{ diff?: Diff, tokens?: Token[][][], rows?: { key: string, list: Row[] }, loading?: boolean, error?: string }} DiffEntry */
+/**
+ * @template {Diff} [D=Diff]
+ * @typedef {{ diff?: D, tokens?: Token[][][], rows?: { key: string, list: Row[] }, loading?: boolean, error?: string }} DiffEntry
+ */
 /** @typedef {{ h?: number, key?: string, line?: DiffLine, el?: () => El }} NearRow */
 
 /** Image files, shown as pictures rather than diffed. */
@@ -261,14 +269,17 @@ class Part extends View {
 /**
  * The review window without its data source; a source subclasses it (see the top of this file).
  * @template {ReviewFile} [F=ReviewFile]
+ * @template {Diff} [D=Diff]
  */
 export class DiffReview {
   constructor() {
     this.gen = 0;
     /** @type {Set<string>} */
     this.collapsed = new Set();
-    /** @type {Map<string, DiffEntry>} */
+    /** @type {Map<string, DiffEntry<D>>} */
     this.diffs = new Map();
+    /** Whether the files are being loaded (the sources set it). @type {boolean} */
+    this.loading;
     /** @type {string | null} */
     this.hoverLine = null; // key of the diff line under the pointer
     /** @type {Map<string, { top: number, line: DiffLine }>} */
@@ -315,7 +326,7 @@ export class DiffReview {
   diffView(_t, _cx) {
     throw new Error("diffView: the source draws it");
   }
-  /** One file's diff. @param {string} _path @returns {Promise<Diff>} */
+  /** One file's diff. @param {string} _path @returns {Promise<D>} */
   fetchDiff(_path) {
     throw new Error("fetchDiff: the source loads it");
   }
@@ -323,7 +334,7 @@ export class DiffReview {
   describe(e) {
     return String(e);
   }
-  /** After a diff arrived. @param {string} _path @param {Diff} _diff @param {Cx} _cx */
+  /** After a diff arrived. @param {string} _path @param {D} _diff @param {Cx} _cx */
   onDiff(_path, _diff, _cx) {}
   /** The "+" on a diff line was clicked. @param {string} _key @param {DiffLine} _line @param {Cx} _cx */
   openComposer(_key, _line, _cx) {}
@@ -480,21 +491,21 @@ export class DiffReview {
   // layoutRows, kept with the loaded diff until its set of cards changes: a lock file has thousands
   // of rows, and a render has 50 ms. Thread rows may hold an older copy of the thread: draw them by id.
   /**
-   * The entry's rows with these threads (Row), laid out again only when the threads moved. Typed loosely: the
-   * sources mix their own rows (a header, the composer) into the list.
+   * The entry's rows with these threads, laid out again only when the threads moved. The sources mix their own rows
+   * (a header, the composer) into the list.
    * @template {Thread} T
-   * @param {DiffEntry} entry
+   * @param {DiffEntry<D>} entry
    * @param {T[]} threads
-   * @returns {any[]}
+   * @returns {Row<T>[]}
    */
   rowsOf(entry, threads) {
     const key = threads.map((th) => `${th.id}:${th.line}:${th.fileType}:${th.orphaned}`).join("|");
     if (entry.rows?.key !== key) entry.rows = { key, list: layoutRows({ ...entry.diff, threads }, entry.tokens, () => true) };
-    return entry.rows.list;
+    return /** @type {Row<T>[]} */ (entry.rows.list);
   }
 
   // A loaded diff, laid out here rather than in the first render.
-  /** @param {string} path @param {Diff} diff @param {Token[][][]} tokens */
+  /** @param {string} path @param {D} diff @param {Token[][][]} tokens */
   setDiff(path, diff, tokens) {
     const entry = { diff, tokens };
     this.rowsOf(entry, []);
@@ -608,10 +619,10 @@ export class DiffReview {
 
   // The file tree's rows: folders and the visible files, kept until the tree, the folds or the filter change.
   /**
-   * The tree's rows (TreeRow) for the visible paths, folds applied. Typed loosely: the sources mix their own rows
-   * (headings, general comments) into the list.
+   * The tree's rows for the visible paths, folds applied. The sources mix their own rows (headings, general comments)
+   * into the list.
    * @param {Set<string>} visible
-   * @returns {any[]}
+   * @returns {TreeRow<F>[]}
    */
   treeRows(visible) {
     const all = visible.size === (this.files ?? []).length;

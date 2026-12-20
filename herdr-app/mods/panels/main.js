@@ -19,7 +19,7 @@ import {
 import { git, parseStatus } from "./lib/clients/git.js";
 
 /** @typedef {any} Cx */
-/** @typedef {{ from: string, to: { space: string, tab: string, pane: string } }} ToAgent a selection to paste: its pane, the agent's pane */
+/** @typedef {import("./lib/config/state.js").SharedState["panels.toAgent"]} ToAgent a selection to paste: its pane, the agent's pane */
 
 // Headless, always in the layout: takes the panels' commands (panels.git, panels.stack, …), which the actions of
 // lib/actions/registry.js run, and counts changed files for the tab row.
@@ -56,7 +56,7 @@ export default class Panels extends View {
     });
     cx.timer.every(250, (/** @type {Cx} */ cx) => {
       if (!window()?.visible) return;
-      const asked = /** @type {ToAgent | null} */ (shared("panels.toAgent"));
+      const asked = shared("panels.toAgent");
       if (asked) {
         setShared("panels.toAgent", null);
         cx.spawn((/** @type {Cx} */ cx) => this.toAgent(asked, cx));

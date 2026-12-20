@@ -14,7 +14,6 @@ import { withKit } from "./lib/ui/popover.js";
 /** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
 /** @typedef {import("./lib/actions/registry.js").Action} Action */
 /** @typedef {import("./lib/actions/registry.js").Ctx} Ctx */
-/** @typedef {import("./lib/config/workbench.js").WorkbenchConfig} WorkbenchConfig */
 /** @typedef {{ pane: string, terminal: string }} PaneTarget the right-clicked terminal: its pane (a layout block's id outside a tab) and address */
 
 const EDITORS = ["Cursor", "Visual Studio Code", "Zed", "PhpStorm", "WebStorm", "IntelliJ IDEA", "Sublime Text"];
@@ -116,7 +115,7 @@ export default withKit(
       // The always present `panels` mod does it: this menu's own tasks end with it.
       const toAgent = (/** @type {import("herdr").AgentInfo} */ a) => () =>
         setShared("panels.toAgent", { from: pane, to: { space: a.space, tab: a.tab, pane: a.pane } });
-      const commands = /** @type {Partial<WorkbenchConfig>} */ (config()).commands;
+      const commands = config().commands;
       const std = items("pane", { pane: p ? pane : null, terminal, tab: p?.tab ?? null, space: space?.id ?? null });
       return [
         ...std((a) => a.group === "Terminal"),

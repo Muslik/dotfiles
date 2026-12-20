@@ -1476,7 +1476,7 @@ export class GitPanel extends DiffReview {
 
   // ---- kept between checkouts
 
-  /** @returns {string} */
+  /** @returns {`git-panel.${string}:${string}`} */
   stateKey() {
     return `git-panel.${this.on ?? ""}:${this.repo.root}`;
   }
@@ -1504,7 +1504,7 @@ export class GitPanel extends DiffReview {
 
   /** @param {Cx} cx */
   restore(cx) {
-    const state = (this.saved = /** @type {SavedState | null} */ (shared(this.stateKey())) ?? null);
+    const state = (this.saved = shared(this.stateKey()) ?? null);
     if (!state) return;
     this.message.set_value(state.message ?? "");
     this.filled = Boolean(state.message?.trim());

@@ -22,7 +22,7 @@ import { togglePopover } from "./popover.js";
  *   items?: MenuItem[],
  *   pinned?: boolean,
  *   lead?: any,
- *   onSelect?: (cx: any) => void | Promise<unknown>,
+ *   onSelect?: (cx: any) => unknown | Promise<unknown>,
  * }} MenuItem
  *   sub: a second line under the label, dim: what the choice does · hint: a key or a short note on the right · checked: a check on the right · confirm: a dangerous item asks
  *   "click again" with this text first · separated: a line above it · items: a submenu, opened as a page in the same popup ·
@@ -119,7 +119,7 @@ export function menuView(key, state, close, filter, focus) {
       setShared("kit.chosen", Date.now());
     };
     const result = it.onSelect?.(cx);
-    if (result && typeof (/** @type {any} */ (result).then) === "function") /** @type {Promise<unknown>} */ (result).finally(done);
+    if (result && typeof (/** @type {{ then?: unknown }} */ (result).then) === "function") /** @type {Promise<unknown>} */ (result).finally(done);
     else done();
   };
   const back = (/** @type {any} */ cx) => {
@@ -146,11 +146,11 @@ export function menuView(key, state, close, filter, focus) {
   return v_flex()
     .id(`menu-${key}`)
     .size_full()
-    .when(Boolean(focus), (/** @type {any} */ el) => el.track_focus(focus).on_key_down(onKey))
+    .when(Boolean(focus), (el) => el.track_focus(focus).on_key_down(onKey))
     .p(MENU.padding)
     .bg(t.popover)
     .text_size(TEXT.body)
-    .when(nested, (/** @type {any} */ el) =>
+    .when(nested, (el) =>
       el.child(
         h_flex()
           .id(`menu-${key}-back`)
@@ -161,7 +161,7 @@ export function menuView(key, state, close, filter, focus) {
           .rounded(RADIUS.control)
           .text_color(t.muted)
           .cursor_pointer()
-          .hover((/** @type {any} */ s) => s.bg(t.hover))
+          .hover((s) => s.bg(t.hover))
           .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => back(cx))
           .child(icon("chevron-left"))
           .child(
@@ -172,7 +172,7 @@ export function menuView(key, state, close, filter, focus) {
           ),
       ),
     )
-    .when(!nested && Boolean(page.title), (/** @type {any} */ el) =>
+    .when(!nested && Boolean(page.title), (el) =>
       el.child(
         div()
           .h(MENU.title)
@@ -185,7 +185,7 @@ export function menuView(key, state, close, filter, focus) {
           .child(/** @type {string} */ (page.title).toUpperCase()),
       ),
     )
-    .when(!nested && Boolean(filter), (/** @type {any} */ el) =>
+    .when(!nested && Boolean(filter), (el) =>
       el.child(
         h_flex()
           .h(HEIGHT.field)
@@ -206,7 +206,7 @@ export function menuView(key, state, close, filter, focus) {
         .id(`menu-${key}-rows`)
         .flex_1()
         .min_h(0)
-        .when(Boolean(filter), (/** @type {any} */ el) => el.overflow_y_scrollbar())
+        .when(Boolean(filter), (el) => el.overflow_y_scrollbar())
         .children(
           shown.map((it, i) => {
             const n = page.items.indexOf(it);
@@ -230,7 +230,7 @@ export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.le
   const color = it.disabled ? t.dim : it.danger || armed ? t.blocked : t.foreground;
   return v_flex()
     .flex_none()
-    .when(Boolean(it.separated), (/** @type {any} */ el) => el.child(div().mx(2).my(4).h(1).bg(t.border)))
+    .when(Boolean(it.separated), (el) => el.child(div().mx(2).my(4).h(1).bg(t.border)))
     .child(
       h_flex()
         .id(id)
@@ -240,15 +240,15 @@ export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.le
         .items_center()
         .rounded(RADIUS.control)
         .text_color(color)
-        .when(armed, (/** @type {any} */ el) => el.bg(tint(t.blocked, 0.15)))
-        .when(active && !armed, (/** @type {any} */ el) => el.bg(t.hover))
-        .when(!it.disabled, (/** @type {any} */ el) =>
+        .when(armed, (el) => el.bg(tint(t.blocked, 0.15)))
+        .when(active && !armed, (el) => el.bg(t.hover))
+        .when(!it.disabled, (el) =>
           el
             .cursor_pointer()
-            .when(!armed, (/** @type {any} */ c) => c.hover((/** @type {any} */ s) => s.bg(t.hover)))
+            .when(!armed, (c) => c.hover((s) => s.bg(t.hover)))
             .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => onClick(cx)),
         )
-        .when(iconColumn, (/** @type {any} */ el) =>
+        .when(iconColumn, (el) =>
           el.child(it.lead ?? (it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none())),
         )
         .child(
@@ -262,7 +262,7 @@ export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.le
                 .truncate()
                 .child(armed ? /** @type {string} */ (it.confirm) : it.label),
             )
-            .when(Boolean(it.sub) && !armed, (/** @type {any} */ el) =>
+            .when(Boolean(it.sub) && !armed, (el) =>
               el.child(
                 div()
                   .min_w(0)
@@ -273,11 +273,9 @@ export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.le
               ),
             ),
         )
-        .when(Boolean(it.hint), (/** @type {any} */ el) =>
-          el.child(div().flex_none().max_w(140).truncate().text_size(TEXT.meta).text_color(t.dim).child(it.hint)),
-        )
-        .when(Boolean(it.checked), (/** @type {any} */ el) => el.child(icon("check", { size: ICON.sm, color: t.accent })))
-        .when(Boolean(it.items), (/** @type {any} */ el) => el.child(icon("chevron-right", { size: ICON.sm, color: t.dim }))),
+        .when(Boolean(it.hint), (el) => el.child(div().flex_none().max_w(140).truncate().text_size(TEXT.meta).text_color(t.dim).child(it.hint)))
+        .when(Boolean(it.checked), (el) => el.child(icon("check", { size: ICON.sm, color: t.accent })))
+        .when(Boolean(it.items), (el) => el.child(icon("chevron-right", { size: ICON.sm, color: t.dim }))),
     );
 }
 

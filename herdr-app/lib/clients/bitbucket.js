@@ -44,6 +44,25 @@ import { git } from "./git.js";
  * @typedef {{ fromHash: string | null, toHash: string | null, binary: boolean, hunks: PrHunk[], threads: PrThread[],
  *   truncated: boolean }} PrDiff
  * @typedef {CommitState & { sha: string, branch: string, repo: string, title: string, task: string | null }} PrBuild
+ * @typedef {"ok" | "bad" | "warn"} PrTone ok passed, bad failed, warn waits on someone
+ * @typedef {"AUTHOR" | "REVIEWER"} PrRole
+ * @typedef {{ id: number, title: string, task: string | null, draft: boolean, url: string | undefined, from: string, to: string,
+ *   author: string | undefined, updated: number | undefined, comments: number, openTasks: number,
+ *   reviewers: { name: string | undefined, status: string }[], build: CommitState | null, buildUnknown: boolean,
+ *   mergeUnknown: boolean, others: number | string, conflicted: boolean, vetoed: boolean, blockers: string[],
+ *   tone: PrTone | null }} PrSummary a PR as the Task tab sums it up
+ * @typedef {PrSummary & { ref: PrRef, threads: PrThread[] | null, drafts: number, open: number | null }} BranchPr the open PR of a
+ *   checkout's branch: its summary, threads (null: not loaded), my pending comments and open threads
+ * @typedef {{ kind: "pr", pr: BranchPr } | { kind: "none", branch: string, repo: string, createUrl: string, task: string | null }
+ *   | { kind: "unauthorized" } | { kind: "not-bitbucket", remote: string | null } | { kind: "detached" }
+ *   | { kind: "error", message: string }} PrLookup what loadPullRequest found
+ * @typedef {PrLookup | { kind: "disconnected" } | { kind: "no-folder" }} PrResult what the Task tab shows: loadPullRequest's
+ *   answer, or no token / no folder
+ * @typedef {{ id: number, title: string, url: string | null, role: PrRole, ref: PrRef, repo: string, branch: string, to: string,
+ *   comments: number, openTasks: number, conflicted: boolean, approved: number, reviewers: number, needsWork: boolean,
+ *   author: string | null }} MyPr one of my open PRs, for the board
+ * @typedef {{ ref?: PrRef, url?: string, title?: string, from?: string, to?: string, id?: number, tab?: string }} ReviewMeta
+ *   the PR a review window shows, as the panel opened it (tab: the tab it was opened in)
  */
 
 /** Bitbucket's address. */
@@ -481,7 +500,8 @@ export async function myBuilds(server, token) {
  * My open PRs in one role, across all repos: for the task board.
  * @param {string} server
  * @param {string} token
- * @param {string} role AUTHOR or REVIEWER
+ * @param {PrRole} role
+ * @returns {Promise<MyPr[]>}
  */
 export async function myPullRequests(server, token, role) {
   const page = await get(server, token, `/rest/api/1.0/dashboard/pull-requests?role=${role}&state=OPEN&limit=100`);
@@ -555,6 +575,7 @@ export async function whoAmI(server, token) {
  * @param {BbMerge | null} merge
  * @param {CommitBuild[] | null} builds
  * @param {number | string} others how many other open PRs the branch has ("25+" past a page)
+ * @returns {PrSummary}
  */
 function summarize(pr, merge, builds, others) {
   const build = builds ? commitState(builds) : null;
@@ -605,6 +626,7 @@ function summarize(pr, merge, builds, others) {
  * | {kind: "unauthorized"} | {kind: "not-bitbucket", remote} | {kind: "detached"} | {kind: "error", message}
  * @param {{ server: string, token: string, cwd: string, on?: string | null, branch?: string | null }} where branch: the
  *   checkout's current one when not given
+ * @returns {Promise<PrLookup>}
  */
 export async function loadPullRequest({ server, token, cwd, on, branch }) {
   const remote = await git(["remote", "get-url", "origin"], { cwd, on });

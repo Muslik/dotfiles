@@ -40,14 +40,16 @@ import { chooser } from "./task.js";
  * @typedef {import("./lib/clients/bitbucket.js").BbAnchor} BbAnchor
  * @typedef {import("./lib/review/review-core.js").DiffLine} DiffLine
  * @typedef {import("./lib/review/review-core.js").DirRow} DirRow
+ * @typedef {import("./lib/review/review-core.js").TreeRow<PrFile>} TreeRow
+ * @typedef {{ key: string, h?: number, el: () => El }} ListItem a row the file list adds: a heading, a placeholder
+ * @typedef {import("./lib/review/review-core.js").Row<PrThread> | { kind: "header", h: number } | { kind: "composer", key: string }} DiffRow
+ *   a row of the diff: the laid out diff's, the file's header and the comment being written
  * @typedef {import("./lib/config/workbench.js").Services} Services
  * @typedef {Awaited<ReturnType<typeof loadChanges>>[number]} PrFile a changed file of the PR
  * @typedef {Awaited<ReturnType<typeof loadPrState>>} PrState the head commit, the reviewers' statuses and the author
  * @typedef {ReturnType<typeof textareaState>} Textarea
- * @typedef {{ ref?: PrRef, url?: string, title?: string, from?: string, to?: string, id?: number, tab?: string }} ReviewMeta
- *   the PR the window shows, as the panel opened it (tab: the tab it was opened in)
- * @typedef {{ ref?: PrRef, meta?: ReviewMeta, path?: string | null, comment?: number | null, at: number }} Goto
- *   a thread to show, asked by the panel
+ * @typedef {import("./lib/clients/bitbucket.js").ReviewMeta} ReviewMeta
+ * @typedef {import("./lib/config/state.js").ReviewGoto} Goto
  * @typedef {{ goto: "bitbucket-pr.review-goto", token: "bitbucket-pr.token-version", ask: "bitbucket-pr.ask" }} ReviewKeys
  *   the shared keys the window reads and writes
  * @typedef {{ key: string, anchor: BbAnchor, state: Textarea }} Composer a line comment being written: its diff line's key
@@ -75,7 +77,7 @@ export { fileTree, highlightDiff };
 /**
  * The review window of a Bitbucket PR: changed files, diffs with their threads, replies, resolves and my review
  * (draft comments, a verdict).
- * @extends {DiffReview<PrFile>}
+ * @extends {DiffReview<PrFile, PrDiff>}
  */
 export class ReviewView extends DiffReview {
   /**
@@ -92,7 +94,7 @@ export class ReviewView extends DiffReview {
     this.meta = p;
     this.ref = p.ref;
     // A goto names its tab: the panel points the review pane of the tab it was clicked in, not every one.
-    /** @type {`bitbucket-pr.review-goto${string}`} */
+    /** @type {"bitbucket-pr.review-goto" | `bitbucket-pr.review-goto.${string}`} */
     this.gotoKey = p.tab ? `${key.goto}.${p.tab}` : key.goto;
     // My review: the draft threads Bitbucket keeps for me, and the line comment being written.
     /** @type {PrThread[]} */
@@ -151,7 +153,7 @@ export class ReviewView extends DiffReview {
       this.showResolved = saved.showResolved ?? this.showResolved;
       this.collapsed = new Set(saved.collapsed ?? []);
     }
-    this.applyGoto(/** @type {Goto | undefined} */ (shared(this.gotoKey)), true);
+    this.applyGoto(shared(this.gotoKey), true);
     if (!checking()) this.load(cx);
   }
 
@@ -688,7 +690,7 @@ export class ReviewView extends DiffReview {
 
   /** @param {Cx} cx @returns {El} */
   render(cx) {
-    this.applyGoto(/** @type {Goto | undefined} */ (shared(this.gotoKey)), false);
+    this.applyGoto(shared(this.gotoKey), false);
     if (this.reload) {
       this.reload = false;
       this.load(cx);
@@ -897,10 +899,11 @@ export class ReviewView extends DiffReview {
         threadsUnder.get(d).push(th);
       }
     }
+    /** @type {(TreeRow | ListItem)[]} */
     const items = [...this.treeRows(visible)];
-    /** @param {any} r a tree row (DirRow, a file row) or an { key, el } row */
+    /** @param {TreeRow | ListItem} r */
     const draw = (r) =>
-      r.el
+      "el" in r
         ? r.el()
         : r.kind === "dir"
           ? this.dirRow(t, r, badge(threadsUnder.get(r.path) ?? []))
@@ -960,7 +963,7 @@ export class ReviewView extends DiffReview {
       ]);
     }
     const entry = this.diffs.get(this.selected) ?? { loading: true };
-    const loaded = /** @type {PrDiff} */ (entry.diff);
+    const loaded = entry.diff;
     const file = (this.files ?? []).find((f) => f.path === this.selected);
     const parts = this.selected.split("/");
     const header = this.fileHeader(t, parts.pop(), parts.join("/"), file);
@@ -990,6 +993,7 @@ export class ReviewView extends DiffReview {
         ...diff.threads.filter(showThread).map((th) => this.card(t, th)),
       ]);
     }
+    /** @type {DiffRow[]} */
     const rows = [
       { h: HEIGHT.header, kind: "header" },
       ...this.rowsOf(
@@ -1230,7 +1234,7 @@ export class ReviewView extends DiffReview {
         kind: status === value ? "secondary" : "ghost",
         icon: status === value ? "check" : undefined,
         disabled: Boolean(this.writing),
-      }).when(status === value, (/** @type {El} */ el) => el.text_color(color));
+      }).when(status === value, (el) => el.text_color(color));
     const out = [];
     if (this.reviewing()) {
       out.push(pill(drafts ? `Reviewing · ${drafts} pending` : "Reviewing", "working"));

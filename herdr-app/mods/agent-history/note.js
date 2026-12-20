@@ -20,12 +20,10 @@ import { button, field, iconButton, tag } from "./lib/ui/controls.js";
 /**
  * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
  * @typedef {import("./lib/ui/icons.js").IconName} IconName
- * @typedef {import("./images.js").Attachment} Attachment
+ * @typedef {import("./lib/clients/plannotator.js").Attachment} Attachment
  * @typedef {{ x: number, y: number }} Point
  * @typedef {{ emoji: string, text: string, tip?: string }} Label a quick label
- * @typedef {{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT", text?: string, originalText?: string, source?: string,
- *   start?: number, end?: number, images?: Attachment[], isQuickLabel?: boolean, quickLabelTip?: string }} Note
- *   a draft note, in Plannotator's shape: start, end are offsets into the whole document; source: the Markdown there
+ * @typedef {import("./lib/clients/plannotator.js").Note} Note
  * @typedef {{ icon: IconName, text: string, sub?: string, action: string, color?: import("./lib/ui/tokens.js").ThemeColor, note?: boolean }} Choice
  *   a row of the decide popup: note asks for a global comment first, then does action
  * @typedef {{ review: string, mode?: string, text?: string, src?: string, range?: { start: number, end: number }, port?: number,

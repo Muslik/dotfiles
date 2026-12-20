@@ -49,7 +49,7 @@ export default withKit(
       else if (p.view === "picture") this.picture = /** @type {import("./images.js").Picture & { alt?: string }} */ (p);
       else if (p.view === "reader") {
         // In a window (⤢) or as a pane in its agent's tab (openReview); the pane closes itself once the review is done.
-        const item = /** @type {import("./inbox.js").Item[]} */ (shared(ITEMS) ?? []).find((i) => i.id === p.id),
+        const item = (shared(ITEMS) ?? []).find((i) => i.id === p.id),
           inPane = !props()?.overlay;
         // Its own pane: the one written down for this review, else the focused one if it is a reader pane (a click in it
         // got here). Never a pane it can't name: pane.close without one would close whatever has the keyboard.

@@ -48,7 +48,7 @@ function fileRow(p, t, f, indent, label) {
       p.fileMenu(f, e);
     })
     .when(wip && !f.conflict && !solved, (el) =>
-      el.child(checkbox(`c-${f.path}`, /** @type {0 | 1 | 2} */ (f.check), (_e, cx) => p.toggleStage([f], cx), { tip: f.check === 1 ? "Unstage" : "Stage" })),
+      el.child(checkbox(`c-${f.path}`, f.check, (_e, cx) => p.toggleStage([f], cx), { tip: f.check === 1 ? "Unstage" : "Stage" })),
     )
     .child(
       div()

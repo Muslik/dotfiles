@@ -23,6 +23,43 @@ import { blockersOf, findJql, isLong, valueText } from "./jira-data.js";
  *   quickFilters: { id: number, name: string, query: string }[], baseJql: string | null }} JiraBoard
  * @typedef {{ id: string, name: string, to?: { name?: string }, fields?: Record<string, { required?: boolean, name: string }>,
  *   [more: string]: any }} JiraTransition
+ * @typedef {import("./jira-data.js").Blocker} Blocker
+ * @typedef {{ key: string, summary: string, status: string, type: string, assignee: string | null, blockers: Blocker[],
+ *   texts: string[], parent: string | null, epic: string | null, values: Record<string, { text: string | null, html: string | null }> }} JiraTask
+ *   a task for the PR panel; values: the chosen fields by id
+ * @typedef {{ key: string, summary: string, status: string, type: string, parent: string | null, epic: string | null,
+ *   texts: string[] }} JiraAncestor a task above the one on screen and the text its links are in
+ * @typedef {{ key: string, summary: string, status: string, statusId: string | null, category: string | null, type: string,
+ *   project: string, parent: string | null, assignee: string | null, assigneeName: string | null, reviewerName: string | null,
+ *   testerName: string | null, updated: number }} JiraCard an issue as a board card
+ * @typedef {{ kind: string, key: string, summary: string, status: string }} JiraIssueLink a subtask or a linked issue
+ * @typedef {{ key: string, summary: string, status: string, type: string, parent: { key: string, summary: string } | null,
+ *   assignee: string | null, reporter: string | null, reviewer: string | null, tester: string | null, sprint: string | null,
+ *   descriptionHtml: string, comments: { id: string, author: string, created: number, html: string }[],
+ *   links: JiraIssueLink[] }} JiraIssueDetail an issue for the detail pane
+ * @typedef {{ id: string, name: string, to: string, required: { id: string, name: string }[] }} JiraMove a status the issue can
+ *   move to and the fields that move asks for
+ * @typedef {{
+ *   base: string,
+ *   myself: () => Promise<JiraUser>,
+ *   fields: () => Promise<FieldIds>,
+ *   fieldList: () => Promise<{ id: string, name: string, long: boolean, type: string }[]>,
+ *   task: (key: string, ids: string[]) => Promise<JiraTask>,
+ *   ancestor: (key: string) => Promise<JiraAncestor>,
+ *   remoteLinks: (key: string) => Promise<string[]>,
+ *   cardFields: () => Promise<string>,
+ *   search: (jql: string, limit?: number) => Promise<JiraCard[]>,
+ *   find: (text: string, filters?: { mine?: boolean, open?: boolean }) => Promise<JiraCard[]>,
+ *   count: (jql: string) => Promise<number>,
+ *   card: (i: JiraIssue) => Promise<JiraCard>,
+ *   boards: (name: string) => Promise<{ id: number, name: string, type: string, [more: string]: any }[]>,
+ *   board: (id: number | string) => Promise<JiraBoard>,
+ *   boardIssues: (board: JiraBoard, quickFilterId: number | null | undefined, limit?: number) => Promise<JiraCard[]>,
+ *   issue: (key: string) => Promise<JiraIssueDetail>,
+ *   transitions: (key: string) => Promise<JiraMove[]>,
+ *   transition: (key: string, id: string) => Promise<unknown>,
+ *   comment: (key: string, body: string) => Promise<unknown>,
+ * }} JiraClient
  */
 
 /** Jira's address. */
@@ -46,7 +83,7 @@ export const saveJiraToken = (server, token) => http.saveToken(KEYCHAIN_SERVICE,
  * A client for one Jira: every call rejects with an http.ServiceError when Jira says no; a 401 drops the kept token.
  * @param {string} server
  * @param {string} token
- * @returns the client: fields, task, ancestor, search, find, board, issue, transitions, comment and the rest
+ * @returns {JiraClient}
  */
 export function jira(server, token) {
   const base = server.replace(/\/+$/, "");
@@ -68,6 +105,7 @@ export function jira(server, token) {
   /** @type {FieldIds | null} */
   let fieldIds = null;
 
+  /** @type {JiraClient} */
   const api = {
     base,
     /** @returns {Promise<JiraUser>} */
@@ -103,6 +141,7 @@ export function jira(server, token) {
      * One task for the PR panel: what every Jira has, and the chosen fields by id.
      * @param {string} key
      * @param {string[]} ids the chosen fields
+     * @returns {Promise<JiraTask>}
      */
     async task(key, ids) {
       const epic = (await api.fields()).epic;
@@ -129,6 +168,7 @@ export function jira(server, token) {
     /**
      * A task above the one on screen (its parent, its epic): what it is and the text its links are in.
      * @param {string} key
+     * @returns {Promise<JiraAncestor>}
      */
     async ancestor(key) {
       const epic = (await api.fields()).epic;
@@ -174,6 +214,7 @@ export function jira(server, token) {
      * Every issue a JQL matches (pages of 100), as cards.
      * @param {string} jql
      * @param {number} [limit]
+     * @returns {Promise<JiraCard[]>}
      */
     async search(jql, limit = 300) {
       const fields = await api.cardFields();
@@ -193,6 +234,7 @@ export function jira(server, token) {
      * Tasks by words of the name first, then of the whole text; by a key or a link; by a number alone in any project.
      * @param {string} text
      * @param {{ mine?: boolean, open?: boolean }} [filters]
+     * @returns {Promise<JiraCard[]>}
      */
     async find(text, filters) {
       const s = findJql(text, filters);
@@ -221,6 +263,7 @@ export function jira(server, token) {
     /**
      * An issue as a board card.
      * @param {JiraIssue} i
+     * @returns {Promise<JiraCard>}
      */
     async card(i) {
       const f = await api.fields(),
@@ -282,6 +325,7 @@ export function jira(server, token) {
      * @param {JiraBoard} board
      * @param {number | null | undefined} quickFilterId
      * @param {number} [limit]
+     * @returns {Promise<JiraCard[]>}
      */
     async boardIssues(board, quickFilterId, limit = 500) {
       const filter = board.quickFilters.find((f) => f.id === quickFilterId)?.query;
@@ -305,6 +349,7 @@ export function jira(server, token) {
     /**
      * One issue for the detail pane: rendered description and comments, links, subtasks.
      * @param {string} key
+     * @returns {Promise<JiraIssueDetail>}
      */
     async issue(key) {
       const f = await api.fields();
@@ -369,7 +414,7 @@ export function jira(server, token) {
     /**
      * Where the issue can move now, and the fields each move asks for.
      * @param {string} key
-     * @returns {Promise<{ id: string, name: string, to: string, required: { id: string, name: string }[] }[]>}
+     * @returns {Promise<JiraMove[]>}
      */
     transitions: async (key) =>
       ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`)).transitions ?? []).map(

@@ -13,7 +13,7 @@ const DEFAULTS = {
   contexts: { work: { label: "Work", color: "ansi4" }, personal: { label: "Personal", color: "ansi5" } },
   fallback: "personal",
 };
-/** @typedef {{ order: string[], contexts: Record<string, { label: string, color?: string }>, fallback: string }} ContextsConfig */
+/** @typedef {import("../config/state.js").SharedState["contexts.config"]} ContextsConfig */
 /** @typedef {Record<string, import("../ui/tokens.js").Color>} Theme */
 /**
  * The spaces list the sections are drawn into: where the active row is, the hovered header, the space row being dragged.
@@ -21,7 +21,7 @@ const DEFAULTS = {
  * @typedef {{ w: import("herdr").SpaceInfo }} SpaceRow
  */
 /** @returns {ContextsConfig} */
-const config = () => /** @type {ContextsConfig} */ (shared("contexts.config") ?? DEFAULTS);
+const config = () => shared("contexts.config") ?? DEFAULTS;
 
 /** The context (section) of space `spaceId`. @param {string} spaceId @returns {string} */
 export const contextOf = (spaceId) => shared("contexts.of")?.[spaceId] ?? config().fallback;
@@ -54,7 +54,7 @@ export function contextSections(store, t, collapsed, rows, draw) {
   /** @type {import("gpui-kit").Element[]} */
   const out = [];
   store.activeAt = -1;
-  /** @param {{ op: string, [more: string]: any }} op */
+  /** @param {import("../config/state.js").ContextsOp} op */
   const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
   for (const id of ids) {
     const mine = rows.filter((r) => contextOf(r.w.id) === id);
@@ -179,7 +179,7 @@ function sectionItems(id) {
   const cfg = config(),
     i = cfg.order.indexOf(id),
     last = cfg.order.length <= 1;
-  /** @param {{ op: string, [more: string]: any }} op */
+  /** @param {import("../config/state.js").ContextsOp} op */
   const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
   /** A section's name: renames `value`, or adds a section when null. @param {string | null} value */
   const edit = async (value) => {

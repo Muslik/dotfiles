@@ -7,16 +7,17 @@ import { appHome, readTextFile, writeTextFile } from "herdr";
 const file = (name) => `${appHome()}/${name}`;
 
 /**
- * A JSON file's content and the text it was read from; an absent file reads as {}.
+ * A JSON file's content and the text it was read from; an absent file reads as {}. T: what the caller knows the file holds.
+ * @template [T=Record<string, any>]
  * @param {string} name the file in the app home, e.g. "workbench.json"
- * @returns {Promise<{ data: any, text: string | null, broken?: boolean }>} broken: the file isn't valid JSON (data is {})
+ * @returns {Promise<{ data: T, text: string | null, broken?: boolean }>} broken: the file isn't valid JSON (data is {})
  */
 export async function readJson(name) {
   const text = await readTextFile(file(name)).catch(() => /** @type {string | null} */ (null));
   try {
-    return { data: text ? JSON.parse(text) : {}, text };
+    return { data: text ? JSON.parse(text) : /** @type {T} */ ({}), text };
   } catch {
-    return { data: {}, text, broken: true };
+    return { data: /** @type {T} */ ({}), text, broken: true };
   }
 }
 
@@ -35,12 +36,15 @@ export async function writeJson(name, data, text) {
 
 /**
  * Reads, changes and writes a JSON file; tried again once when another writer got there first.
+ * @template [T=Record<string, any>]
  * @param {string} name
- * @param {(data: any) => any} change gets a copy; returns the new content (or changes the copy and returns nothing)
- * @returns {Promise<any>} the content written
+ * @param {(data: T) => NoInfer<T> | undefined} change gets a copy; returns the new content (or changes the copy and returns
+ *   nothing)
+ * @returns {Promise<T>} the content written
  */
 export async function updateJson(name, change) {
   for (let attempt = 0; ; attempt++) {
+    /** @type {{ data: T, text: string | null, broken?: boolean }} */
     const { data, text, broken } = await readJson(name);
     if (broken) throw new Error(`${name} is not valid JSON`);
     const next = change(JSON.parse(JSON.stringify(data))) ?? data;

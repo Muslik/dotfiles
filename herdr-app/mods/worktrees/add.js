@@ -135,7 +135,7 @@ export class AddWorktree {
     }
     this.picker = this.movePane ? null : new AgentPicker(cx);
     cx.spawn(async (/** @type {Cx} */ cx) => {
-      this.saved = /** @type {SavedMethods} */ ((await readJson("worktrees.json")).data);
+      this.saved = (await readJson("worktrees.json")).data;
       this.method = this.saved.repos?.[this.target?.main]?.method ?? defaultMethodId(this.saved);
       await this.loadRefs();
       cx.notify();
@@ -471,7 +471,7 @@ export class AddWorktree {
     const argv = this.movePane ? null : this.picker.argv();
     if (argv && "error" in argv && argv.error) return fail(argv.error);
     // Saved first: Claude's WorktreeCreate hook reads this repository's method and base from it.
-    const remember = updateJson("worktrees.json", (d) => ({
+    const remember = updateJson("worktrees.json", (/** @type {SavedMethods} */ d) => ({
       ...d,
       repos: { ...(d.repos ?? {}), [target.main]: { ...(d.repos?.[target.main] ?? {}), method: m.id, ...(base ? { base } : {}) } },
     })).catch(() => {});

@@ -12,7 +12,8 @@ import { exec, agents, panes } from "herdr";
 /** @typedef {{ enabled: boolean, models: string[], effort: Effort | null, permission: Permission | null }} Prefs */
 /** @typedef {{ run?: string[], prompt?: string, cwd?: string | null }} StartOptions */
 /** @typedef {{ run?: string[], prefs?: Tune, cwd?: string | null, prompt?: string }} SessionOptions */
-/** @typedef {{ defaultAgent?: string | null, agents?: Record<string, Partial<Prefs>>, reviewer?: { agent?: string, model?: string | null, effort?: Effort | null } }} Bench */
+/** @typedef {{ defaultAgent?: string | null, agents?: Record<string, Partial<Prefs>>, reviewer?: { agent?: string, model?: string | null, effort?: Effort | null },
+ *   usage?: Record<string, boolean> }} Bench workbench.json's agents part; usage: false hides an agent from the usage bar */
 /** @typedef {{ status: string, app: string | null }} AgentState */
 
 /**

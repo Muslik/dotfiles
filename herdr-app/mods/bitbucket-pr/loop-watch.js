@@ -14,8 +14,7 @@ import { readJson, updateJson } from "./lib/config/store.js";
 /**
  * @typedef {import("gpui-kit").Context} Cx
  * @typedef {import("./lib/clients/loop-data.js").ThreadView} ThreadView
- * @typedef {ThreadView & { from: "added" | "jira" | "key", url: string, where: string, names: Record<string, string> }} LoopThread
- *   a thread as the Loop tab shows it: why it is listed, its address, its channel and its people's names
+ * @typedef {import("./lib/clients/loop-data.js").LoopThread} LoopThread
  * @typedef {{ links?: string[], hidden?: string[], loop?: Record<string, number> }} TaskNote a task in tasks.json: links added by
  *   hand, hidden threads and each thread read up to when
  */

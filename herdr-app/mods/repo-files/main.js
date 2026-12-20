@@ -16,7 +16,8 @@ import { git, parseStatus } from "./lib/clients/git.js";
  * @typedef {any} El a gpui element being built
  * @typedef {ReturnType<typeof colors>} Theme
  * @typedef {import("./lib/ui/tokens.js").Color} Color
- * @typedef {{ hidden: boolean, changed: boolean, collapseAt: number }} Options the view options; collapseAt: when Collapse all was chosen
+ * @typedef {import("./lib/config/state.js").SharedState["repo-files.options"]} Options the view options; collapseAt: when Collapse all
+ *   was chosen
  * @typedef {{ cwd: string | null | undefined, on: string | null, space: string | undefined }} Place the folder shown, its machine and space
  * @typedef {{ name: string, dir: boolean, mtime?: number, deleted?: boolean }} Entry a name in a folder; deleted: gone from disk, known from git
  * @typedef {"U" | "M" | "D" | "C"} St a change: new, modified, deleted, conflicted
@@ -33,10 +34,10 @@ import { git, parseStatus } from "./lib/clients/git.js";
  */
 
 const OPTIONS = "repo-files.options";
-/** The view options; the shared key is typed Record<string, boolean> in state.js, but collapseAt is a number. @returns {Options} */
-const options = () => ({ hidden: true, changed: false, collapseAt: 0, .../** @type {Partial<Options>} */ (shared(OPTIONS) ?? {}) });
+/** The view options. @returns {Options} */
+const options = () => ({ hidden: true, changed: false, collapseAt: 0, ...(shared(OPTIONS) ?? {}) });
 /** @param {Partial<Options>} patch */
-const setOption = (patch) => setShared(OPTIONS, /** @type {any} */ ({ ...options(), ...patch }));
+const setOption = (patch) => setShared(OPTIONS, { ...options(), ...patch });
 
 /**
  * The folder to show: the focused pane's; a mod pane keeps the last one of its space.

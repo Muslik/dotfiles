@@ -20,6 +20,8 @@ import { readJson, updateJson } from "./store.js";
  *   services: Partial<Services>,
  *   board: { firstMessage?: string },
  * }} WorkbenchConfig
+ * @typedef {import("../agents/providers.js").Bench & Partial<WorkbenchConfig> & { [more: string]: unknown }} WorkbenchFile
+ *   workbench.json: the agents' part and what mods read of it
  */
 
 export const CONFIG_KEY = "workbench.config";
@@ -42,7 +44,7 @@ export const workbench = () =>
     commands: [],
     services: {},
     board: {},
-    .../** @type {any} */ (shared(CONFIG_KEY) ?? {}),
+    ...(shared(CONFIG_KEY) ?? {}),
   });
 
 /** The work services with their defaults. @returns {Services} */
@@ -50,7 +52,7 @@ export const services = () => ({ ...SERVICE_DEFAULTS, ...workbench().services })
 
 /**
  * Publishes workbench.json for the mods.
- * @param {any} bench the file's content
+ * @param {WorkbenchFile} bench the file's content
  */
 export function publish(bench) {
   setShared(CONFIG_KEY, {
@@ -68,7 +70,7 @@ export function publish(bench) {
  * @param {Partial<Services>} next
  */
 export async function saveServices(next) {
-  publish(await updateJson("workbench.json", (bench) => ({ ...bench, services: { ...(bench.services ?? {}), ...next } })));
+  publish(await updateJson("workbench.json", (/** @type {WorkbenchFile} */ bench) => ({ ...bench, services: { ...(bench.services ?? {}), ...next } })));
 }
 
 /**
@@ -77,8 +79,8 @@ export async function saveServices(next) {
  */
 export async function migrateAndPublish() {
   const { data: board } = await readJson("board.json");
-  const old = /** @type {any} */ (shared("bitbucket-pr.config"));
-  const bench = await updateJson("workbench.json", (b) => {
+  const old = shared("bitbucket-pr.config");
+  const bench = await updateJson("workbench.json", (/** @type {WorkbenchFile} */ b) => {
     if (old && !b.services) b.services = old;
     if (board.firstMessage && !b.board?.firstMessage) b.board = { ...(b.board ?? {}), firstMessage: board.firstMessage };
     return b;

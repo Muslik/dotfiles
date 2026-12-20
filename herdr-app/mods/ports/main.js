@@ -13,8 +13,8 @@ import { button, copyButton, count, dot, empty, failure, iconButton, loading, pa
  * @typedef {any} El a gpui element being built
  * @typedef {ReturnType<typeof colors>} Theme
  * @typedef {import("herdr").SpaceInfo} SpaceInfo
- * @typedef {import("./scan.js").Port} Port
- * @typedef {{ ports: Port[], roots: Record<string, string | null> }} Data what a scan found, as shared under KEY
+ * @typedef {import("./lib/config/state.js").Port} Port
+ * @typedef {import("./lib/config/state.js").SharedState["ports.data"]} Data what a scan found, as shared under KEY
  * @typedef {{ space: SpaceInfo, ports: Port[] }} Group a space and the ports of its folders
  * @typedef {{ groups: Group[], external: Port[] }} Grouped
  */
@@ -91,7 +91,7 @@ export default withKit(
     init(_props, cx) {
       this.scanner = new Scanner();
       /** @type {Data | null} */
-      this.data = /** @type {Data | undefined} */ (shared(KEY)) ?? null;
+      this.data = shared(KEY) ?? null;
       /** @type {string | null} the row under the pointer */
       this.hover = null;
       /** @type {string | null} */
@@ -145,7 +145,7 @@ export default withKit(
 
     render() {
       const t = colors();
-      if (this.dialog) this.data = /** @type {Data | undefined} */ (shared(KEY)) ?? this.data;
+      if (this.dialog) this.data = shared(KEY) ?? this.data;
       const view = this.data ? group(this.data.ports, this.data.roots) : null;
       return this.dialog ? this.list(t, view) : this.button(t, view);
     }

@@ -41,8 +41,8 @@ import {
  * @typedef {Awaited<ReturnType<JiraApi["card"]>>} JiraCard a Jira issue as a board card
  * @typedef {Awaited<ReturnType<JiraApi["issue"]>>} IssueDetail a Jira issue for the detail pane
  * @typedef {Awaited<ReturnType<JiraApi["transitions"]>>[number]} Transition
- * @typedef {Awaited<ReturnType<typeof myPullRequests>>[number]} MyPr one of my open PRs
- * @typedef {"AUTHOR" | "REVIEWER"} PrRole
+ * @typedef {import("./lib/clients/bitbucket.js").MyPr} MyPr
+ * @typedef {import("./lib/clients/bitbucket.js").PrRole} PrRole
  * @typedef {Partial<JiraCard> & { key: string, summary: string, prOnly?: MyPr }} Card a card: a Jira issue, or a PR without one
  *   (prOnly; its key is the branch's task key or "PR #id")
  * @typedef {{ name: string, statusIds: string[] }} BoardColumn
@@ -89,8 +89,6 @@ const FILE = () => `${appHome()}/board.json`;
 const STATE = "bitbucket-pr.board-state";
 const PR_COLUMN = "Pull requests";
 const tabNow = () => activeSpace()?.tabs.find((tb) => tb.active)?.id;
-/** @returns {{ board?: { firstMessage?: string } }} */
-const workbench = () => /** @type {any} */ (config());
 
 /** @param {string} text @param {Color} [color] */
 const say = (text, color) =>
@@ -1127,14 +1125,14 @@ export class BoardView {
 
   /** The first message of a new session, with {key}, {url} and {pr} to fill. @returns {string} */
   firstMessage() {
-    return workbench().board?.firstMessage ?? this.board.firstMessage;
+    return config().board?.firstMessage ?? this.board.firstMessage;
   }
 
   /** Keeps the first message in workbench.json. @param {string} text @param {Cx} cx */
   saveFirstMessage(text, cx) {
     cx.spawn(async (cx) => {
       try {
-        const bench = await updateJson("workbench.json", (/** @type {Record<string, any>} */ w) => ({
+        const bench = await updateJson("workbench.json", (/** @type {import("./lib/config/workbench.js").WorkbenchFile} */ w) => ({
           ...w,
           board: { ...(w.board ?? {}), firstMessage: text },
         }));
@@ -1867,8 +1865,8 @@ export class BoardView {
                   .child(status),
               ),
             )
-            .when(Boolean(role), (el) => el.child(tag(role).when(hovered, (/** @type {El} */ x) => x.opacity(0))))
-            .when(Boolean(agent), (el) => el.child(dot(this.agentTone(agent.status)).when(hovered, (/** @type {El} */ x) => x.opacity(0)))),
+            .when(Boolean(role), (el) => el.child(tag(role).when(hovered, (x) => x.opacity(0))))
+            .when(Boolean(agent), (el) => el.child(dot(this.agentTone(agent.status)).when(hovered, (x) => x.opacity(0)))),
         )
         // Hover actions float over the card's corner so the card's layout never changes under the pointer.
         .when(hovered, (el) =>

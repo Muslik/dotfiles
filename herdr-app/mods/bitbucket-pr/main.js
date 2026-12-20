@@ -61,12 +61,9 @@ import { gitLine } from "./lib/clients/git.js";
  * @typedef {(event: any, cx: Cx) => void} Handler
  * @typedef {"ok" | "bad" | "warn"} Verdict ok passed, bad failed, warn waits on someone
  * @typedef {ReturnType<typeof tones>} Tones
- * @typedef {Awaited<ReturnType<typeof loadPullRequest>>} Loaded
- * @typedef {NonNullable<Loaded["pr"]>} PrSummary the PR of the checkout's branch, as loadPullRequest sums it up
+ * @typedef {import("./lib/clients/bitbucket.js").BranchPr} PrSummary the PR of the checkout's branch, as loadPullRequest sums it up
  * @typedef {import("./lib/clients/bitbucket.js").PrThread} PrThread
- * @typedef {{ kind: string, pr?: PrSummary, task?: string | null, branch?: string, repo?: string, createUrl?: string,
- *   remote?: string | null, message?: string }} PrResult what the panel shows: loadPullRequest's answer, or "disconnected" /
- *   "no-folder"
+ * @typedef {import("./lib/clients/bitbucket.js").PrResult} PrResult
  * @typedef {{ ref: import("./lib/clients/bitbucket.js").PrRef, url: string, title: string, from: string, to: string, id: number }} ReviewPr
  *   what the review window needs of a PR
  * @typedef {{ space: string | null, on: string | null, branch: string | null, cwd: string | null }} Place where the panel looks
@@ -198,11 +195,12 @@ class Poller {
         if (command === "refresh") this.refresh(cx);
         if (command === "loop") {
           const r = shared(KEY.view)?.result;
-          const key = r?.kind === "pr" ? r.pr.task : r?.task;
+          const key = r?.kind === "pr" ? r.pr.task : r?.kind === "none" ? r.task : undefined;
           if (key) this.loop.run(cx, key);
         }
         if (command === "review") {
-          const pr = shared(KEY.view)?.result?.pr;
+          const r = shared(KEY.view)?.result;
+          const pr = r?.kind === "pr" ? r.pr : undefined;
           if (pr?.ref) openReview(pr, null);
         }
         if (command === "settings") {
@@ -308,7 +306,7 @@ class Poller {
           KEY.summary(loc.space),
           result.kind === "pr"
             ? { bb, id: result.pr.id, tone: result.pr.tone, open: result.pr.open, drafts: result.pr.drafts || 0, task: result.pr.task ?? null }
-            : { bb, task: result.task ?? null },
+            : { bb, task: result.kind === "none" ? (result.task ?? null) : null },
         );
       }
     });
@@ -372,7 +370,10 @@ export default withKit(
           return sideShown() !== "pr" ? null : r?.kind === "pr" ? r.pr.task : r?.kind === "none" ? r.task : null;
         },
         place: () => location(),
-        pr: () => shared(KEY.view)?.result?.pr?.id,
+        pr: () => {
+          const r = shared(KEY.view)?.result;
+          return r?.kind === "pr" ? r.pr.id : undefined;
+        },
         editing: () => this.screen === "settings" && sideShown() === "pr",
         why: async (/** @type {string} */ key) => (this.bot?.found.get(this.bot.path()) ? this.bot.call(["why", key]) : null),
         changed: (cx) => cx.notify(),
@@ -523,7 +524,7 @@ export default withKit(
       if (window()?.visible === false || sideShown() !== "pr") return;
       const loc = location();
       if (!loc.cwd || loc.on) return;
-      const view = /** @type {any} */ (shared(KEY.view)),
+      const view = shared(KEY.view),
         pr = view?.key === repoKey(loc) && view.result?.kind === "pr" ? view.result.pr : null,
         to = pr?.to ?? null,
         kept = this.checkouts.get(loc.cwd);
@@ -830,7 +831,7 @@ export default withKit(
                 div()
                   .flex_1()
                   .text_color(t.muted)
-                  .child(`No task key in branch ${pr?.from ?? r.branch}`),
+                  .child(`No task key in branch ${pr?.from ?? (r.kind === "none" ? r.branch : undefined)}`),
               )
               .child(actions),
           )
@@ -902,7 +903,7 @@ export default withKit(
         tone: "info",
         icon: "git-pull-request",
         title: "No pull request for this branch",
-        action: key && r.createUrl ? { label: "Create", onClick: (_e, cx) => cx.open_url(r.createUrl) } : undefined,
+        action: key && r.kind === "none" && r.createUrl ? { label: "Create", onClick: (_e, cx) => cx.open_url(r.createUrl) } : undefined,
       }).mt(10);
     }
 
@@ -1218,12 +1219,13 @@ export default withKit(
       const { server } = config();
       /** @type {Handler} */
       const open = (_e, cx) => this.openSettings(cx);
+      const none = r.kind === "none" ? r : null;
       /** @type {Record<string, { title: string, text: string, action?: El, failed?: boolean }>} */
       const states = {
         none: {
           title: "No open pull request",
-          text: `Branch ${r.branch} in ${r.repo} has no open pull request.`,
-          action: button("pr-create", "Create in Bitbucket", (_e, cx) => cx.open_url(r.createUrl), { icon: "external-link" }),
+          text: `Branch ${none?.branch} in ${none?.repo} has no open pull request.`,
+          action: button("pr-create", "Create in Bitbucket", (_e, cx) => cx.open_url(none?.createUrl), { icon: "external-link" }),
         },
         disconnected: {
           title: "Connect Bitbucket",
@@ -1238,7 +1240,7 @@ export default withKit(
         },
         "not-bitbucket": {
           title: "Not a Bitbucket repository",
-          text: `origin is not on ${hostOf(server)}` + (r.remote ? ` · ${r.remote}` : ""),
+          text: `origin is not on ${hostOf(server)}` + (r.kind === "not-bitbucket" && r.remote ? ` · ${r.remote}` : ""),
           action: button("pr-connect", "Open settings", open),
         },
         detached: { title: "No branch", text: "HEAD is detached: check out a branch to see its pull request." },
@@ -1252,7 +1254,7 @@ export default withKit(
         .p(24)
         .child(
           !s
-            ? failure("Can’t reach Bitbucket", { text: r.message ?? "", retry: () => this.askRefresh(), retryLabel: "Retry" })
+            ? failure("Can’t reach Bitbucket", { text: r.kind === "error" ? r.message : "", retry: () => this.askRefresh(), retryLabel: "Retry" })
             : empty({
                 icon: s.failed ? "circle-alert" : "git-pull-request",
                 tone: s.failed ? this.ui.tones.bad : undefined,

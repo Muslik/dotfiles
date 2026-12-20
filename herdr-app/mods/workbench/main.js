@@ -20,16 +20,14 @@ import { loadKeys, clearRecording } from "./keys-view.js";
 /** @typedef {any} Cx */
 /** @typedef {Record<string, import("./lib/ui/tokens.js").Color>} Theme */
 /** @typedef {import("./lib/config/workbench-config.js").Method} Method */
+/** @typedef {import("./lib/config/workbench-config.js").SavedMethods} SavedMethods */
 /** @typedef {ReturnType<typeof normalized>} Saved worktrees.json as edited here */
 /** @typedef {import("./lib/agents/providers.js").Prefs} Prefs */
 /** @typedef {import("./lib/agents/providers.js").Effort} Effort */
-/**
- * workbench.json as edited here.
- * @typedef {import("./lib/agents/providers.js").Bench & Partial<import("./lib/config/workbench.js").WorkbenchConfig> & { usage?: Record<string, boolean>, [more: string]: unknown }} Bench
- */
+/** @typedef {import("./lib/config/workbench.js").WorkbenchFile} Bench workbench.json as edited here */
 /** @typedef {import("herdr").Program & { run: string[], installed: boolean }} KnownAgent */
-/** One plan window, as usage.py reports it: used percent, reset time (epoch seconds). @typedef {{ label: string, used: number, resets_at?: number | null }} UsageWindow */
-/** An agent's plan limits, as usage.py reports them; `at`: when read (epoch seconds). @typedef {{ at?: number | null, windows: UsageWindow[] }} UsageReport */
+/** @typedef {import("./lib/config/state.js").UsageWindow} UsageWindow */
+/** @typedef {import("./lib/config/state.js").UsageReport} UsageReport */
 /** @typedef {{ command: string, [more: string]: unknown }} PaletteEntry */
 
 // The palette's panels and own commands, after the fixed actions tools/sync.py writes there (lib/actions/registry.js).
@@ -81,13 +79,12 @@ const note = (t, text, color) =>
     .text_color(color ?? t.dim)
     .child(text);
 /**
- * @template V
+ * @template {string | boolean | null} V
  * @param {string} id @param {[V, string][]} list value, label @param {V} current @param {(value: V) => void} onPick
  * @returns {El}
  */
 const choose = (id, list, current, onPick) =>
-  // segments() types its values as strings; these are also booleans and null, which it only compares.
-  /** @type {(id: string, items: { value: V, label: string }[], value: V, onPick: (value: V, cx: Cx) => void) => El} */ (/** @type {unknown} */ (segments))(
+  segments(
     id,
     list.map(([value, label]) => ({ value, label })),
     current,
@@ -981,7 +978,12 @@ export default withKit(
         own = this.keys ? { panels, ...this.keys.saved(panels) } : { panels: bench.panels, prefix: bench.prefix, keys: bench.keys, commands: bench.commands };
       cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
-          await updateJson("worktrees.json", (d) => ({ ...d, tool: undefined, methods: saved.methods, default: saved.default }));
+          await updateJson("worktrees.json", (/** @type {SavedMethods} */ d) => ({
+            ...d,
+            tool: /** @type {Partial<Method>} */ (undefined),
+            methods: saved.methods,
+            default: saved.default,
+          }));
           publish(
             await updateJson("workbench.json", (d) => ({
               ...d,

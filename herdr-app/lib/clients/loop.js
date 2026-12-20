@@ -10,6 +10,17 @@ import * as http from "./http.js";
  * @typedef {{ id: string, name: string, display_name?: string, type: string, [more: string]: any }} LoopChannel
  *   type: "O" open, "P" private, "D" direct, "G" group
  * @typedef {{ id: string, name: string, [more: string]: any }} LoopTeam
+ * @typedef {{
+ *   me: () => Promise<LoopUser>,
+ *   team: () => Promise<LoopTeam>,
+ *   search: (key: string) => Promise<LoopPostList>,
+ *   thread: (root: string) => Promise<LoopPostList>,
+ *   user: (id: string) => Promise<LoopUser | null>,
+ *   channel: (id: string) => Promise<LoopChannel | null>,
+ *   name: (id: string) => Promise<string>,
+ *   where: (channelId: string) => Promise<string>,
+ *   permalink: (root: string) => Promise<string>,
+ * }} LoopClient
  */
 
 /** Loop's address. */
@@ -34,7 +45,7 @@ export const saveLoopToken = (value, url = LOOP) => http.saveToken(SERVICE, url,
  * A read-only Loop client; calls reject with an http.ServiceError, and a 401 drops the kept token.
  * @param {string} token
  * @param {string} [base]
- * @returns the client: me, team, search, thread, user, channel, name, where, permalink
+ * @returns {LoopClient}
  */
 export function loopClient(token, base = LOOP) {
   /** @type {Map<string, LoopUser | null>} */
@@ -54,6 +65,7 @@ export function loopClient(token, base = LOOP) {
       throw e;
     }
   }
+  /** @type {LoopClient} */
   const api = {
     /** @returns {Promise<LoopUser>} */
     async me() {

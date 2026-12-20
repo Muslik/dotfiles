@@ -35,7 +35,7 @@ const heading = (t, title, text) =>
         .text_color(t.foreground)
         .child(title),
     )
-    .when(Boolean(text), (/** @type {any} */ el) => el.child(div().text_size(TEXT.body).text_color(t.muted).whitespace_normal().line_height(1.5).child(text)));
+    .when(Boolean(text), (el) => el.child(div().text_size(TEXT.body).text_color(t.muted).whitespace_normal().line_height(1.5).child(text)));
 
 let seq = 0;
 

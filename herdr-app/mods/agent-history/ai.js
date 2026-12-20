@@ -12,9 +12,9 @@ const SESSIONS = "reader.ai";
 // Questions a copy is running, with when it took them: one taken longer ago than the time limit was lost with a closed
 // copy, and another copy runs it again.
 /**
- * @typedef {{ text: string, source?: string }} Scope the selection a question is about
- * @typedef {{ id: string, question: string, scope?: Scope, answer?: string, error?: string, state: "asking" | "done", at: number }} Question
- * @typedef {import("./lib/clients/plannotator.js").Review} Review
+ * @typedef {import("./lib/clients/plannotator.js").AiScope} Scope
+ * @typedef {import("./lib/clients/plannotator.js").AiQuestion} Question
+ * @typedef {import("./lib/clients/plannotator.js").ReviewAt} Review
  */
 const kept = /** @type {{ readerRunning?: Map<string, number> }} */ (globalThis);
 const running = (kept.readerRunning ??= new Map()),

@@ -11,6 +11,8 @@
  * @typedef {{ root: string, channel: string | null, startedBy: string | null, title: string,
  *   last: { user: string, text: string, at: number } | undefined, replies: number, unread: number, at: number,
  *   fresh: FreshPost[] }} ThreadView
+ * @typedef {ThreadView & { from: "added" | "jira" | "key", url: string, where: string, names: Record<string, string> }} LoopThread
+ *   a thread as the Loop tab shows it: why it is listed, its address, its channel and its people's names
  */
 
 /**

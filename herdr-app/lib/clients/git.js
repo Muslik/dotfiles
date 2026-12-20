@@ -10,7 +10,7 @@ import { exec } from "herdr";
  * @typedef {{ root: string, on?: string | null, dir?: string, name?: string }} Repo a checkout: its folder, the machine (null here)
  * @typedef {{ cwd: string, on?: string | null, timeout?: number }} Where
  * @typedef {"ADD" | "DELETE" | "MODIFY" | "CONFLICT" | "RENAME" | "COPY"} ChangeType
- * @typedef {{ path: string, type: ChangeType, x: string, y: string, check: number, untracked: boolean, submodule?: boolean,
+ * @typedef {{ path: string, type: ChangeType, x: string, y: string, check: 0 | 1 | 2, untracked: boolean, submodule?: boolean,
  *   conflict?: string, why?: string, recreated?: boolean, added?: number, removed?: number, binary?: boolean }} StatusFile
  *   `check`: 0 nothing staged, 1 all staged, 2 partly
  * @typedef {{ oid: string | null, branch: string | null, upstream: string | null, ahead: number, behind: number,
