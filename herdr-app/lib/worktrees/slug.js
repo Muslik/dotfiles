@@ -1,4 +1,6 @@
+// @ts-check
 // Cyrillic to Latin, for branch names made from task titles.
+/** @type {Record<string, string>} */
 const MAP = {
   а: "a",
   б: "b",
@@ -34,6 +36,12 @@ const MAP = {
   ю: "yu",
   я: "ya",
 };
+/**
+ * A branch-name slug of `text`: Latin, lowercase, words joined by "-", [bracketed] parts dropped, cut at a word within `max`.
+ * @param {string | null | undefined} text
+ * @param {number} [max]
+ * @returns {string}
+ */
 export function slug(text, max = 40) {
   const latin = [...(text ?? "").toLowerCase()].map((c) => MAP[c] ?? c).join("");
   const s = latin

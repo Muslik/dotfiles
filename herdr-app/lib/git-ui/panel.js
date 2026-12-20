@@ -1,3 +1,4 @@
+// @ts-check
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
 import { props, settings, panes, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
@@ -21,22 +22,68 @@ import { diffView, diffRows, diffShape } from "./diff.js";
 import { conflictView, Conflict } from "./conflicts.js";
 import { layLanes } from "./graph.js";
 
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {import("../clients/git.js").Repo} Repo
+ * @typedef {import("../clients/git.js").Status} Status
+ * @typedef {import("../clients/git.js").StatusFile} StatusFile
+ * @typedef {import("../clients/git.js").ChangedFile} ChangedFile
+ * @typedef {import("../clients/git.js").ChangeType} ChangeType
+ * @typedef {import("../clients/git.js").Branch} Branch
+ * @typedef {import("../clients/git.js").LogEntry} LogEntry
+ * @typedef {import("../clients/git.js").Hunk} Hunk
+ * @typedef {import("../clients/git.js").Diff} Diff
+ * @typedef {import("../clients/git.js").Operation} Operation
+ * @typedef {import("./run.js").SavedJob} SavedJob
+ * @typedef {Partial<StatusFile> & Partial<ChangedFile> & { path: string, type: ChangeType }} GitFile a file of the list: uncommitted (StatusFile) or of a commit (ChangedFile)
+ * @typedef {{ kind: "wip" | "commit" | "compare", sha?: string, name?: string }} Selection what the file list shows
+ * @typedef {Branch & { twin?: Branch | null }} ListedBranch a branch of the popup; a remote one with its local twin
+ * @typedef {{ name: string, ref: string, branch: ListedBranch }} LookedAt a branch looked at without checking it out
+ * @typedef {import("../clients/git.js").CommitDetail & { url?: string | null }} Commit
+ * @typedef {{ key: string, diff?: Diff, tokens?: import("../ui/highlight.js").Token[][][], rows?: import("./diff.js").DiffRow[], shape?: string, error?: string }} DiffEntry the open file's diff
+ * @typedef {{ path: string, id: string, text: string }} Draft a conflicted file's text being resolved
+ * @typedef {{ message: string, drafts: Draft[], op: string | null, job: SavedJob | null }} SavedState
+ * @typedef {(cx: Cx, value?: string) => unknown} AnswerRun
+ * @typedef {[string, "danger" | "strong" | "solid", AnswerRun]} Answer a dialog button: its label, look, what it does
+ * @typedef {{ title: string, body: string, buttons: Answer[], error: string | null, input: import("gpui-base").InputState | null, repo: Repo, close: (() => void) | null }} Dialog
+ * @typedef {Omit<import("../ui/menu.js").MenuItem, "onSelect"> & { run: (cx: Cx) => unknown }} PanelItem
+ * @typedef {import("./history.js").HistoryRow} HistoryRow
+ * @typedef {import("gpui-base").InputState | import("gpui-base").TextareaState | import("gpui-base").EditorState} TextState
+ */
+
 const COLORED_LINES = 4000;
+/** @type {Record<string, "danger" | "secondary" | "primary">} */
 const ANSWER = { danger: "danger", strong: "secondary", solid: "primary" };
 let asked = 0;
 const CONFLICTED = /^CONFLICT |could not apply|Merge conflict in /m, STASH_KEPT = /resulted in conflicts|safe in the stash/;
+/** @param {string} path @param {string} root */
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
+/** @type {Selection} */
 const WIP = { kind: "wip" };
 
 class Part extends View {
+  /** @param {{ draw: (cx: Cx) => El }} p */
   init(p) { this.draw = p.draw; }
+  /** @param {Cx} cx */
   render(cx) { return this.draw(cx); }
 }
 
 // One checkout's git. Drawn in parts that redraw on their own (a render has 50 ms); every change goes through redraw().
 const LEFT = "git-panel.left", ROWS = "git-panel.rows"; // the sizes the person dragged to
 
+/**
+ * One checkout's git: changes, history, branches, conflicts and the commands with hooks or network.
+ * @extends {DiffReview<GitFile>}
+ */
 export class GitPanel extends DiffReview {
+  /**
+   * @param {Cx} cx
+   * @param {{ cwd?: string | null, on?: string | null, source?: () => { cwd?: string, pane?: string } | null | undefined, shown?: () => boolean, onRedraw?: (cx: Cx) => void, diffWidth?: () => number }} p
+   *   source: the terminal it follows (a pane of its own tab), else the sidebar's · shown: whether it is in view ·
+   *   onRedraw / diffWidth: when drawn inside another view (the Changes pane)
+   */
   constructor(cx, p) {
     super();
     this.id = newId();
@@ -50,24 +97,89 @@ export class GitPanel extends DiffReview {
     // Drawn inside another view (the Changes pane): it redraws with this, and gives the diff's width.
     this.onRedraw = p.onRedraw ?? null;
     this.sizeOf = p.diffWidth ?? null;
+    /** @type {Repo & { dir?: string, name?: string } | null} */
     this.repo = null;
+    /** @type {Status | null} */
     this.status = null;
+    /** @type {Operation | null} */
     this.op = null;
+    /** @type {Selection} */
     this.sel = WIP;          // what the file list shows: wip | commit | compare
+    /** @type {LogEntry[] | null} */
     this.commits = null;
+    /** @type {Set<string>} */
     this.unpushed = new Set();
     this.all = false;
+    /** @type {LookedAt | null} */
     this.view = null;        // a branch looked at without checking it out: { name, ref }
+    /** @type {Commit | null} */
     this.commit = null;      // the selected commit's details
+    /** @type {DiffEntry | null} */
     this.entry = null;       // the open file's diff: { key, diff, tokens, rows, width }
+    /** @type {Map<string, Conflict>} */
     this.conflicts = new Map(); // path -> Conflict, kept while other files are looked at
+    /** @type {Set<string>} */
     this.met = new Set();    // conflicted paths seen in the operation in progress
+    /** @type {Job | null} */
     this.job = null;
+    /** @type {Dialog | null} */
     this.dialog = null;
     this.holding = 0;        // steps of one action under way: the panel stays on this checkout
+    /** @type {(() => Promise<unknown>)[]} */
     this.edits = [];         // short edits under way, one after another
+    /** @type {((cx: Cx) => unknown)[]} */
     this.todo = [];          // what popups asked for
+    /** @type {Map<import("gpui-base").ScrollHandle, Map<string, number>>} */
     this.placed = new Map();
+    // Set as it goes (by switchTo, loadHistory and the views), declared here.
+    /** @type {boolean} */
+    this.filled;
+    /** @type {number} */
+    this.searchAt;
+    /** @type {number | undefined} */
+    this.askedAt;
+    /** @type {TextState | null | undefined} the text field being typed in */
+    this.typing;
+    /** @type {Set<Promise<string[]> & { cancel(): void }>} */
+    this.watches;
+    /** @type {boolean} */
+    this.closed;
+    /** @type {string} */
+    this.loadedQuery;
+    /** @type {boolean} */
+    this.loadedAll;
+    /** @type {string | undefined} */
+    this.loadedRev;
+    /** @type {boolean} */
+    this.ended;
+    /** @type {HistoryRow[] | null} */
+    this.historyList;
+    /** Whether the Changes pane shows History under its tree (mods/wt-review/git-block.js). @type {boolean | undefined} */
+    this.historyOpen;
+    /** @type {import("./graph.js").LaneRow[] | null} */
+    this.lanes;
+    /** @type {Map<string, GitFile>} */
+    this.byPath;
+    /** @type {string[]} */
+    this.worktrees;
+    /** @type {SavedState | null} */
+    this.saved;
+    /** @type {string[]} the files in the list's order, for the arrow keys */
+    this.fileOrder;
+    /** @type {{ kind: "left" | "rows", at: number, from: number, to: number } | null} */
+    this.drag;
+    /** @type {boolean | string} false, or the sha of the commit to amend */
+    this.amend;
+    /** @type {boolean} */
+    this.noRepo;
+    /** @type {boolean} */
+    this.diffOpen;
+    /** @type {boolean} */
+    this.showBase;
+    /** @type {boolean} */
+    this.showOutput;
+    /** @type {number | undefined} set by panels.js's takeFocus */
+    this.focusedAt;
     this.historyScroll = ScrollHandle.new();
     this.area = "files";
     this.width = 1000;
@@ -95,13 +207,20 @@ export class GitPanel extends DiffReview {
     });
   }
 
+  /** Tracks whether `input` is being typed in, so the panel stays on this checkout. @param {TextState} input */
   watchTyping(input) {
     input.on("focus", () => { this.typing = input; });
     input.on("blur", () => { if (this.typing === input) this.typing = null; });
   }
 
+  /**
+   * Makes the parts (shell, history, files, form, diff) and returns the shell to render.
+   * @param {any} cx a Context; gpui-kit.d.ts declares its `new` as a construct signature, so cx.new can't be typed
+   * @returns {import("gpui-kit").Entity}
+   */
   mount(cx) {
-    const part = (draw) => cx.new(Part, { draw: (cx) => {
+    /** @param {(t: Theme, cx: Cx) => El} draw */
+    const part = (draw) => cx.new(Part, { draw: (/** @type {Cx} */ cx) => {
       this.t = colors();
       this.mono = mono();
       return draw(this.t, cx);
@@ -118,41 +237,60 @@ export class GitPanel extends DiffReview {
 
   hoverAt() {}
 
+  /** Redraws every part, and the view this one is drawn in. @param {Cx} cx */
   redraw(cx) {
     super.redraw(cx);
     this.onRedraw?.(cx);
   }
 
+  /** @param {any} e an error or anything thrown @returns {string} */
   describe(e) { return String(e?.message ?? e); }
 
+  /** Runs `fn` as the panel's own task, on its next tick (a popup's tasks end when it closes). @param {(cx: Cx) => unknown} fn */
   act(fn) { this.todo.push(fn); }
 
   // Menu items whose run(cx) goes as the panel's task, and does nothing once the panel left this checkout.
+  /** @param {PanelItem[]} items @returns {import("../ui/menu.js").MenuItem[]} */
   menuItems(items) {
     const repo = this.repo;
     return items.map(({ run, ...it }) => ({ ...it, onSelect: () => this.act((cx) => this.still(repo) && run(cx)) }));
   }
 
   // A menu under its control (`key`, anchored), or at a right-click `e`.
+  /**
+   * Opens a menu under its control `key`, or at a right-click `e`.
+   * @param {string} key
+   * @param {PanelItem[]} items
+   * @param {{ e?: any } & Parameters<typeof openMenu>[2]} [options]
+   */
   menu(key, items, { e, ...options } = {}) {
     return e ? contextMenu(key, e, this.menuItems(items)) : openMenu(key, this.menuItems(items), options);
   }
 
   // What was offered for one checkout never runs in another.
+  /** Whether the panel is still on `repo`; says so when it isn't. @param {Repo | null} repo @returns {boolean} */
   still(repo) {
     if (repo === this.repo) return true;
     notify({ title: "Nothing was done", body: "The panel moved to another folder meanwhile.", level: "warning", timeout: 3500 });
     return false;
   }
 
+  /**
+   * Runs `job` with the panel held on this checkout.
+   * @template T
+   * @param {() => Promise<T>} job
+   * @returns {Promise<T>}
+   */
   async hold(job) {
     this.holding++;
     try { return await job(); } finally { this.holding--; }
   }
 
   // Free to show another checkout: nothing runs, nothing is being asked or written.
+  /** @returns {boolean} */
   free() { return !this.loading && !this.busy && !this.dialog && !this.typing && !this.holding && this.job?.state !== "running"; }
 
+  /** The panel goes: stop watching, keep what was being written. */
   close() {
     this.closed = true;
     panels.delete(this.id);
@@ -161,8 +299,10 @@ export class GitPanel extends DiffReview {
     for (const path of [...this.conflicts.keys()]) this.dropConflict(path);
   }
 
+  /** Whether short edits are under way. @returns {boolean} */
   get busy() { return this.edits.length > 0; }
 
+  /** @param {string} path */
   dropConflict(path) {
     const c = this.conflicts.get(path);
     if (!c) return;
@@ -173,11 +313,13 @@ export class GitPanel extends DiffReview {
 
   // ---- refreshing
 
+  /** @returns {boolean} */
   shown() {
     return window()?.visible !== false && this.inView();
   }
 
   // The panel's one clock: popups' picks, lists scrolled past what is drawn, the search box, due refreshes, live data.
+  /** @param {Cx} cx */
   watchScroll(cx) {
     let beat = 0;
     cx.timer.every(80, (cx) => {
@@ -198,6 +340,7 @@ export class GitPanel extends DiffReview {
   }
 
   // The checkout, and a linked worktree's own git folder, which is elsewhere: staging and commits show there.
+  /** @param {Cx} cx */
   watchFiles(cx) {
     if (this.on) return;
     const repo = this.repo, { root, dir } = repo;
@@ -218,6 +361,7 @@ export class GitPanel extends DiffReview {
 
   // The sidebar is about the terminal in use: another one, or a cd, brings its checkout here, or says that its folder is
   // no repository. A checkout asked for by name stays until then. What was being written stays saved.
+  /** @param {Cx} cx */
   goWithTerminal(cx) {
     const asked = this.pinned ? null : shared(GIT_AT), named = asked && asked.at !== this.askedAt ? asked : null, from = this.source();
     const on = named ? named.on : activeSpace()?.machine ?? null, cwd = named ? named.path : from?.cwd, place = `${activeSpace()?.machine ?? null}|${from?.cwd}`;
@@ -227,7 +371,7 @@ export class GitPanel extends DiffReview {
     if (on === this.on && cwd === this.cwd) return;
     const was = this.repo;
     cx.spawn(async (cx) => {
-      const repo = await git.openRepo(cwd, on).catch(() => null);
+      const repo = await git.openRepo(cwd, on).catch(/** @returns {null} */ () => null);
       if (this.followed !== place || this.repo !== was || this.closed || (was && repo?.root === was.root && on === this.on)) return;
       if (!this.free()) { this.followed = null; if (named) this.askedAt = null; return; }
       this.switchTo(repo?.root ?? cwd, cx, on);
@@ -235,6 +379,7 @@ export class GitPanel extends DiffReview {
   }
 
   // Another checkout in this panel. What was being written in the old one stays saved.
+  /** Shows another checkout. @param {string} cwd @param {Cx} cx @param {string | null} [on] */
   switchTo(cwd, cx, on = this.on) {
     this.keep();
     for (const w of this.watches ?? []) w.cancel();
@@ -253,6 +398,7 @@ export class GitPanel extends DiffReview {
 
   // A branch picked to look at, with the terminal and its checkout left alone: one that is checked out in a worktree
   // brings that worktree here, any other shows its history.
+  /** @param {ListedBranch} b @param {Cx} cx */
   show(b, cx) {
     if (this.running()) return;
     if (b.current) return this.leaveView(cx);
@@ -280,14 +426,17 @@ export class GitPanel extends DiffReview {
     this.redraw(cx);
   }
 
+  /** Back from a branch looked at to the checkout. @param {Cx} cx */
   leaveView(cx) {
     this.view = null;
     this.select(WIP, cx);
     this.loadHistory(cx);
   }
 
+  /** Looks at the checkout again. @param {Cx} cx */
   refresh(cx, first = false) { cx.spawn((cx) => this.look(cx, first)); }
 
+  /** @param {Cx} cx */
   async look(cx, first = false) {
     if (!this.cwd) return;
     if (this.loading) { this.again = true; return; }
@@ -338,6 +487,7 @@ export class GitPanel extends DiffReview {
     }
   }
 
+  /** git init in the folder. @param {Cx} cx */
   init(cx) {
     if (this.creating) return;
     this.creating = true;
@@ -348,6 +498,7 @@ export class GitPanel extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @param {Theme} t @returns {El} */
   noRepoView(t) {
     const atHome = !this.on && this.cwd === home();
     return v_flex().flex_1().w_full().items_center().justify_center().gap(10).p(24)
@@ -358,8 +509,10 @@ export class GitPanel extends DiffReview {
       .child(div().pt(6).child(button("gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), { kind: "primary", disabled: Boolean(this.creating), tip: "git init in this folder" })));
   }
 
+  /** Whether a merge, rebase or the like is under way, or files are conflicted. @returns {boolean} */
   conflictMode() { return Boolean(this.op) || Boolean(this.status?.files.some((f) => f.conflict)); }
 
+  /** @param {GitFile[]} files */
   setFiles(files) {
     const same = this.files && files.length === this.files.length && files.every((f, i) => f.path === this.files[i].path);
     this.files = files;
@@ -369,6 +522,7 @@ export class GitPanel extends DiffReview {
     if (!this.byPath.has(this.selected)) this.selected = (files.find((f) => f.conflict) ?? this.tree(new Set()).find((r) => r.kind === "file")?.file)?.path ?? null;
   }
 
+  /** @param {Cx} cx */
   loadHistory(cx) {
     if (!this.repo) return;
     const gen = this.logGen = (this.logGen ?? 0) + 1, query = this.search.value(), all = this.all, view = this.view, rev = view?.ref;
@@ -385,6 +539,7 @@ export class GitPanel extends DiffReview {
     });
   }
 
+  /** @param {Cx} cx */
   loadMore(cx) {
     if (this.ended || this.loadingMore) return;
     this.loadingMore = true;
@@ -407,8 +562,10 @@ export class GitPanel extends DiffReview {
     this.historyList = historyRows(this);
   }
 
+  /** @returns {string} */
   selKey() { return this.sel.kind === "wip" ? "wip" : `${this.sel.kind} ${this.sel.sha}`; }
 
+  /** @param {Selection} sel @param {Cx} cx @returns {void} */
   select(sel, cx) {
     this.sel = sel;
     this.commit = null;
@@ -422,6 +579,7 @@ export class GitPanel extends DiffReview {
     });
   }
 
+  /** @param {string} sha @param {string} name @param {Cx} cx */
   compare(sha, name, cx) { this.select({ kind: "compare", sha, name }, cx); }
 
   async loadSelection() {
@@ -431,6 +589,7 @@ export class GitPanel extends DiffReview {
       if (this.sel === sel) this.setFiles(files);
       return;
     }
+    /** @type {Commit} */
     const commit = await git.loadCommit(this.repo, sel.sha);
     const files = await git.changedFiles(this.repo, commit.from, commit.sha);
     commit.url = await git.commitUrl(this.repo, commit.sha);
@@ -439,8 +598,10 @@ export class GitPanel extends DiffReview {
     this.setFiles(files);
   }
 
+  /** The open file when it is a conflicted one, or null. @returns {GitFile | null} */
   openConflict() { return this.sel.kind === "wip" && this.byPath?.get(this.selected)?.conflict ? this.byPath.get(this.selected) : null; }
 
+  /** @param {Cx} cx */
   loadConflict(cx) {
     const f = this.openConflict();
     if (!f) return;
@@ -450,16 +611,19 @@ export class GitPanel extends DiffReview {
   }
 
   // The open file's diff. The old one stays on screen until a different one is there.
+  /** @param {Cx} cx */
   loadDiff(cx) { cx.spawn((cx) => this.readDiff(cx)); }
 
+  /** @param {Cx} cx */
   async readDiff(cx) {
     const f = this.byPath?.get(this.selected), sel = this.sel;
     if (!f || this.openConflict()) { if (!f) this.entry = null; return; }
     const key = `${this.selKey()}\0${f.path}`, gen = this.diffGen = (this.diffGen ?? 0) + 1;
     try {
-        const diff = sel.kind === "wip" ? await git.wipDiff(this.repo, f)
+        const diff = sel.kind === "wip" ? await git.wipDiff(this.repo, /** @type {StatusFile} */ (f))
           : await git.rangeDiff(this.repo, sel.kind === "compare" ? sel.sha : this.commit.from, sel.kind === "compare" ? null : this.commit.sha, f);
         if (gen !== this.diffGen || (this.entry?.key === key && this.entry.diff?.text === diff.text)) return;
+        /** @type {DiffEntry} */
         const entry = this.entry = { key, diff, tokens: plain(diff) };
         this.layDiff();
         this.redraw(cx);
@@ -486,6 +650,7 @@ export class GitPanel extends DiffReview {
     if (this.entry?.diff && this.entry.shape !== JSON.stringify(diffShape(this))) this.layDiff();
   }
 
+  /** The file column's width, 0 when narrow. @returns {{ left: number }} */
   columns() {
     if (this.width < 700) return { left: 0 };
     const own = this.drag?.kind === "left" ? this.drag.to : shared(LEFT) ?? Math.max(290, Math.min(420, this.width * 0.34));
@@ -493,11 +658,13 @@ export class GitPanel extends DiffReview {
   }
 
   // The files' share of the column's height; the history has the rest.
+  /** @returns {number} */
   filesShare() {
     return Math.max(0.2, Math.min(0.85, this.drag?.kind === "rows" ? this.drag.to : shared(ROWS) ?? 0.5));
   }
 
   // A border to drag: between the column and the diff (left), between the files and the history (rows).
+  /** @param {Theme} t @param {"left" | "rows"} kind @returns {El} */
   divider(t, kind) {
     const flat = kind === "rows", on = this.drag?.kind === kind;
     return div().id(`gp-${kind}`).flex_none().flex().items_center().justify_center()
@@ -512,14 +679,16 @@ export class GitPanel extends DiffReview {
       .child(div().map((el) => flat ? el.w_full().h(on ? 2 : 1) : el.h_full().w(on ? 2 : 1)).bg(on ? t.accent : t.border));
   }
 
+  /** @param {import("gpui-kit").MouseMoveEvent} e @param {Cx} cx @returns {void} */
   dragging(e, cx) {
     if (!this.drag) return;
     if (e.pressed_button !== "left") return this.dropped(cx); // let go outside the window
-    const { kind, at, from } = this.drag, zoom = settings().zoom ?? 1;
+    const { kind, at, from } = this.drag, zoom = /** @type {number} */ (settings().zoom ?? 1);
     this.drag.to = kind === "rows" ? from + (e.position.y - at) / zoom / Math.max(1, this.columnHeight ?? 800) : from + (e.position.x - at) / zoom;
     this.redraw(cx);
   }
 
+  /** @param {Cx} cx */
   dropped(cx) {
     if (!this.drag) return;
     const { kind } = this.drag, value = kind === "rows" ? this.filesShare() : this.columns().left;
@@ -529,18 +698,21 @@ export class GitPanel extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @returns {number} */
   diffWidth() {
     if (this.sizeOf) return this.sizeOf();
     const { left } = this.columns();
     return this.width - (left ? left + 7 : 0);
   }
 
+  /** @param {Cx} cx */
   toggleSplit(cx) {
     setShared("git-panel.split", shared("git-panel.split") !== true);
     this.layDiff();
     this.redraw(cx);
   }
 
+  /** Opens a file's diff. @param {string} path @param {Cx} cx */
   pick(path, cx) {
     this.selected = path;
     this.diffOpen = true;
@@ -552,6 +724,7 @@ export class GitPanel extends DiffReview {
 
   // ---- edits
 
+  /** Whether a git command runs; says so when it does. @returns {boolean} */
   running() {
     if (this.job?.state !== "running") return false;
     notify({ title: "Wait for git to finish", body: `${this.job.title}…`, timeout: 2500 });
@@ -560,6 +733,7 @@ export class GitPanel extends DiffReview {
 
   // A short edit of the index or the files. They run in turn, and it stays busy until the panel shows the result:
   // what is on screen until then is out of date.
+  /** @param {() => Promise<unknown>} job @param {Cx} cx */
   edit(job, cx) {
     if (this.running()) return;
     this.error = null;
@@ -581,11 +755,14 @@ export class GitPanel extends DiffReview {
   }
 
   // During a merge or rebase a resolved file can only be staged again: unstaging it would leave it out of the commit.
+  /** @param {GitFile} f @returns {boolean} */
   canToggle(f) { return !f.conflict && !(f.submodule && this.conflictMode() && this.met.has(f.path)) && !(this.conflictMode() && this.met.has(f.path) && f.check === 1); }
 
   // Left to do before Continue. A submodule's choice is in the index; its folder may stand at another commit.
+  /** @param {GitFile} f @returns {boolean} */
   unsolved(f) { return Boolean(f.conflict) || (this.met.has(f.path) && f.check !== 1 && !f.submodule); }
 
+  /** @param {GitFile[]} files @param {Cx} cx */
   toggleStage(files, cx) {
     files = files.filter((f) => this.canToggle(f));
     if (!files.length) return;
@@ -594,14 +771,17 @@ export class GitPanel extends DiffReview {
       : git.unstage(this.repo, files.map((f) => f.path), Boolean(this.status.oid)), cx);
   }
 
+  /** @param {Hunk} h @param {"stage" | "unstage" | "revert"} what @param {Cx} cx */
   hunk(h, what, cx) {
     if (this.busy) return; // its place in the file may have moved
     const job = { stage: git.stageHunk, unstage: git.unstageHunk, revert: git.revertHunk }[what];
+    /** @param {Cx} cx */
     const go = (cx) => this.edit(() => job(this.repo, h), cx);
     if (what !== "revert") return go(cx);
     this.ask({ title: "Revert this hunk?", body: "Its changes are removed from the file. This can't be undone.", buttons: [["Revert hunk", "danger", go]] }, cx);
   }
 
+  /** @param {GitFile[]} files @param {Cx} cx */
   askRevert(files, cx) {
     const status = this.status, modules = files.filter((f) => f.submodule).length;
     files = files.filter((f) => !f.submodule);
@@ -610,13 +790,14 @@ export class GitPanel extends DiffReview {
     this.ask({
       title: n === 1 ? `Revert ${files[0].path.split("/").at(-1)}?` : `Revert ${plural(n, "file")}?`,
       body: `${n - fresh ? `${plural(n - fresh, "file")} back to the last commit. ` : ""}${fresh ? `${plural(fresh, "new file")} deleted. ` : ""}Staged changes are lost too.${modules ? " Submodules stay as they are." : ""} This can't be undone.`,
-      buttons: [["Revert", "danger", (cx) => this.edit(() => git.revertFiles(this.repo, files, status), cx)]],
+      buttons: [["Revert", "danger", (cx) => this.edit(() => git.revertFiles(this.repo, /** @type {StatusFile[]} */ (files), status), cx)]],
     }, cx);
   }
 
   // ---- commands with hooks or network
 
   // Runs one git command in the background with its output in the panel. Resolves with its exit code, null when it couldn't start.
+  /** @param {string} title @param {string[]} args @param {Cx} cx @returns {Promise<number | null>} */
   async git(title, args, cx, thenPush = false) {
     if (this.running()) return null;
     const job = this.job = Object.assign(new Job(title, this.repo, args), { thenPush });
@@ -635,6 +816,7 @@ export class GitPanel extends DiffReview {
     return this.follow(job, cx);
   }
 
+  /** Waits for a job to end, then looks again; its exit code. @param {Job} job @param {Cx} cx @returns {Promise<number | null>} */
   async follow(job, cx) {
     let code = null;
     try {
@@ -659,12 +841,16 @@ export class GitPanel extends DiffReview {
     return code;
   }
 
+  /** Runs a git command in the background. @param {string} title @param {string[]} args @param {Cx} cx */
   command(title, args, cx) { cx.spawn((cx) => this.git(title, args, cx)); }
 
+  /** @returns {number} */
   staged() { return git.stagedCount(this.status?.files ?? []); }
 
+  /** @returns {boolean} */
   canCommit() { return Boolean(this.repo && !this.conflictMode() && this.message.value().trim() && (this.staged() || this.amend) && this.job?.state !== "running"); }
 
+  /** @param {Cx} cx @param {boolean} push */
   commitStaged(cx, push) {
     if (!this.canCommit()) return;
     const text = this.message.value().trim(), amend = this.amend;
@@ -680,6 +866,7 @@ export class GitPanel extends DiffReview {
   }
 
   // Typed on while the hooks ran: that text is the next message.
+  /** @param {string} text @param {boolean} push @param {Cx} cx */
   async committed(text, push, cx) {
     this.amend = false;
     this.composing = false; // the Changes pane's message area closes
@@ -692,6 +879,7 @@ export class GitPanel extends DiffReview {
     await this.pushNow(cx);
   }
 
+  /** @param {Cx} cx */
   toggleAmend(cx) {
     this.amend = this.amend ? false : this.status.oid;
     this.redraw(cx);
@@ -703,23 +891,27 @@ export class GitPanel extends DiffReview {
     });
   }
 
+  /** @param {Cx} cx */
   push(cx) { cx.spawn((cx) => this.hold(() => this.pushNow(cx))); }
 
+  /** @param {Cx} cx */
   async pushNow(cx) {
       try {
-        const plan = await git.pushPlan(this.repo, this.status), go = (force) => this.git(force ? "Force pushing" : `Pushing to ${plan.name}`, plan.args(force), cx);
+        const plan = await git.pushPlan(this.repo, this.status), go = (/** @type {boolean} */ force) => this.git(force ? "Force pushing" : `Pushing to ${plan.name}`, plan.args(force), cx);
         if (!plan.ahead) return notify({ title: "Nothing to push", body: `${plan.name} has every commit.`, timeout: 2500 });
         if (!plan.behind) return await go(false);
         this.ask({
           title: `${plan.name} has ${plural(plan.behind, "commit")} you don't have`,
           body: "Pull to take them. Force push replaces them with your commits: right after amending or rebasing your own branch, wrong if someone else pushed. It refuses if the remote moved since your last fetch.",
-          buttons: [["Force push", "danger", (cx) => this.command("Force pushing", plan.args(true), cx)], ...(this.status.own ? [["Pull", "strong", (cx) => this.pull([], cx)]] : [])],
+          buttons: [["Force push", "danger", (cx) => this.command("Force pushing", plan.args(true), cx)], ...(this.status.own ? [/** @type {Answer} */ (["Pull", "strong", (cx) => this.pull([], cx)])] : [])],
         }, cx);
       } catch (e) { this.error = this.describe(e); this.redraw(cx); }
   }
 
+  /** @param {string[]} flags @param {Cx} cx */
   pull(flags, cx) { this.withCleanTree("Pulling", ["pull", "--no-edit", ...flags], cx); }
 
+  /** @param {"merge" | "rebase"} kind @param {string} name @param {Cx} cx */
   integrate(kind, name, cx) {
     const here = this.status.branch ?? "HEAD";
     if (kind === "merge") this.withCleanTree(`Merging ${name} into ${here}`, ["merge", "--no-edit", name], cx);
@@ -727,6 +919,7 @@ export class GitPanel extends DiffReview {
   }
 
   // Merge, rebase and pull with uncommitted work: stash it around the command, or don't start.
+  /** @param {string} title @param {string[]} args @param {Cx} cx @returns {void} */
   withCleanTree(title, args, cx) {
     const dirty = this.status.files.filter((f) => !f.untracked).length;
     if (!dirty) return this.command(title, args, cx);
@@ -737,6 +930,7 @@ export class GitPanel extends DiffReview {
     }, cx);
   }
 
+  /** @param {"continue" | "skip" | "abort"} what @param {Cx} cx @returns {void} */
   continueOp(what, cx) {
     const kind = this.op.kind;
     if (what !== "abort") return this.command(`${what === "skip" ? "Skipping the commit" : "Continuing"}`, [kind, `--${what}`], cx);
@@ -744,6 +938,7 @@ export class GitPanel extends DiffReview {
       buttons: [["Abort", "danger", (cx) => this.command("Aborting", [kind, "--abort"], cx)]] }, cx);
   }
 
+  /** @param {Branch} b @param {Cx} cx */
   checkout(b, cx) {
     const own = b.name.slice(b.name.indexOf("/") + 1);
     cx.spawn(async (cx) => {
@@ -753,14 +948,21 @@ export class GitPanel extends DiffReview {
 
 
   // In this checkout, and not in another one that lies inside it.
+  /** @param {string} cwd @returns {boolean} */
   belongs(cwd, root = this.repo?.root) {
     return Boolean(root) && inside(cwd, root) && !(this.worktrees ?? []).some((w) => w.length > root.length && inside(w, root) && inside(cwd, w));
   }
 
   // ---- dialogs
 
+  /**
+   * Asks in a dialog; a button's run goes as the panel's task, with the typed value when there is an input.
+   * @param {{ title: string, body?: string, input?: { value?: string, placeholder?: string } | null, buttons: Answer[] }} question
+   * @param {Cx} cx
+   */
   ask({ title, body = "", input = null, buttons }, cx) {
     this.dialog?.close?.();
+    /** @type {Dialog} */
     const d = this.dialog = { title, body, buttons, error: null, input: null, repo: this.repo, close: null };
     const lines = body ? body.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0) : 0;
     openDialog(`git-ask-${this.id}-${++asked}`, ({ close }) => this.dialogView(d, close), {
@@ -784,6 +986,7 @@ export class GitPanel extends DiffReview {
   }
 
   // A button of the dialog: what it does runs as the panel's task (the dialog's own tasks end with it).
+  /** @param {Answer} answer @param {Cx} cx @returns {void} */
   answer([, , fn], cx) {
     const d = this.dialog;
     if (!d) return;
@@ -802,7 +1005,8 @@ export class GitPanel extends DiffReview {
     });
   }
 
-  closeDialog() {
+  /** @param {Cx} [_cx] */
+  closeDialog(_cx) {
     const d = this.dialog;
     if (!d) return;
     this.dialog = null;
@@ -810,34 +1014,39 @@ export class GitPanel extends DiffReview {
     this.act((cx) => { this.handle.focus(); this.redraw(cx); });
   }
 
+  /** @param {string} from @param {Cx} cx */
   askBranch(from, cx) {
     const at = /^[0-9a-f]{40,}$/.test(from) ? from.slice(0, 7) : from;
     this.ask({ title: "New branch", body: `Starts at ${at} and is checked out.`, input: { placeholder: "Branch name" },
       buttons: [["Create", "solid", (cx, name) => this.command(`Creating ${name}`, ["switch", "--no-track", "-c", name, from], cx)]] }, cx);
   }
 
+  /** @param {string} name @param {Cx} cx */
   askRename(name, cx) {
     this.ask({ title: `Rename ${name}`, body: "Only the local branch. Its remote branch keeps the old name.", input: { value: name },
       buttons: [["Rename", "solid", async (cx, next) => { await git.renameBranch(this.repo, name, next); this.refresh(cx); }]] }, cx);
   }
 
+  /** @param {Branch} b @param {Cx} cx */
   askDelete(b, cx) {
     this.ask({ title: `Delete ${b.name}?`, body: "Only the local branch.", buttons: [["Delete", "danger", (cx) => cx.spawn(async (cx) => {
       try { await git.deleteBranch(this.repo, b.name, false); notify({ title: `Deleted ${b.name}`, timeout: 2500 }); this.refresh(cx); } catch (e) {
-        if (!/not fully merged/.test(e.message)) { this.error = this.describe(e); return this.redraw(cx); }
+        if (!/not fully merged/.test(/** @type {any} */ (e).message)) { this.error = this.describe(e); return this.redraw(cx); }
         this.ask({ title: `${b.name} isn't fully merged`, body: `Its commits may be in no other branch, and deleting it loses them. The last one is ${b.sha.slice(0, 7)}.`,
           buttons: [["Delete anyway", "danger", (cx) => this.edit(() => git.deleteBranch(this.repo, b.name, true), cx)]] }, cx);
       }
     })]] }, cx);
   }
 
+  /** @param {{ sha: string, subject: string }} c @param {Cx} cx */
   askReset(c, cx) {
-    const go = (mode) => (cx) => this.edit(() => git.resetTo(this.repo, c.sha, mode), cx);
+    const go = (/** @type {string} */ mode) => (/** @type {Cx} */ cx) => this.edit(() => git.resetTo(this.repo, c.sha, mode), cx);
     this.ask({ title: `Reset ${this.status.branch ?? "HEAD"} to ${c.sha.slice(0, 7)}?`,
       body: `“${c.subject}” becomes the last commit. What happens to the commits after it:\nSoft: their changes stay, staged.\nMixed: their changes stay, unstaged.\nHard: their changes and everything uncommitted are lost.`,
       buttons: [["Hard", "danger", go("hard")], ["Mixed", "strong", go("mixed")], ["Soft", "strong", go("soft")]] }, cx);
   }
 
+  /** @param {{ sha: string, parents: string[], subject: string }} c @param {string} key @param {any} [e] a right-click */
   commitMenu(c, key, e) {
     const busy = this.conflictMode(), merge = c.parents.length > 1, short = c.sha.slice(0, 7);
     this.menu(key, [
@@ -855,29 +1064,33 @@ export class GitPanel extends DiffReview {
     ], { e });
   }
 
+  /** @param {GitFile} f @param {any} e a right-click */
   fileMenu(f, e) {
     const wip = this.sel.kind === "wip", gone = f.type === "DELETE";
     this.menu(`file-${this.id}-${f.path}`, [
-      ...(wip && this.canToggle(f) ? [{ label: f.check === 1 ? "Unstage" : "Stage", run: (cx) => this.toggleStage([f], cx) }] : []),
+      ...(wip && this.canToggle(f) ? [{ label: f.check === 1 ? "Unstage" : "Stage", run: (/** @type {Cx} */ cx) => this.toggleStage([f], cx) }] : []),
       { label: "Open in editor", disabled: gone, run: () => this.openFile(f.path) },
       { label: "History of this file", run: (cx) => { this.search.set_value(/\s/.test(f.path) ? `path:"${f.path}"` : `path:${f.path}`); this.searchAt = 1; } },
       { label: "Copy path", run: (cx) => cx.write_to_clipboard(f.path) },
-      ...(wip && !f.conflict ? [{ label: "Revert file…", danger: true, separated: true, run: (cx) => this.askRevert([f], cx) }] : []),
+      ...(wip && !f.conflict ? [{ label: "Revert file…", danger: true, separated: true, run: (/** @type {Cx} */ cx) => this.askRevert([f], cx) }] : []),
     ], { e });
   }
 
   // In git's own editor, as a terminal below.
+  /** @param {string} path */
   openFile(path) {
     run("pane.split", { direction: "down", argv: ["sh", "-c", 'cd "$1" && eval "$(git var GIT_EDITOR) \\"\\$2\\""', "sh", this.repo.root, path] });
   }
 
   // ---- agents
 
+  /** The agents working in this checkout. @returns {ReturnType<typeof agentsIn>} */
   workers() {
     const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
     return agentsIn(this.repo?.root, { on: this.on, source: gitSource()?.pane }).filter((a) => this.belongs(cwd.get(a.pane)));
   }
 
+  /** @param {Cx} cx */
   askAgent(cx) {
     const agent = this.workers().find(takesMessages), files = this.status.files.filter((f) => f.conflict).map((f) => `- ${f.path} (${f.why})`);
     if (!agent) return notify({ title: "No free agent in this worktree", body: "Start one in a terminal of this folder.", level: "warning", timeout: 3500 });
@@ -893,6 +1106,7 @@ export class GitPanel extends DiffReview {
 
   // ---- kept between checkouts
 
+  /** @returns {string} */
   stateKey() { return `git-panel.${this.on ?? ""}:${this.repo.root}`; }
 
   // The message being written, half-resolved files and a running command outlive the panel. Another panel on the same
@@ -900,16 +1114,19 @@ export class GitPanel extends DiffReview {
   keep() {
     if (!this.repo || !this.status || checking()) return; // before the first look nothing was loaded to compare with
     const op = this.op?.key ?? null, open = [...this.conflicts.values()], message = this.message.value();
+    /** @type {Draft[]} */
     const unopened = this.saved?.op === op ? (this.saved?.drafts ?? []).filter((d) => !this.conflicts.get(d.path)?.state && (!this.status || this.byPath?.get(d.path)?.conflict)) : [];
     const drafts = [...open.map((c) => c.draft()).filter(Boolean), ...unopened], job = this.job?.saved() ?? null;
+    /** @type {SavedState | null} */
     const state = message.trim() || drafts.length || job ? { message, drafts, op, job } : null;
     if (JSON.stringify(this.saved ?? null) === JSON.stringify(state)) return;
     this.saved = state;
     setShared(this.stateKey(), state);
   }
 
+  /** @param {Cx} cx */
   restore(cx) {
-    const state = this.saved = shared(this.stateKey()) ?? null;
+    const state = this.saved = /** @type {SavedState | null} */ (shared(this.stateKey())) ?? null;
     if (!state) return;
     this.message.set_value(state.message ?? "");
     this.filled = Boolean(state.message?.trim());
@@ -925,11 +1142,13 @@ export class GitPanel extends DiffReview {
 
   // ---- keys
 
+  /** @param {import("gpui-base").ScrollHandle} scroll @param {string} key */
   reveal(scroll, key) {
     const at = this.placed.get(scroll)?.get(key);
     if (at !== undefined) scroll.scroll_to_item(at);
   }
 
+  /** @param {number} by @param {Cx} cx @returns {void} */
   step(by, cx) {
     if (this.area === "history" && !this.conflictMode()) {
       const rows = this.historyList?.filter((r) => r.sel) ?? [];
@@ -945,6 +1164,7 @@ export class GitPanel extends DiffReview {
     this.pick(next, cx);
   }
 
+  /** @param {import("gpui-kit").KeyEvent} e @param {Cx} cx @returns {void} */
   key(e, cx) {
     if (e.key === "escape") {
       if (this.dialog) this.closeDialog(cx);
@@ -966,12 +1186,13 @@ export class GitPanel extends DiffReview {
 
   // ---- shell
 
+  /** @param {Theme} t @param {Cx} cx @returns {El} */
   render(t, cx) {
     const { left } = this.columns(), narrow = this.width < 700, solving = this.conflictMode();
     const files = v_flex().min_h(0).w_full().map((el) => solving ? el.flex_1() : el.h(`${Math.round(this.filesShare() * 1000) / 10}%`).flex_none()).child(div().flex_1().min_h(0).w_full().child(this.parts.files)).when(this.sel.kind === "wip" && !this.view, (el) => el.child(div().flex_none().w_full().child(this.parts.form)));
     // What is being committed on top, the history under it.
     const column = v_flex().id("gp-column").h_full().min_w(0)
-      .on_size_change((size) => { this.columnHeight = size.height / (settings().zoom ?? 1); })
+      .on_size_change((/** @type {import("gpui-kit").Size} */ size) => { this.columnHeight = size.height / /** @type {number} */ (settings().zoom ?? 1); })
       .child(files).when(!solving, (el) => el.child(this.divider(t, "rows")).child(div().flex_1().min_h(0).w_full().child(this.parts.history)));
     const diff = div().flex_1().min_w(0).h_full().child(this.parts.diff);
     const body = h_flex().flex_1().min_h(0).w_full().items_start();
@@ -984,7 +1205,7 @@ export class GitPanel extends DiffReview {
     } else content = body.child(column.w(left).flex_none()).child(this.divider(t, "left")).child(diff);
     return v_flex().id("git-panel").size_full().min_h(0).relative().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_size_change((size, cx) => {
-        const width = size.width / (settings().zoom ?? 1), kind = (w) => [w < 700, Math.round(w / 20)].join();
+        const width = size.width / /** @type {number} */ (settings().zoom ?? 1), kind = (/** @type {number} */ w) => [w < 700, Math.round(w / 20)].join();
         if (kind(width) === kind(this.width)) return;
         this.width = width;
         this.relayDiff();
@@ -1000,6 +1221,7 @@ export class GitPanel extends DiffReview {
       .child(content);
   }
 
+  /** @param {Theme} t @returns {El} */
   topBar(t) {
     const s = this.status, running = this.job?.state === "running", off = !s || running || this.conflictMode() || Boolean(this.view), tight = this.width < 820;
     const unpushed = git.syncCounts(s, this.unpushed.size).ahead;
@@ -1023,6 +1245,7 @@ export class GitPanel extends DiffReview {
       .child(button("gp-push", unpushed ? `Push ${unpushed}` : "Push", (_e, cx) => this.push(cx), { disabled: off || !canPush, kind: canPush && !off ? "secondary" : "ghost" }));
   }
 
+  /** @param {Theme} t @returns {El} */
   viewBar(t) {
     const b = this.view.branch, own = b.twin ?? b, here = this.status?.branch ?? "a detached commit";
     return h_flex().h(34).px(12).gap(8).items_center().flex_none().bg(tint(t.accent, 0.07)).border_b(1).border_color(t.border).text_size(TEXT.body)
@@ -1031,6 +1254,7 @@ export class GitPanel extends DiffReview {
       .child(button("gv-back", `Back to ${here}`, (_e, cx) => this.leaveView(cx), { kind: "ghost", size: "sm" }));
   }
 
+  /** @param {Theme} t @returns {El} */
   opBar(t) {
     const open = this.status.files.filter((f) => this.unsolved(f)), left = open.length, met = this.met.size, op = this.op, running = this.job?.state === "running";
     return h_flex().min_h(40).py(6).px(12).gap(8).items_center().flex_none().flex_wrap().bg(tint(t.ansi3, 0.08)).border_b(1).border_color(t.border)
@@ -1043,6 +1267,7 @@ export class GitPanel extends DiffReview {
         .child(button("gp-continue", "Continue", (_e, cx) => this.continueOp("continue", cx), { kind: "primary", disabled: running || left > 0, tip: left ? "Resolve and stage every file first" : undefined })));
   }
 
+  /** @param {Theme} t @returns {El} */
   jobBar(t) {
     const j = this.job, running = j.state === "running", took = Math.floor((Date.now() - j.started) / 1000), open = !running || this.showOutput;
     const lines = j.output.split("\n").slice(-200);
@@ -1052,13 +1277,14 @@ export class GitPanel extends DiffReview {
         .child(div().flex_1().min_w(0).truncate().child(running ? `${j.cancelled ? "Cancelling" : j.title}…${took > 2 ? `  ${took}s` : ""}` : `${j.title}: ${j.state}`))
         .when(running, (el) => el.child(button("gj-out", this.showOutput ? "Hide output" : "Output", (_e, cx) => { this.showOutput = !this.showOutput; this.redraw(cx); }, { kind: "ghost", size: "sm" }))
           .child(button("gj-term", "Open terminal", () => run("terminal.peek", { terminal: j.address }), { kind: "ghost", size: "sm", disabled: !j.address, tip: "To answer a prompt, such as a passphrase" }))
-          .child(button("gj-cancel", "Cancel", (_e, cx) => { cx.spawn((cx) => j.cancel(cx)); this.redraw(cx); }, { kind: "ghost", size: "sm", disabled: j.cancelled || !j.address })))
+          .child(button("gj-cancel", "Cancel", (_e, cx) => { cx.spawn((/** @type {Cx} */ cx) => j.cancel(cx)); this.redraw(cx); }, { kind: "ghost", size: "sm", disabled: j.cancelled || !j.address })))
         .when(!running, (el) => el.child(button("gj-copy", "Copy output", (_e, cx) => cx.write_to_clipboard(j.output), { kind: "ghost", size: "sm" }))
           .child(iconButton("gj-close", "x", "Dismiss", (_e, cx) => { this.job = null; this.redraw(cx); }, { size: "sm" }))))
       .when(open && Boolean(j.output), (el) => el.child(v_flex().id("gj-text").max_h(190).overflow_y_scroll().px(12).pb(8).font_family(this.mono).text_size(TEXT.meta).text_color(t.muted)
         .children(lines.map((l) => div().flex_shrink_0().whitespace_normal().child(l || " ")))));
   }
 
+  /** @param {Dialog} d @param {() => void} close @returns {El} */
   dialogView(d, close) {
     d.close = close;
     const t = colors();

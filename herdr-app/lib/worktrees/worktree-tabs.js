@@ -1,3 +1,4 @@
+// @ts-check
 import { spaces, run, nextCommand, window } from "herdr";
 import { setShared, shared } from "../config/state.js";
 import { tabFolder, tabPlaces } from "./worktrees-entry.js";
@@ -7,16 +8,23 @@ import { tabFolder, tabPlaces } from "./worktrees-entry.js";
 
 const activeSpace = () => spaces().find((s) => s.active);
 
+/**
+ * The tabs of the worktree a space shows (all its tabs when it has no worktrees to tell apart).
+ * @param {import("herdr").SpaceInfo | null | undefined} space
+ * @returns {import("herdr").TabInfo[]}
+ */
 export function placeTabs(space) {
   const places = tabPlaces(space);
   return (space?.tabs ?? []).filter((tb) => !places || places.home.get(tb.id) === places.current);
 }
 
+/** Selects the next (`by` 1) or previous (-1) tab of the shown worktree, round. @param {number} by */
 export function stepTab(by) {
   const tabs = placeTabs(activeSpace());
   if (tabs.length > 1) run("tab.select", { id: tabs[(tabs.findIndex((tb) => tb.active) + by + tabs.length) % tabs.length].id });
 }
 
+/** @param {string} name */
 function command(name) {
   if (name === "next") stepTab(1);
   else if (name === "prev") stepTab(-1);
@@ -27,12 +35,18 @@ function command(name) {
   }
 }
 
+/** @param {unknown} a @param {unknown} b */
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Remembers where each tab belongs and which one was last shown in each worktree; after a tab is closed, stays in its
 // worktree while that one has tabs left (Herdr itself goes to the neighbour in the whole space).
+/**
+ * Starts the tab row's commands and the watch on each tab's checkout (shared worktrees.homes, .shown, .last).
+ * @param {any} cx the tab row's
+ */
 export function watchTabs(cx) {
   cx.spawn(async () => { for (;;) command(await nextCommand()); });
+  /** @type {{ space: string, path: string, active: string, tabs: string[] } | null} */
   let before = null;
   cx.timer.every(200, () => {
     if (!window()) return;

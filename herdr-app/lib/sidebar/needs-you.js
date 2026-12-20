@@ -1,3 +1,4 @@
+// @ts-check
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run, focused, spaces, agents, settings } from "herdr";
@@ -11,18 +12,31 @@ import { tint } from "../ui/tokens.js";
 // it is answered (openReview: a review as a pane in its agent's tab). At the bottom, "History ›" opens the past sessions. Lives in agent-history,
 // copied into my-sheet-side by workbench/sync.py. The list is agent-history's (shared "inbox.items", already steadied).
 
+/** @typedef {Record<string, import("../ui/tokens.js").Color>} Theme */
+/** @typedef {import("../config/state.js").InboxItem} InboxItem */
+
+/** @type {Record<string, string>} */
 const TAG = { plan: "Plan", diff: "Code", md: "Doc", html: "Page" };
+/** @param {InboxItem} i */
 const tagOf = (i) => i.kind === "review" ? TAG[i.tag] ?? "Review" : "Ask";
+/** @param {number | undefined} at */
 const age = (at) => {
   const m = at ? Math.floor((Date.now() - at) / 60000) : 0;
   return m < 2 ? "" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 };
 // Whose it is: its space, and its agent's title (else its tab's name).
+/** @param {InboxItem} i */
 function sourceOf(i) {
   const space = spaces().find((s) => s.id === i.space), tab = space?.tabs.find((x) => x.id === i.tab), agent = agents().find((a) => a.address === i.terminal);
   return [space?.name, agent?.title || tab?.name].filter(Boolean).join(" · ");
 }
 
+/**
+ * The "Needs you" header and its rows: reviews and agents that ask, each opening where it is answered.
+ * @param {Theme} t
+ * @param {boolean} narrow the sidebar is a rail: nothing
+ * @returns {import("gpui-kit").Element[]}
+ */
 export function needsYou(t, narrow) {
   const items = (shared("inbox.items") ?? []).filter((i) => i.kind === "review" || i.kind === "blocked"), open = shared(REVIEW_PANES) ?? {}, here = focused()?.pane;
   if (narrow || !items.length) return [];
@@ -42,13 +56,19 @@ export function needsYou(t, narrow) {
   })];
 }
 
+/**
+ * The "History ›" row that opens the past sessions.
+ * @param {Theme} t
+ * @param {boolean} narrow the sidebar is a rail: nothing
+ * @returns {import("gpui-kit").Element[]}
+ */
 export function historyRow(t, narrow) {
   if (narrow) return [];
   return [h_flex().id("agents-history").mt(6).mb(4).h(26).px(8).gap(6).flex_none().items_center().rounded(7).cursor_pointer()
     .text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
     .tooltip("Past sessions: resume one")
     // Where the row is, so the popover opens beside it, the same spot every time (inbox.js openHistory).
-    .on_mouse_down("left", (e) => { if (e.bounds) setShared("agent-history.historyAt", e.bounds); })
+    .on_mouse_down("left", (e) => { if (e.bounds) setShared("agent-history.historyAt", /** @type {{ x: number, y: number, width: number, height: number }} */ (e.bounds)); })
     .on_click(() => run("agent-history.history"))
     .child(div().font_medium().child("History"))
     .child(svg("assets/icons/chevron-right.svg").size(13).text_color(t.dim))];

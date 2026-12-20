@@ -20,16 +20,24 @@ import { call } from "./http.js";
  * @typedef {"sent" | "decided" | "stale"} Decision
  * @typedef {{ id?: string, kind?: string, path?: string | null, line?: number, oldLine?: number, text: string }} ReviewComment
  * @typedef {{ available: boolean, providers?: { id: string, label?: string, name?: string }[], defaultProvider?: string }} AiCapabilities
+ * @typedef {{ id: string, key: string, at: number, project: string, surface: string, decision: string, title: string,
+ *   notes: number, feedback: string | null, record: string | null, document: string | null }} HistoryEntry
+ * @typedef {import("herdr").ExecResult} ExecResult
  */
 
+/** The label on a terminal waiting for a review: plannotator.review=<review id>. */
 export const LABEL = "plannotator.review";
+/**
+ * The folder of the pending review files.
+ * @returns {string}
+ */
 export const pendingDir = () => `${appHome()}/data/plans/pending`;
 const SCRIPTS = () => `${appHome()}/lib/clients/plannotator`;
 
 /** @param {string | null | undefined} terminal */
 const local = (terminal) => Boolean(terminal) && !terminal.includes("/");
 /** @param {string} terminal */
-const unlabel = (terminal) => exec("hc", ["label", terminal, `${LABEL}=`], { timeout: 5000 }).catch(() => null);
+const unlabel = (terminal) => exec("hc", ["label", terminal, `${LABEL}=`], { timeout: 5000 }).catch(() => /** @type {ExecResult | null} */ (null));
 /** @param {Review} r @param {string} path */
 const api = (r, path) => `http://127.0.0.1:${r.port}${path}`;
 /** @param {Review} r @param {string} path @param {any} body */
@@ -47,7 +55,9 @@ const SLACK = 5000;
  */
 async function starts(pids) {
   if (!pids.length) return new Map();
-  const r = await exec("env", ["LC_ALL=C", "ps", "-o", "pid=,lstart=", "-p", pids.join(",")], { timeout: 5000 }).catch(() => null);
+  const r = await exec("env", ["LC_ALL=C", "ps", "-o", "pid=,lstart=", "-p", pids.join(",")], { timeout: 5000 }).catch(
+    () => /** @type {ExecResult | null} */ (null),
+  );
   if (!r || (r.code !== 0 && r.stderr.trim())) return null;
   const out = new Map();
   for (const line of r.stdout.split("\n")) {
@@ -94,7 +104,7 @@ async function readAll() {
  * @returns {Promise<Review[]>}
  */
 export async function pending() {
-  await fs.mkdir(pendingDir(), { recursive: true }).catch(() => null);
+  await fs.mkdir(pendingDir(), { recursive: true }).catch(() => /** @type {null} */ (null));
   const labelled = terminals().filter((t) => t.labels?.[LABEL] && local(t.address));
   const all = await readAll();
   const started = await starts([...new Set(all.map((r) => r.pid).filter((pid) => Number.isInteger(pid) && pid > 0))]);
@@ -111,7 +121,7 @@ export async function pending() {
     if (key) seen.add(key);
     kept.push(r);
   }
-  await Promise.all(removed.map((r) => fs.unlink(r.file).catch(() => null)));
+  await Promise.all(removed.map((r) => fs.unlink(r.file).catch(() => /** @type {null} */ (null))));
   const keptIds = new Set(kept.map((r) => r.id)),
     gone = new Set(removed.map((r) => r.id).filter((id) => id && !keptIds.has(id)));
   await Promise.all(labelled.filter((t) => gone.has(t.labels[LABEL])).map((t) => unlabel(t.address)));
@@ -122,15 +132,16 @@ export async function pending() {
  * An answered review leaves at once, not when Plannotator exits: its pending file (the one of this review's server, when
  * the review says which pid it is) and its terminal's label, when the label still names this review.
  * @param {Review} r
+ * @returns {Promise<void>}
  */
 export async function settle(r) {
   const dir = pendingDir();
-  for (const name of (await fs.readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json"))) {
+  for (const name of (await fs.readdir(dir).catch(() => /** @type {string[]} */ ([]))).filter((n) => n.endsWith(".json"))) {
     const rec = await fs
       .readFile(`${dir}/${name}`, "utf8")
       .then(JSON.parse)
-      .catch(() => null);
-    if (rec?.id === r.id && (!Number.isInteger(r.pid) || rec.pid === r.pid)) await fs.unlink(`${dir}/${name}`).catch(() => null);
+      .catch(() => /** @type {Review | null} */ (null));
+    if (rec?.id === r.id && (!Number.isInteger(r.pid) || rec.pid === r.pid)) await fs.unlink(`${dir}/${name}`).catch(() => /** @type {null} */ (null));
   }
   if (local(r.terminal) && terminals().find((t) => t.address === r.terminal)?.labels?.[LABEL] === r.id) await unlabel(r.terminal);
 }
@@ -168,13 +179,14 @@ async function bun(script, ext, text) {
   try {
     return await exec("bun", [`${SCRIPTS()}/${script}`, input], { timeout: 20000 });
   } finally {
-    await fs.unlink(input).catch(() => null);
+    await fs.unlink(input).catch(() => /** @type {null} */ (null));
   }
 }
 
 /** @param {import("herdr").ExecResult} res */
 const failure = (res) => new Error(res.stderr.trim().split("\n").at(-1) || `bun exited ${res.code}`);
 
+/** @type {Record<string, string[]>} */
 const SUBJECT = { plan: ["Plan Feedback", "plan"], "annotate-last": ["Message Feedback", "message"] };
 
 /**
@@ -242,6 +254,7 @@ export async function decide(r, doc, decision, out) {
  * Closes a document review without an answer, as Plannotator's Close does (/api/exit: the agent gets "dismissed").
  * Resolves true when it is closed (or someone answered first); plans have no such way and stay.
  * @param {Review} r @param {ReviewDocument} doc
+ * @returns {Promise<boolean>}
  */
 export async function dismiss(r, doc) {
   if (r.mode === "plan") return false;
@@ -267,6 +280,8 @@ export function codeReviewFor(root) {
 /**
  * wt-review comments as Plannotator's CodeAnnotation.
  * @param {ReviewComment[]} list
+ * @returns {{ id: string, type: string, text: string, scope: string, filePath: string, lineStart: number, lineEnd: number,
+ *   side: string }[]}
  */
 export function codeAnnotations(list) {
   return list.map((c, n) => ({
@@ -287,8 +302,10 @@ export function codeAnnotations(list) {
  * Answers a code review with the comments (none: approves); the text is Plannotator's exportReviewFeedback
  * (feedback-review.ts under bun). Throws when Plannotator refuses or is gone.
  * @param {Review} r @param {ReviewComment[]} list
+ * @returns {Promise<void>}
  */
 export async function answerCodeReview(r, list) {
+  /** @type {{ approved: boolean, feedback: string, annotations: any[] }} */
   let body = { approved: true, feedback: "", annotations: [] };
   if (list.length) {
     const annotations = codeAnnotations(list);
@@ -314,6 +331,7 @@ const errorOf = (body, status) => {
 /**
  * The review server's AI, as Plannotator's AI tab uses it.
  * @param {Review} r
+ * @returns the AI: capabilities, session, query
  */
 export function ai(r) {
   return {
@@ -322,7 +340,7 @@ export function ai(r) {
       call(api(r, "/api/ai/capabilities"))
         .then((x) => (x.ok ? x.json() : null))
         .then((caps) => /** @type {AiCapabilities | null} */ (caps))
-        .catch(() => null),
+        .catch(() => /** @type {AiCapabilities | null} */ (null)),
 
     /**
      * A new AI session about the review's document; resolves its id, throws when the server refuses.
@@ -410,11 +428,11 @@ const docKey = (d, project, ts) => {
  * Plannotator's decisions since `since` (ms), from any client (browser or Herdr), newest first. key names the document;
  * record and document are files to read. Plannotator never prunes its archive, so callers ask for a window of time.
  * @param {number} [since]
- * @returns {Promise<{ id: string, key: string, at: number, project: string, surface: string, decision: string, title: string,
- *   notes: number, feedback: string | null, record: string | null, document: string | null }[]>}
+ * @returns {Promise<HistoryEntry[]>}
  */
 export async function history(since = 0) {
-  const projects = await fs.readdir(ARCHIVE()).catch(() => []);
+  const projects = await fs.readdir(ARCHIVE()).catch(() => /** @type {string[]} */ ([]));
+  /** @type {HistoryEntry[]} */
   const all = [];
   await Promise.all(
     projects.map(async (project) => {
@@ -462,11 +480,11 @@ export async function previousVersion(r, text) {
     .replace(/[^a-z0-9]+/g, "-");
   if (!name || !r.project) return null;
   const root = `${home()}/.plannotator/history/${r.project}`;
-  for (const dir of (await fs.readdir(root).catch(() => [])).filter((d) => d.startsWith(`annotate-${name}`))) {
-    const files = (await fs.readdir(`${root}/${dir}`).catch(() => [])).filter((f) => /^\d+\.md$/.test(f)).sort();
+  for (const dir of (await fs.readdir(root).catch(() => /** @type {string[]} */ ([]))).filter((d) => d.startsWith(`annotate-${name}`))) {
+    const files = (await fs.readdir(`${root}/${dir}`).catch(() => /** @type {string[]} */ ([]))).filter((f) => /^\d+\.md$/.test(f)).sort();
     if (files.length < 2) continue;
-    if ((await fs.readFile(`${root}/${dir}/${files.at(-1)}`, "utf8").catch(() => null)) !== text) continue;
-    return fs.readFile(`${root}/${dir}/${files.at(-2)}`, "utf8").catch(() => null);
+    if ((await fs.readFile(`${root}/${dir}/${files.at(-1)}`, "utf8").catch(() => /** @type {string | null} */ (null))) !== text) continue;
+    return fs.readFile(`${root}/${dir}/${files.at(-2)}`, "utf8").catch(() => /** @type {string | null} */ (null));
   }
   return null;
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // Copied by sync.py into my-sheet-side as contexts-ui.js: the sidebar's context sections, the space
 // menu's context items and the agents list's "by context" grouping. Reads what the contexts mod publishes.
 import { div, svg } from "gpui-kit";
@@ -11,12 +12,21 @@ const DEFAULTS = {
   contexts: { work: { label: "Work", color: "ansi4" }, personal: { label: "Personal", color: "ansi5" } },
   fallback: "personal",
 };
-/** @typedef {{ order: string[], contexts: Record<string, { label: string }>, fallback: string }} ContextsConfig */
+/** @typedef {{ order: string[], contexts: Record<string, { label: string, color?: string }>, fallback: string }} ContextsConfig */
+/** @typedef {Record<string, import("../ui/tokens.js").Color>} Theme */
+/**
+ * The spaces list the sections are drawn into: where the active row is, the hovered header, the space row being dragged.
+ * @typedef {{ activeAt: number, ctxHover?: string | null, pressed?: string | null, over?: unknown }} SectionStore
+ * @typedef {{ w: import("herdr").SpaceInfo }} SpaceRow
+ */
 /** @returns {ContextsConfig} */
 const config = () => /** @type {ContextsConfig} */ (shared("contexts.config") ?? DEFAULTS);
 
+/** The context (section) of space `spaceId`. @param {string} spaceId @returns {string} */
 export const contextOf = (spaceId) => shared("contexts.of")?.[spaceId] ?? config().fallback;
+/** The name of space `spaceId`'s context. @param {string} spaceId @returns {string} */
 export const contextLabel = (spaceId) => config().contexts[contextOf(spaceId)]?.label ?? contextOf(spaceId);
+/** The place of space `spaceId`'s context in the order (unknown ones last). @param {string} spaceId @returns {number} */
 export function contextRank(spaceId) {
   const i = config().order.indexOf(contextOf(spaceId));
   return i < 0 ? config().order.length : i;
@@ -26,26 +36,40 @@ export function contextRank(spaceId) {
 // A header: click folds; "+" (on hover) makes a space in it; right click: rename, add, reorder,
 // delete; dropping a dragged space row on it moves the space there. Keeps the store's activeAt
 // pointing at the active row among the returned children, as the shipped list does for machine headers.
+/**
+ * The space rows under a header per context.
+ * @template {SpaceRow} R
+ * @param {SectionStore} store
+ * @param {Theme} t
+ * @param {boolean} collapsed the sidebar is a rail
+ * @param {R[]} rows
+ * @param {(row: R) => import("gpui-kit").Element} draw
+ * @returns {import("gpui-kit").Element[]}
+ */
 export function contextSections(store, t, collapsed, rows, draw) {
   const cfg = config();
   const folded = new Set(shared("contexts.folded") ?? []);
   const ids = [...cfg.order, ...new Set(rows.map((r) => contextOf(r.w.id)).filter((c) => !cfg.order.includes(c)))];
+  /** @type {import("gpui-kit").Element[]} */
   const out = [];
   store.activeAt = -1;
+  /** @param {{ op: string, [more: string]: any }} op */
   const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
   for (const id of ids) {
     const mine = rows.filter((r) => contextOf(r.w.id) === id);
     const c = cfg.contexts[id] ?? { label: id, color: "accent" };
-    const color = t[c.color] ?? c.color ?? t.accent;
+    const color = t[c.color] ?? /** @type {import("../ui/tokens.js").Color} */ (c.color) ?? t.accent;
     const isFolded = folded.has(id);
     const waiting = mine.some((r) => r.w.status === "blocked");
     const hovered = store.ctxHover === id, dropping = store.pressed && contextOf(store.pressed) !== id;
+    /** @param {unknown} _e @param {any} cx */
     const toggle = (_e, cx) => {
       const next = new Set(folded);
       isFolded ? next.delete(id) : next.add(id);
       setShared("contexts.folded", [...next]);
       cx.notify();
     };
+    /** @param {unknown} _e @param {any} cx */
     const drop = (_e, cx) => {
       if (!store.pressed) return;
       if (contextOf(store.pressed) !== id) ask({ op: "move", space: store.pressed, context: id });
@@ -53,6 +77,7 @@ export function contextSections(store, t, collapsed, rows, draw) {
       store.over = null;
       cx.notify();
     };
+    /** @type {import("gpui-kit").Element} */
     const head = collapsed
       ? h_flex().id(`ctx-${id}`).h(14).flex_none().w_full().justify_center().items_center().cursor_pointer()
         .tooltip(`${c.label} · ${mine.length}`).on_click(toggle).on_mouse_up("left", drop).child(div().w(18).h(3).rounded(2).bg(color))
@@ -89,18 +114,23 @@ export function contextSections(store, t, collapsed, rows, draw) {
 /** @param {string} id @returns {import("../ui/menu.js").MenuItem[]} */
 function sectionItems(id) {
   const cfg = config(), i = cfg.order.indexOf(id), last = cfg.order.length <= 1;
+  /** @param {{ op: string, [more: string]: any }} op */
   const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
+  /** @param {string | null} value */
   const edit = (value) => openOverlay({ mod: "contexts", kind: "dialog", width: 360, height: 150, props: { sectionEdit: value } });
   return [
-    { label: "Rename…", icon: "square-pen", onSelect: () => edit(id) },
-    { label: "Add section…", icon: "plus", onSelect: () => edit(null) },
+    { label: "Rename…", icon: "square-pen", onSelect: () => { edit(id); } },
+    { label: "Add section…", icon: "plus", onSelect: () => { edit(null); } },
     { label: "Move up", icon: "chevron-up", disabled: i <= 0, onSelect: () => ask({ op: "shift", context: id, by: -1 }) },
     { label: "Move down", icon: "chevron-down", disabled: !(i >= 0 && i < cfg.order.length - 1), onSelect: () => ask({ op: "shift", context: id, by: 1 }) },
     { label: last ? "Delete (the last section stays)" : "Delete", icon: "trash-2", danger: true, disabled: last, separated: true, confirm: "Click again to delete", onSelect: () => ask({ op: "delete", context: id }) },
   ];
 }
 
-// Ends a project for good (a closed one comes back, see the contexts mod). Asks first.
+/**
+ * Ends a project for good (a closed one comes back, see the contexts mod). Asks first.
+ * @param {import("herdr").SpaceInfo} space
+ */
 export function askRemoveProject(space) {
   const busy = agents().filter((a) => a.space === space.id).length;
   setShared("contexts.removing", space.id);
@@ -110,7 +140,11 @@ export function askRemoveProject(space) {
     command: { name: "contexts.remove-project" } } });
 }
 
-// Space menu items: move the space to another section.
+/**
+ * Space menu items: move the space to another section.
+ * @param {string} spaceId
+ * @returns {{ label: string, icon: string, action: () => void }[]}
+ */
 export function contextItems(spaceId) {
   const cfg = config(), current = contextOf(spaceId);
   const close = () => closeOverlay(props()?.overlay);

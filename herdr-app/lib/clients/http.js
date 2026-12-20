@@ -52,6 +52,7 @@ const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 /**
  * Basic auth for "user:token" (UTF-8), with no btoa in the mod runtime.
  * @param {string} credentials
+ * @returns {string} the Authorization header's value
  */
 export function basic(credentials) {
   const bytes = [...unescape(encodeURIComponent(credentials))].map((c) => c.charCodeAt(0));
@@ -76,7 +77,7 @@ function detailOf(text) {
   } catch {
     return null;
   }
-  const errors = Array.isArray(j?.errors) ? j.errors.map((e) => e?.message ?? e) : Object.values(j?.errors ?? {});
+  const errors = Array.isArray(j?.errors) ? j.errors.map((/** @type {any} */ e) => e?.message ?? e) : Object.values(j?.errors ?? {});
   const all = [...(j?.errorMessages ?? []), ...errors, j?.message].filter((x) => typeof x === "string" && x);
   return all.join("; ") || null;
 }
@@ -159,6 +160,7 @@ export function token(service, url) {
  * Drops the kept token, after the service rejected it (401): the next token() reads Keychain again.
  * @param {string} service
  * @param {string} url
+ * @returns {void}
  */
 export function forgetToken(service, url) {
   tokens.delete(tokenKey(service, url));
@@ -170,6 +172,7 @@ export function forgetToken(service, url) {
  * @param {string} url
  * @param {string} value
  * @param {string} label what Keychain Access shows ("Herdr Jira token")
+ * @returns {Promise<void>}
  */
 export async function saveToken(service, url, value, label) {
   await saveSecret(service, url, value, label);
@@ -181,6 +184,7 @@ export async function saveToken(service, url, value, label) {
  * Deletes the token from Keychain, everywhere at once.
  * @param {string} service
  * @param {string} url
+ * @returns {Promise<void>}
  */
 export async function deleteToken(service, url) {
   await deleteSecret(service, url);

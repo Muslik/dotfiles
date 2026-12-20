@@ -1,8 +1,37 @@
+// @ts-check
 import { exec } from "herdr";
 
 // Git facts and edits. `repo` is { root, on }: a checkout, here or on another machine.
 // Reads take no locks and write nothing under .git: a folder watch would see it and refresh again.
 // Commits and anything that runs hooks or the network go through lib/git-ui/run.js (a background terminal).
+
+/**
+ * @typedef {import("herdr").ExecResult} ExecResult
+ * @typedef {{ root: string, on?: string | null, dir?: string, name?: string }} Repo a checkout: its folder, the machine (null here)
+ * @typedef {{ cwd: string, on?: string | null, timeout?: number }} Where
+ * @typedef {"ADD" | "DELETE" | "MODIFY" | "CONFLICT" | "RENAME" | "COPY"} ChangeType
+ * @typedef {{ path: string, type: ChangeType, x: string, y: string, check: number, untracked: boolean, submodule?: boolean,
+ *   conflict?: string, why?: string, recreated?: boolean, added?: number, removed?: number, binary?: boolean }} StatusFile
+ *   `check`: 0 nothing staged, 1 all staged, 2 partly
+ * @typedef {{ oid: string | null, branch: string | null, upstream: string | null, ahead: number, behind: number,
+ *   files: StatusFile[], counted: boolean, own?: boolean }} Status
+ * @typedef {{ name: string, note: string }} Side
+ * @typedef {{ kind: string, title: string, ours: Side, theirs: Side, key: string, step?: number, steps?: number, head?: string }} Operation
+ * @typedef {{ type: "ADDED" | "REMOVED" | "CONTEXT", source: number | null, destination: number | null, text: string }} DiffLine
+ * @typedef {{ section: string | null, sourceLine: number, sourceSpan: number, destinationLine: number, destinationSpan: number,
+ *   at: string, lines: DiffLine[], raw?: string[], patch?: string | null }} Hunk
+ * @typedef {{ hunks: Hunk[], binary: boolean, truncated: boolean, text: string }} Diff
+ * @typedef {{ path: string, from: string | null, type: ChangeType, added: number, removed: number, binary?: boolean }} ChangedFile
+ * @typedef {{ sha: string, parents: string[], author: string, at: number, refs: string[], subject: string }} LogEntry
+ * @typedef {{ sha: string, parents: string[], author: string, email: string, at: number, message: string, from: string }} CommitDetail
+ * @typedef {{ name: string, local: boolean, sha: string, at: number, author: string, upstream: string, track: string,
+ *   worktree: string, current: boolean, symref: string }} Branch
+ * @typedef {{ name: string, ahead: number, behind: number, args: (force: boolean) => string[] }} PushPlan
+ * @typedef {{ text: string, conflict?: false }} PlainPart
+ * @typedef {{ conflict: true, ours: string, base: string | null, theirs: string, start: number, end?: number, text?: undefined }} ConflictBlock
+ * @typedef {PlainPart | ConflictBlock} ConflictPart
+ * @typedef {{ id: string, whole: boolean, text?: string, size?: number }} ConflictFile
+ */
 
 const READ = [
   "--no-optional-locks",
@@ -21,54 +50,79 @@ const READ = [
 const PLAIN = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
 const CHUNK = 400;
 
+/** @param {Repo} repo @param {string[]} args @returns {Promise<ExecResult>} */
 const read = (repo, args, timeout = 60000) => exec("git", [...READ, ...args], { cwd: repo.root, on: repo.on, timeout });
 
 /**
  * Runs a read-only git command in `cwd` (on machine `on`, null here) with the flags every read uses:
  * no locks, no fsmonitor, paths unquoted. The result as exec gives it.
  * @param {string[]} args
- * @param {{ cwd: string, on?: string | null, timeout?: number }} where
+ * @param {Where} where
+ * @returns {Promise<ExecResult>}
  */
 export const git = (args, { cwd, on = null, timeout = 60000 }) => read({ root: cwd, on }, args, timeout);
 
-/** Like git(), but its output, or an error with git's message. @param {string[]} args @param {{ cwd: string, on?: string | null, timeout?: number }} where */
+/**
+ * Like git(), but its output, or an error with git's message.
+ * @param {string[]} args
+ * @param {Where} where
+ * @returns {Promise<string>}
+ */
 export async function gitText(args, where) {
   const r = await git(args, where);
   if (r.code !== 0) throw fail(r, args);
   return r.stdout;
 }
 
-/** git()'s first line, trimmed, or "" when git failed. @param {string[]} args @param {{ cwd: string, on?: string | null }} where */
+/**
+ * git()'s output, trimmed, or "" when git failed.
+ * @param {string[]} args
+ * @param {Where} where
+ * @returns {Promise<string>}
+ */
 export const gitLine = async (args, where) => {
   const r = await git(args, where);
   return r.code === 0 ? r.stdout.trim() : "";
 };
+/** @param {ExecResult} r @param {string[]} args */
 const fail = (r, args) => new Error((r.stderr || r.stdout || `git ${args[0]} failed`).trim());
 
+/** @param {Repo} repo @param {string[]} args @returns {Promise<string>} */
 async function text(repo, args, ok = [0]) {
   const r = await read(repo, args);
   if (!ok.includes(r.code)) throw fail(r, args);
   return r.stdout;
 }
 
+/** @param {Repo} repo @param {string[]} args @returns {Promise<string>} */
 const line = async (repo, args) => {
   const r = await read(repo, args);
   return r.code === 0 ? r.stdout.trim() : "";
 };
 
 // A short local edit (index, files). Commits and anything that runs hooks or the network go through run.js.
+/** @param {Repo} repo @param {string[]} args @returns {Promise<void>} */
 async function edit(repo, args) {
   const r = await exec("git", ["--literal-pathspecs", ...args], { cwd: repo.root, on: repo.on, timeout: 60000 });
   if (r.code !== 0) throw fail(r, args);
 }
 
+/** @param {Repo} repo @param {string[]} args @param {string[]} paths */
 async function editPaths(repo, args, paths) {
   for (let i = 0; i < paths.length; i += CHUNK) await edit(repo, [...args, "--", ...paths.slice(i, i + CHUNK)]);
 }
 
 // Text as a temporary file beside git, in pieces: one argument holds 128 KB on Linux. `use` gets its path.
 const PIECE = 30000;
+/**
+ * @template T
+ * @param {Repo} repo
+ * @param {string} body
+ * @param {(file: string) => Promise<T>} use
+ * @returns {Promise<T>}
+ */
 async function withFile(repo, body, use) {
+  /** @param {string} script @param {string[]} args */
   const sh = async (script, ...args) => {
     const r = await exec("sh", ["-c", script, "sh", ...args], { cwd: repo.root, on: repo.on });
     if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't write a temporary file");
@@ -84,6 +138,12 @@ async function withFile(repo, body, use) {
   }
 }
 
+/**
+ * The checkout holding `cwd` (on machine `on`), or null when it isn't in one.
+ * @param {string} cwd
+ * @param {string | null} [on]
+ * @returns {Promise<Repo & { dir: string, name: string } | null>}
+ */
 export async function openRepo(cwd, on) {
   const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"], { cwd, on });
   if (r.code !== 0) {
@@ -94,6 +154,12 @@ export async function openRepo(cwd, on) {
   return { root, on, dir, name: (common.endsWith("/.git") ? common.slice(0, -5) : root).split("/").at(-1) };
 }
 
+/**
+ * Makes `cwd` a new repository.
+ * @param {string} cwd
+ * @param {string | null} [on]
+ * @returns {Promise<void>}
+ */
 export async function initRepo(cwd, on) {
   const r = await exec("git", ["init"], { cwd, on });
   if (r.code !== 0) throw fail(r, ["init"]);
@@ -101,6 +167,7 @@ export async function initRepo(cwd, on) {
 
 // ---- working tree
 
+/** @type {Record<string, string>} */
 const CONFLICTS = {
   DD: "both deleted",
   AU: "added by one side",
@@ -111,7 +178,13 @@ const CONFLICTS = {
   UU: "both changed",
 };
 
+/**
+ * Reads `git status --porcelain=v2 -z --branch`: the branch, its upstream counts and the changed files.
+ * @param {string} out
+ * @returns {Status}
+ */
 export function parseStatus(out) {
+  /** @type {Status} */
   const s = { oid: null, branch: null, upstream: null, ahead: 0, behind: 0, files: [], counted: false };
   for (const e of out.split("\0")) {
     if (e.startsWith("# branch.oid ")) s.oid = e.slice(13) === "(initial)" ? null : e.slice(13);
@@ -141,6 +214,7 @@ export function parseStatus(out) {
   return s;
 }
 
+/** @param {StatusFile[]} files @param {string} out */
 function addStats(files, out) {
   const byPath = new Map(files.map((f) => [f.path, f]));
   for (const e of out.split("\0")) {
@@ -153,9 +227,15 @@ function addStats(files, out) {
   }
 }
 
+/**
+ * The working tree's status with line counts per file.
+ * @param {Repo} repo
+ * @returns {Promise<Status>}
+ */
 export async function loadStatus(repo) {
   const s = parseStatus(await text(repo, ["status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"]));
   // A path deleted in the index and present again as a new file is one row, not two.
+  /** @type {Map<string, StatusFile>} */
   const byPath = new Map();
   for (const f of s.files) {
     const old = byPath.get(f.path);
@@ -185,12 +265,14 @@ elif [ -f "$d/REVERT_HEAD" ]; then echo op=revert; v "$d/REVERT_HEAD" commit
 fi
 exit 0`;
 
+/** @param {Repo} repo @param {string} sha @returns {Promise<string>} */
 const nameOf = async (repo, sha) =>
   (await line(repo, ["for-each-ref", "--points-at", sha, "--format=%(refname:short)", "refs/heads", "refs/remotes"]))
     .split("\n")
     .filter((n) => n && !n.endsWith("/HEAD"))[0] ?? sha.slice(0, 7);
 
 // What a rebase was started onto, as it was typed: several branches can point at that commit.
+/** @param {Repo} repo @param {string} sha @returns {Promise<string>} */
 async function ontoName(repo, sha) {
   const log = await line(repo, ["reflog", "show", "-n", "200", "--format=%gs", "HEAD"]);
   const typed = log
@@ -204,6 +286,12 @@ async function ontoName(repo, sha) {
 
 // The operation in progress, whoever started it, or null. ours / theirs name the sides of a conflict:
 // in a rebase git's "ours" is the branch being rebased onto, so the sides go by branch, never by those words.
+/**
+ * The rebase, merge, am, cherry-pick or revert in progress, or null.
+ * @param {Repo} repo
+ * @param {string | null} branch the checked out branch
+ * @returns {Promise<Operation | null>}
+ */
 export async function loadOperation(repo, branch) {
   const r = await exec("sh", ["-c", OP], { cwd: repo.root, on: repo.on });
   const v = Object.fromEntries(
@@ -249,10 +337,19 @@ export async function loadOperation(repo, branch) {
 const MAX_LINES = 20000;
 
 // Hunks with their own patch text (raw), so one hunk can be staged or reverted by `git apply`.
+/**
+ * Splits `git diff` output into hunks, each with its own patch (null for a new or deleted file).
+ * @param {string} out
+ * @param {string | null} [section] "staged" or "unstaged"
+ * @returns {Diff}
+ */
 export function parseDiff(out, section = null) {
+  /** @type {Hunk[]} */
   const hunks = [];
-  let header = [],
-    cur = null,
+  /** @type {string[]} */
+  let header = [];
+  /** @type {Hunk} */
+  let cur = null,
     o = 0,
     n = 0,
     count = 0,
@@ -307,6 +404,7 @@ export function parseDiff(out, section = null) {
   return { hunks, binary, truncated, text: out };
 }
 
+/** @param {Diff[]} diffs @returns {Diff} */
 const join = (...diffs) => ({
   hunks: diffs.flatMap((d) => d.hunks),
   binary: diffs.some((d) => d.binary),
@@ -315,6 +413,12 @@ const join = (...diffs) => ({
 });
 
 // An uncommitted file: what is staged, then what isn't.
+/**
+ * An uncommitted file's diff: its staged hunks, then its unstaged ones.
+ * @param {Repo} repo
+ * @param {StatusFile} f
+ * @returns {Promise<Diff>}
+ */
 export async function wipDiff(repo, f) {
   const untracked = async () => parseDiff(await text(repo, ["diff", ...PLAIN, "--no-index", "--", "/dev/null", f.path], [0, 1]), "unstaged");
   if (f.untracked) return untracked();
@@ -325,15 +429,24 @@ export async function wipDiff(repo, f) {
   return join(parseDiff(staged, "staged"), f.recreated ? await untracked() : parseDiff(unstaged, "unstaged"));
 }
 
+/** @type {Record<string, ChangeType>} */
 const TYPES = { A: "ADD", D: "DELETE", M: "MODIFY", T: "MODIFY", R: "RENAME", C: "COPY" };
 
 // Files changed between two revisions; `to` null means the working tree.
+/**
+ * Files changed between two revisions, with line counts; `to` null means the working tree.
+ * @param {Repo} repo
+ * @param {string} from
+ * @param {string | null} to
+ * @returns {Promise<ChangedFile[]>}
+ */
 export async function changedFiles(repo, from, to) {
   const range = to ? [from, to] : [from];
   const [names, num] = await Promise.all([
     text(repo, ["diff", "--name-status", "-z", "-M", ...range]),
     text(repo, ["diff", "--numstat", "-z", "-M", ...range]),
   ]);
+  /** @type {ChangedFile[]} */
   const files = [],
     n = names.split("\0");
   for (let i = 0; i + 1 < n.length; i++) {
@@ -353,6 +466,14 @@ export async function changedFiles(repo, from, to) {
   return files;
 }
 
+/**
+ * One file's diff between two revisions (`to` null: the working tree).
+ * @param {Repo} repo
+ * @param {string} from
+ * @param {string | null} to
+ * @param {{ path: string, from?: string | null }} f
+ * @returns {Promise<Diff>}
+ */
 export async function rangeDiff(repo, from, to, f) {
   const paths = f.from ? [f.from, f.path] : [f.path];
   return parseDiff(await text(repo, ["diff", ...PLAIN, "-M", from, ...(to ? [to] : []), "--", ...paths]));
@@ -361,10 +482,17 @@ export async function rangeDiff(repo, from, to, f) {
 // ---- history
 
 const FIELDS = "%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e";
+/** Commits per page of history. */
 export const PAGE = 200;
 
 // "text", "@author", "path:src/x" (or path:"with spaces") in any mix; a commit hash alone finds that commit.
+/**
+ * A history search as git log arguments, or the commit hash it names.
+ * @param {string} query
+ * @returns {{ hash: string | null, args: string[], paths: string[] }}
+ */
 export function parseSearch(query) {
+  /** @type {string[]} */
   const words = [],
     args = [],
     paths = [];
@@ -380,6 +508,12 @@ export function parseSearch(query) {
   return { hash: null, args, paths };
 }
 
+/**
+ * A page of history: of `rev`, or of every branch with `all`, filtered by a search.
+ * @param {Repo} repo
+ * @param {{ query?: string, all?: boolean, rev?: string, skip?: number, count?: number }} [options]
+ * @returns {Promise<LogEntry[]>}
+ */
 export async function loadLog(repo, { query = "", all = false, rev = "HEAD", skip = 0, count = PAGE } = {}) {
   const s = parseSearch(query);
   if (s.hash && skip) return [];
@@ -407,11 +541,23 @@ export async function loadLog(repo, { query = "", all = false, rev = "HEAD", ski
 }
 
 // Commits of a branch (the checked out one) that are on no remote.
+/**
+ * Shas of `rev`'s commits that are on no remote (at most 1000).
+ * @param {Repo} repo
+ * @param {string} [rev]
+ * @returns {Promise<Set<string>>}
+ */
 export async function unpushed(repo, rev = "HEAD") {
   if (!(await line(repo, ["remote"]))) return new Set();
   return new Set((await line(repo, ["rev-list", "-n", "1000", rev, "--not", "--remotes"])).split("\n").filter(Boolean));
 }
 
+/**
+ * One commit's author, message and parents; `from` is its first parent, or the empty tree for a root commit.
+ * @param {Repo} repo
+ * @param {string} sha
+ * @returns {Promise<CommitDetail>}
+ */
 export async function loadCommit(repo, sha) {
   const [body, empty] = await Promise.all([
     text(repo, ["show", "-s", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%B", sha]),
@@ -422,15 +568,32 @@ export async function loadCommit(repo, sha) {
   return { sha: full, parents: list, author, email, at: Number(at) * 1000, message: message.join("\x1f").trim(), from: list[0] ?? empty };
 }
 
+/**
+ * The last commit's message.
+ * @param {Repo} repo
+ * @returns {Promise<string>}
+ */
 export const lastMessage = (repo) => line(repo, ["show", "-s", "--format=%B", "HEAD"]);
 
 // A web page for a commit, for the hosts whose addresses are known; null otherwise.
+/**
+ * A web page for a commit on the repo's remote (origin first), or null.
+ * @param {Repo} repo
+ * @param {string} sha
+ * @returns {Promise<string | null>}
+ */
 export async function commitUrl(repo, sha) {
   const remotes = (await line(repo, ["remote"])).split("\n").filter(Boolean);
   const remote = remotes.includes("origin") ? "origin" : remotes[0];
   return remote ? webUrl(await line(repo, ["remote", "get-url", remote]), sha) : null;
 }
 
+/**
+ * A commit's web page from a remote's address (GitHub, GitLab, Bitbucket), or null for other hosts.
+ * @param {string} url
+ * @param {string} sha
+ * @returns {string | null}
+ */
 export function webUrl(url, sha) {
   const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/\s]+@)([^:/]+)(?::\d+(?=\/))?[:/](.+?)(?:\.git)?\/?$/.exec(url);
   if (!m) return null;
@@ -448,6 +611,11 @@ export function webUrl(url, sha) {
 
 // ---- branches
 
+/**
+ * Local and remote branches, newest commit first, without symbolic refs.
+ * @param {Repo} repo
+ * @returns {Promise<Branch[]>}
+ */
 export async function loadBranches(repo) {
   const format = ["refname", "objectname", "committerdate:unix", "authorname", "upstream:short", "upstream:track,nobracket", "worktreepath", "HEAD", "symref"]
     .map((f) => `%(${f})`)
@@ -464,12 +632,33 @@ export async function loadBranches(repo) {
     .filter((b) => !b.symref);
 }
 
+/**
+ * Whether `name` can be a branch's name.
+ * @param {Repo} repo
+ * @param {string} name
+ * @returns {Promise<boolean>}
+ */
 export const validBranch = async (repo, name) => (await read(repo, ["check-ref-format", "--branch", name])).code === 0 && !name.startsWith("-");
 
+/**
+ * HEAD's sha, or "" before the first commit.
+ * @param {Repo} repo
+ * @returns {Promise<string>}
+ */
 export const head = (repo) => line(repo, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
+/**
+ * Every ref and its sha in one string: changes when any ref moves.
+ * @param {Repo} repo
+ * @returns {Promise<string>}
+ */
 export const refsKey = (repo) => line(repo, ["for-each-ref", "--format=%(objectname)%(refname)"]);
 
 // Checkouts of this repository: their folders.
+/**
+ * The folders of this repository's checkouts.
+ * @param {Repo} repo
+ * @returns {Promise<string[]>}
+ */
 export async function worktreePaths(repo) {
   return (await line(repo, ["worktree", "list", "--porcelain"]))
     .split("\n")
@@ -479,9 +668,16 @@ export async function worktreePaths(repo) {
 
 // Where a push goes: always a branch of the same name, on the remote git is told to push to, else the upstream's, else
 // origin. ahead / behind count against that branch; behind > 0 means only a force push could replace it.
+/**
+ * Where the checked out branch pushes, how far ahead and behind it is there, and the push's arguments.
+ * @param {Repo} repo
+ * @param {Status} status
+ * @returns {Promise<PushPlan>}
+ */
 export async function pushPlan(repo, status) {
   const b = status.branch;
   if (!b) throw new Error("No branch is checked out: create one to push");
+  /** @param {string} key */
   const config = (key) => line(repo, ["config", "--get", key]);
   const [remotes, pushRemote, pushDefault, tracked] = await Promise.all([
     line(repo, ["remote"]),
@@ -496,6 +692,7 @@ export async function pushPlan(repo, status) {
     there = await line(repo, ["rev-parse", "-q", "--verify", ref]);
   const [ahead, behind] = there ? (await text(repo, ["rev-list", "--left-right", "--count", `HEAD...${ref}`])).trim().split(/\s+/).map(Number) : [1, 0];
   const track = !status.own && !pushRemote && !pushDefault;
+  /** @param {boolean} force */
   const args = (force) => [
     "push",
     ...(force ? ["--force-with-lease", "--force-if-includes"] : []),
@@ -508,6 +705,12 @@ export async function pushPlan(repo, status) {
 
 // What the checked out branch has to push and to pull. Against its own remote branch, else its commits on no remote;
 // one made from origin/main pulls from there.
+/**
+ * Commits to push and to pull for the checked out branch.
+ * @param {Status | null} s
+ * @param {number} [unpushed] its commits on no remote, when it has no remote branch of its own
+ * @returns {{ ahead: number, behind: number }}
+ */
 export function syncCounts(s, unpushed = 0) {
   if (!s) return { ahead: 0, behind: 0 };
   return { ahead: s.own ? s.ahead : unpushed, behind: s.upstream ? s.behind : 0 };
@@ -515,6 +718,11 @@ export function syncCounts(s, unpushed = 0) {
 
 // The one action the Changes pane's git bar offers: commit what is staged (push beside it, quiet), else pull what the
 // remote has (before pushing, as git would require), else push; nothing when all is in sync.
+/**
+ * The git bar's main action (commit, pull, push or none) and a quiet one beside it.
+ * @param {{ staged?: number, ahead?: number, behind?: number }} [counts]
+ * @returns {{ main: "commit" | "pull" | "push" | null, quiet: "push" | null }}
+ */
 export function barAction({ staged = 0, ahead = 0, behind = 0 } = {}) {
   if (staged) return { main: "commit", quiet: ahead ? "push" : null };
   if (behind) return { main: "pull", quiet: null };
@@ -523,6 +731,11 @@ export function barAction({ staged = 0, ahead = 0, behind = 0 } = {}) {
 }
 
 // A fetch nobody waits for (the Changes pane's, every few minutes): never asks for a password, gives up after a minute.
+/**
+ * Fetches and prunes without asking for a password; a minute at most.
+ * @param {Repo} repo
+ * @returns {Promise<void>}
+ */
 export async function quietFetch(repo) {
   const r = await exec("sh", ["-c", "GIT_TERMINAL_PROMPT=0 git fetch --prune --quiet"], { cwd: repo.root, on: repo.on, timeout: 60000 });
   if (r.code !== 0) throw fail(r, ["fetch"]);
@@ -530,24 +743,73 @@ export async function quietFetch(repo) {
 
 // ---- staging and reverting
 
+/**
+ * How many files have something staged.
+ * @param {StatusFile[]} files
+ * @returns {number}
+ */
 export const stagedCount = (files) => files.filter((f) => f.check !== 0).length;
 
+/**
+ * Stages these paths whole.
+ * @param {Repo} repo
+ * @param {string[]} paths
+ * @returns {Promise<void>}
+ */
 export const stage = (repo, paths) => editPaths(repo, ["add", "-A"], paths);
+/**
+ * Unstages these paths.
+ * @param {Repo} repo
+ * @param {string[]} paths
+ * @param {boolean} born whether HEAD has a commit
+ * @returns {Promise<void>}
+ */
 export const unstage = (repo, paths, born) => editPaths(repo, born ? ["restore", "--staged"] : ["rm", "-q", "-f", "--cached"], paths);
 
+/** @param {Repo} repo @param {string} patch @param {string[]} flags @returns {Promise<void>} */
 const apply = (repo, patch, flags) =>
   withFile(repo, patch, async (file) => {
     const r = await exec("git", ["apply", "--whitespace=nowarn", ...flags, file], { cwd: repo.root, on: repo.on });
     if (r.code !== 0) throw new Error(`The file changed meanwhile: ${r.stderr.trim()}`);
   });
+/**
+ * Stages one hunk.
+ * @param {Repo} repo
+ * @param {Hunk} h
+ * @returns {Promise<void>}
+ */
 export const stageHunk = (repo, h) => apply(repo, h.patch, ["--cached"]);
+/**
+ * Unstages one hunk.
+ * @param {Repo} repo
+ * @param {Hunk} h
+ * @returns {Promise<void>}
+ */
 export const unstageHunk = (repo, h) => apply(repo, h.patch, ["--cached", "--reverse"]);
+/**
+ * Takes one hunk out of the working tree.
+ * @param {Repo} repo
+ * @param {Hunk} h
+ * @returns {Promise<void>}
+ */
 export const revertHunk = (repo, h) => apply(repo, h.patch, ["--reverse"]);
 
 // A file the last commit doesn't have: reverting deletes it.
+/**
+ * Whether the last commit lacks this file, so reverting deletes it.
+ * @param {{ untracked?: boolean, x?: string, y?: string }} f
+ * @returns {boolean}
+ */
 export const isNew = (f) => f.untracked || f.x === "A" || f.y === "A";
 
 // Files back as in the last commit; new ones are deleted. `status` is what the person was shown and agreed to.
+/**
+ * Puts files back as in the last commit, deleting new ones; refuses when the repo changed since `status`.
+ * @param {Repo} repo
+ * @param {StatusFile[]} files
+ * @param {Status} status
+ * @returns {Promise<void>}
+ */
 export async function revertFiles(repo, files, status) {
   const now = await loadStatus(repo),
     byPath = new Map(now.files.map((f) => [f.path, f])),
@@ -562,8 +824,29 @@ export async function revertFiles(repo, files, status) {
   if (fresh.length) await editPaths(repo, ["clean", "-q", "-f"], fresh);
 }
 
+/**
+ * Moves the branch to `sha` (git reset --soft, --mixed or --hard).
+ * @param {Repo} repo
+ * @param {string} sha
+ * @param {string} mode
+ * @returns {Promise<void>}
+ */
 export const resetTo = (repo, sha, mode) => edit(repo, ["reset", "-q", `--${mode}`, sha]);
+/**
+ * Renames a local branch.
+ * @param {Repo} repo
+ * @param {string} from
+ * @param {string} to
+ * @returns {Promise<void>}
+ */
 export const renameBranch = (repo, from, to) => edit(repo, ["branch", "-m", from, to]);
+/**
+ * Deletes a local branch; `force` also when it isn't merged.
+ * @param {Repo} repo
+ * @param {string} name
+ * @param {boolean} force
+ * @returns {Promise<void>}
+ */
 export const deleteBranch = (repo, name, force) => edit(repo, ["branch", force ? "-D" : "-d", "--", name]);
 
 // ---- conflicts
@@ -573,7 +856,9 @@ const LINK = "120000",
   SUBMODULE = "160000";
 
 // The sides git still holds for a conflicted path: { stage: { mode, sha } }, empty once it is resolved.
+/** @param {Repo} repo @param {string} path @returns {Promise<Record<string, { mode: string, sha: string }>>} */
 async function stages(repo, path) {
+  /** @type {Record<string, { mode: string, sha: string }>} */
   const out = {};
   for (const e of (await text(repo, ["ls-files", "-u", "-z", "--", path])).split("\0").filter(Boolean)) {
     const [mode, sha, stage] = e.slice(0, e.indexOf("\t")).split(" ");
@@ -584,6 +869,12 @@ async function stages(repo, path) {
 
 // A conflicted file's text with its id, to write it back only if nobody changed it meanwhile.
 // `whole`: there is no text to merge (a link, a submodule, a binary).
+/**
+ * A conflicted file's text and id, `whole` when it has no text to merge; null when the file is gone.
+ * @param {Repo} repo
+ * @param {string} path
+ * @returns {Promise<ConflictFile | null>}
+ */
 export async function readConflict(repo, path) {
   const modes = Object.values(await stages(repo, path)).map((s) => s.mode);
   if (modes.includes(LINK) || modes.includes(SUBMODULE)) return { id: modes.join(), whole: true };
@@ -597,6 +888,14 @@ export async function readConflict(repo, path) {
 }
 
 // Writes in place, keeping the file's mode, then marks it resolved. False: it changed on disk since it was read.
+/**
+ * Writes a resolved file and stages it, unless it changed since it was read (then false).
+ * @param {Repo} repo
+ * @param {string} path
+ * @param {string} body
+ * @param {string} id the id readConflict gave
+ * @returns {Promise<boolean>}
+ */
 export async function resolveText(repo, path, body, id) {
   return withFile(repo, body, async (file) => {
     const r = await exec("sh", ["-c", `[ "$(${HASH})" = "$3" ] || exit 9; cat "$2" > "$1" && git --literal-pathspecs add -- "$1"`, "sh", path, file, id], {
@@ -610,6 +909,13 @@ export async function resolveText(repo, path, body, id) {
 }
 
 // The whole file from one side (stage 2 or 3); a side without the file deletes it.
+/**
+ * Resolves a conflicted file with one side whole: 2 ours, 3 theirs.
+ * @param {Repo} repo
+ * @param {{ path: string }} f
+ * @param {2 | 3} side
+ * @returns {Promise<void>}
+ */
 export async function resolveSide(repo, f, side) {
   const all = await stages(repo, f.path),
     mine = all[side];
@@ -622,6 +928,12 @@ export async function resolveSide(repo, f, side) {
 }
 
 // The same merge with what both sides started from (diff3), cut like splitConflicts; empty when git can't tell.
+/**
+ * The file's conflicts redone with their base (diff3), as splitConflicts parts; empty when git can't tell.
+ * @param {Repo} repo
+ * @param {string} path
+ * @returns {Promise<ConflictPart[]>}
+ */
 export async function conflictBases(repo, path) {
   const r = await read(repo, ["merge-file", "-p", "--diff3", "--marker-size=7", "--object-id", `:2:${path}`, `:1:${path}`, `:3:${path}`]);
   return r.code >= 0 && r.code < 128 ? splitConflicts(r.stdout) : [];
@@ -629,7 +941,14 @@ export async function conflictBases(repo, path) {
 
 // The base of one conflict block. diff3 cuts blocks differently than the file on disk (close ones apart, shared
 // edges kept), so it is the shortest run of diff3 parts holding both of the block's sides.
+/**
+ * The base text of one conflict block, found among conflictBases' parts; null when none holds both its sides.
+ * @param {ConflictPart[]} parts
+ * @param {{ ours: string, theirs: string }} card
+ * @returns {string | null}
+ */
 export function baseFor(parts, card) {
+  /** @param {ConflictPart[]} run @param {"ours" | "theirs" | "base"} side */
   const join = (run, side) => run.map((p) => (p.conflict ? (p[side] ?? "") : p.text)).join("");
   let loose = null;
   for (let size = 1; size <= 17; size += 2) {
@@ -646,15 +965,24 @@ export function baseFor(parts, card) {
 }
 
 // Text cut at conflict markers: { text } and { conflict, ours, base, theirs, start, end } (offsets of the whole block).
+/**
+ * Cuts text at conflict markers into plain parts and conflict blocks.
+ * @param {string} body
+ * @param {number} [size] the markers' length
+ * @returns {ConflictPart[]}
+ */
 export function splitConflicts(body, size = 7) {
-  const parts = [],
-    mark = (c) => new RegExp(`^${c}{${size}}( |$)`),
+  /** @type {ConflictPart[]} */
+  const parts = [];
+  const mark = (/** @type {string} */ c) => new RegExp(`^${c}{${size}}( |$)`),
     [open, base, close] = ["<", "\\|", ">"].map(mark),
     middle = "=".repeat(size);
   let at = 0,
-    plain = 0,
-    cur = null,
-    side = null;
+    plain = 0;
+  /** @type {ConflictBlock} */
+  let cur = null;
+  /** @type {"ours" | "base" | "theirs"} */
+  let side = null;
   for (const raw of body.split(/(?<=\n)/)) {
     const l = raw.replace(/\r?\n$/, "");
     if (open.test(l)) ((cur = { conflict: true, ours: "", base: null, theirs: "", start: at }), (side = "ours"));
@@ -672,4 +1000,10 @@ export function splitConflicts(body, size = 7) {
   if (plain < body.length) parts.push({ text: body.slice(plain) });
   return parts;
 }
+/**
+ * Whether text still has conflict markers.
+ * @param {string} body
+ * @param {number} [size]
+ * @returns {boolean}
+ */
 export const hasMarkers = (body, size = 7) => new RegExp(`^(<{${size}}|>{${size}})( |\\r?$)`, "m").test(body);

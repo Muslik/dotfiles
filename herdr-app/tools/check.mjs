@@ -38,7 +38,7 @@ const steps = [
   ["eslint", () => npx("eslint", [".", "--quiet"])],
   ["prettier", () => npx("prettier", ["--check", "tests", "tools", "*.config.js", "lib/ui", "mods/kit-gallery"])],
   ["typecheck", () => run(process.execPath, ["tools/typecheck.mjs"])],
-  ["typecheck kit (strict)", () => run(process.execPath, [`${root}node_modules/typescript/bin/tsc`, "-p", "tsconfig.ui.json"])],
+  ["typecheck lib (strict)", () => run(process.execPath, [`${root}node_modules/typescript/bin/tsc`, "-p", "tsconfig.lib.json"])],
   ["vitest", () => npx("vitest", ["run"])],
   ["python tests", () => run("npm", ["run", "-s", "test:py"])],
 ];

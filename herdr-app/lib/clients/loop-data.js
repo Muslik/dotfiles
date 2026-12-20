@@ -1,7 +1,25 @@
+// @ts-check
 // A task's Loop threads, worked out of Mattermost's answers. No UI and no Herdr here (tests/clients/loop-data.test.js).
 
-// The threads a search for the task's key found: each post's root, bots and webhooks (digests, Jira notices) left out.
+/**
+ * @typedef {{ id: string, root_id?: string, channel_id?: string, user_id?: string, message?: string, create_at: number,
+ *   type?: string, props?: { from_bot?: string | boolean, from_webhook?: string, [more: string]: any }, [more: string]: any }} LoopPost
+ *   a Mattermost post
+ * @typedef {{ order?: string[], posts?: Record<string, LoopPost>, [more: string]: any }} LoopPostList
+ *   Mattermost's answer of a search or a thread
+ * @typedef {{ id: string, user: string, text: string, at: number }} FreshPost
+ * @typedef {{ root: string, channel: string | null, startedBy: string | null, title: string,
+ *   last: { user: string, text: string, at: number } | undefined, replies: number, unread: number, at: number,
+ *   fresh: FreshPost[] }} ThreadView
+ */
+
+/**
+ * The threads a search for the task's key found: each post's root, bots and webhooks (digests, Jira notices) left out.
+ * @param {LoopPostList | null | undefined} search
+ * @returns {string[]}
+ */
 export function rootsOf(search) {
+  /** @type {string[]} */
   const roots = [];
   for (const id of search?.order ?? Object.keys(search?.posts ?? {})) {
     const p = search.posts?.[id];
@@ -12,11 +30,18 @@ export function rootsOf(search) {
   return roots;
 }
 
+/** @param {unknown} text @returns {string} */
 const firstLine = (text) =>
   String(text ?? "")
     .split("\n")
     .map((l) => l.trim())
     .find(Boolean) ?? "";
+/**
+ * A post's first line without Markdown marks, cut to `max` characters.
+ * @param {unknown} text
+ * @param {number} [max]
+ * @returns {string}
+ */
 export const preview = (text, max = 140) => {
   const l = firstLine(text)
     .replace(/[*_`>#]+/g, "")
@@ -24,8 +49,13 @@ export const preview = (text, max = 140) => {
   return l.length > max ? `${l.slice(0, max - 1)}…` : l;
 };
 
-// One thread as the Task tab shows it. thread: Mattermost's { order, posts }; seen: the time read up to (null: never
-// looked, so all of it counts as read); me: my user id (my own posts are never new).
+/**
+ * One thread as the Task tab shows it. thread: Mattermost's { order, posts }; seen: the time read up to (null: never
+ * looked, so all of it counts as read); me: my user id (my own posts are never new).
+ * @param {LoopPostList | null | undefined} thread
+ * @param {{ root: string, seen: number | null, me: string }} where
+ * @returns {ThreadView}
+ */
 export function threadView(thread, { root, seen, me }) {
   const posts = Object.values(thread?.posts ?? {})
     .filter((p) => !p.type || p.type === "")
@@ -47,16 +77,30 @@ export function threadView(thread, { root, seen, me }) {
   };
 }
 
-// The newest post time of a thread: where "read" moves to.
+/**
+ * The newest post time of a thread: where "read" moves to.
+ * @param {ThreadView} view
+ * @returns {number}
+ */
 export const readUpTo = (view) => view.at;
 
-// Posts not toasted yet: those fresh now and not in told; the first look toasts nothing.
+/**
+ * Posts not toasted yet: those fresh now and not in told; the first look toasts nothing.
+ * @param {Set<string>} told ids of posts already toasted
+ * @param {ThreadView[]} views
+ * @param {boolean} first
+ * @returns {{ news: (FreshPost & { root: string })[], told: Set<string> }}
+ */
 export function loopNews(told, views, first) {
   const all = views.flatMap((v) => v.fresh.map((p) => ({ ...p, root: v.root })));
   return { news: first ? [] : all.filter((p) => !told.has(p.id)), told: new Set([...told, ...all.map((p) => p.id)]) };
 }
 
-// The new replies of a thread for the checkout's agent, to read and not to answer on its own.
+/**
+ * The new replies of a thread for the checkout's agent, to read and not to answer on its own.
+ * @param {{ key?: string | null, url: string, where?: string, posts: FreshPost[], name: (user: string) => string }} thread
+ * @returns {string}
+ */
 export function agentMessage({ key, url, where, posts, name }) {
   const lines = [`Новые ответы в треде Loop${key ? ` по ${key}` : ""}${where ? ` (${where})` : ""}: ${url}`, ""];
   for (const p of posts) lines.push(`**${name(p.user)}**:`, p.text.trim(), "");

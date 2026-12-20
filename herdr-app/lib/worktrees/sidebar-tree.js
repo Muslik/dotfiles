@@ -1,3 +1,4 @@
+// @ts-check
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { panes, agents, run, window, settings } from "herdr";
@@ -18,8 +19,18 @@ const BRANCH_ICON = "assets/icons/git-branch.svg";
 const MORE_ICON = "assets/icons/ellipsis.svg";
 const INFO_TTL = 20_000, LIST_TTL = 30_000;
 
+/**
+ * @typedef {Record<string, import("../ui/tokens.js").Color>} Theme
+ * @typedef {import("herdr").AgentInfo} AgentInfo
+ * @typedef {import("herdr").SpaceInfo} SpaceInfo
+ * @typedef {import("./worktrees-git.js").Checkout} Checkout
+ * @typedef {import("./worktrees-git.js").Worktree} Worktree
+ * @typedef {import("./actions.js").MenuData} MenuData
+ */
+
 // An agent's status, left of its icon: a turning ring while working,
 // "!" when it needs you, a filled dot when it finished, a faint one when idle.
+/** @param {Theme} t @param {string | null | undefined} status */
 function statusMark(t, status) {
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "blocked") return h_flex().h(16).px(4).flex_none().items_center().rounded(4).bg(tint(t.blocked, 0.15)).text_color(t.blocked).text_size(10).font_semibold().child("!");
@@ -30,6 +41,7 @@ function statusMark(t, status) {
 }
 
 // A session's name: its own title ("KEY · what it does"), else the pane's or tab's name. The key is set apart.
+/** @param {Theme} t @param {AgentInfo} a @param {string} mono the monospace font */
 function sessionLabel(t, a, mono) {
   const text = a.pane_name || a.title || (/^\d+$/.test(a.tab_name) ? "" : a.tab_name) || a.program?.name || "";
   const m = /^([A-Z][A-Z0-9]+-\d+)\s*(?:·|:|—|-)\s*(.+)$/.exec(text);
@@ -39,44 +51,57 @@ function sessionLabel(t, a, mono) {
     .child(div().flex_1().min_w(0).truncate().child(m[2]));
 }
 
+/** @param {import("herdr").Program | null | undefined} program @param {number} size @param {Theme} t */
 function appIcon(program, size, t) {
   if (!program?.icon) return null;
   return program.tint ? svg(program.icon).size(size).flex_none().text_color(t.foreground) : image(program.icon).size(size).flex_none();
 }
 
 // A row's ⋯ remembers itself as its menu's control, and stops the press from reaching the row.
+/** @param {string} key @returns {(e: any, cx: any) => void} */
 const press = (key) => (e, cx) => {
   rememberAnchor(key, e);
   cx.stop_propagation();
 };
+/** @param {unknown} _e @param {any} cx */
 const stop = (_e, cx) => cx.stop_propagation();
 
+/** @param {string} path */
 const menuKey = (path) => `wt-menu-${path}`;
+/** @param {string} path @param {string} title @param {MenuData[]} items */
 const openMenu = (path, title, items) => kitMenu(menuKey(path), kitItems(items), { title, width: 250 });
+/** @param {string} path @param {string} title @param {MenuData[]} items @param {any} e the right press */
 const rowMenu = (path, title, items, e) => contextMenu(menuKey(path), e, kitItems(items), { title, width: 250 });
 
+/** The project tree under each space of the sidebar: it asks git on a timer and draws from what it knows. */
 export class WorktreeTree {
+  /** @param {any} cx the spaces list's */
   constructor(cx) {
+    /** @type {Map<string, { checkout: Checkout | null, at: number }>} */
     this.info = new Map();      // cwd -> { checkout, at }
+    /** @type {Map<string, { list: Worktree[], at: number }>} */
     this.lists = new Map();     // main checkout -> { list, at }
+    /** @type {string | null} */
     this.hover = null;
+    /** @type {Set<string>} */
     this.expanded = new Set();  // space ids showing all idle worktrees
     this.busy = false;
-    cx.timer.every(1500, (cx) => { if (window()?.visible !== false) this.tick(cx); });
+    cx.timer.every(1500, (/** @type {any} */ cx) => { if (window()?.visible !== false) this.tick(cx); });
     this.tick(cx);
   }
 
+  /** Asks git about new folders and stale lists; redraws when something changed. @param {any} cx */
   tick(cx) {
     if (this.busy) return;
     this.busy = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       let changed = false;
       const now = Date.now();
       const cwds = [...new Set(panes().map((p) => p.cwd).filter(Boolean))];
       for (const cwd of cwds) {
         const known = this.info.get(cwd);
         if (known && now - known.at < INFO_TTL) continue;
-        const checkout = await checkoutOf(cwd).catch(() => null);
+        const checkout = await checkoutOf(cwd).catch(/** @returns {null} */ () => null);
         if (JSON.stringify(known?.checkout) !== JSON.stringify(checkout)) changed = true;
         this.info.set(cwd, { checkout, at: now });
       }
@@ -86,7 +111,7 @@ export class WorktreeTree {
         // A worktree made just now: a terminal is in it, the list doesn't have it yet.
         const fresh = [...this.info.values()].some((v) => v.checkout?.main === main && !known?.list.some((w) => w.path === v.checkout.root));
         if (known && now - known.at < (fresh ? 1000 : LIST_TTL)) continue;
-        const list = await worktreesOf(main).catch(() => []);
+        const list = await worktreesOf(main).catch(/** @returns {Worktree[]} */ () => []);
         if (JSON.stringify(known?.list) !== JSON.stringify(list)) changed = true;
         this.lists.set(main, { list, at: now });
       }
@@ -98,18 +123,21 @@ export class WorktreeTree {
     });
   }
 
-  // Ask again soon: a worktree was made or removed.
+  /** Ask again soon: a worktree was made or removed. */
   stale() {
     for (const v of this.lists.values()) v.at = 0;
   }
 
-  // The space's agents, each with the checkout it works in.
+  /** The space's agents, each with the checkout it works in. @param {SpaceInfo} space @returns {{ a: AgentInfo, c: Checkout | null }[]} */
   agentsOf(space) {
     const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
     return agents().filter((a) => a.space === space.id).map((a) => ({ a, c: this.info.get(cwd.get(a.pane))?.checkout ?? null }));
   }
 
-  // The fold chevron of a space with agents in git (a blank slot otherwise, to keep names aligned).
+  /**
+   * The fold chevron of a space with agents in git (a blank slot otherwise, to keep names aligned).
+   * @param {Theme} t @param {SpaceInfo} space @returns {import("gpui-kit").Element}
+   */
   chevron(t, space) {
     const main = this.mainOf(space);
     const something = this.agentsOf(space).length > 0 || (main && (this.lists.get(main)?.list ?? []).some((w) => !w.main));
@@ -129,26 +157,31 @@ export class WorktreeTree {
       .child(svg(`assets/icons/chevron-${folded ? "right" : "down"}.svg`).size(11));
   }
 
-  // The space's repository (main checkout): from its agents, else from any of its terminals.
+  /** The space's repository (main checkout): from its agents, else from any of its terminals. @param {SpaceInfo} space @returns {string | null} */
   mainOf(space) {
     const tabIds = new Set(space.tabs.map((tb) => tb.id));
     const pane = panes().find((p) => p.terminal && tabIds.has(p.tab) && this.info.get(p.cwd)?.checkout);
     return pane ? this.info.get(pane.cwd).checkout.main : null;
   }
 
-  // Whether the space shows a tree (its row then leaves the branch to it).
+  /** Whether the space shows a tree (its row then leaves the branch to it). @param {SpaceInfo} space @returns {boolean} */
   shows(space) {
     return !shared("worktrees.folded")?.[space.id] && (this.agentsOf(space).some((x) => x.c) || (this.lists.get(this.mainOf(space))?.list.length ?? 0) > 1);
   }
 
-  // The most urgent status of the space's agents, for the space's own row: only while they are folded away.
+  /**
+   * The most urgent status of the space's agents, for the space's own row: only while they are folded away.
+   * @param {Theme} t @param {SpaceInfo} space @returns {import("gpui-kit").Element | null}
+   */
   mark(t, space) {
     if (!shared("worktrees.folded")?.[space.id]) return null;
+    /** @type {Record<string, number>} */
     const rank = { blocked: 4, working: 3, done: 2, idle: 1 };
     const top = this.agentsOf(space).map((x) => x.a.status).sort((a, b) => (rank[b] ?? 0) - (rank[a] ?? 0))[0];
     return top ? statusMark(t, top) : null;
   }
 
+  /** The tree's rows under a space: worktrees with tabs, agent cards, then the idle worktrees folded. @param {Theme} t @param {SpaceInfo} space @returns {import("gpui-kit").Element[]} */
   rows(t, space) {
     if (shared("worktrees.folded")?.[space.id]) return [];
     const mono = monoFont();
@@ -156,36 +189,41 @@ export class WorktreeTree {
     const mine = all.filter((x) => x.c), loose = all.filter((x) => !x.c).map((x) => x.a);
     const main = mine[0]?.c.main ?? this.mainOf(space);
     if (!main && !loose.length) return [];
+    /** @type {Map<string, Checkout & { agents: AgentInfo[] }>} */
     const groups = new Map();
     for (const { a, c } of mine) {
       if (!groups.has(c.root)) groups.set(c.root, { ...c, agents: [] });
       groups.get(c.root).agents.push(a);
     }
     const list = main ? this.lists.get(main)?.list ?? [] : [];
-    const ordered = [...groups.values()].sort((a, b) => (a.linked - b.linked) || a.branch.localeCompare(b.branch));
+    const ordered = [...groups.values()].sort((a, b) => (Number(a.linked) - Number(b.linked)) || a.branch.localeCompare(b.branch));
     // Every worktree with tabs in this space gets a row (with agents: a card); the shown one is marked.
-    const places = tabPlaces(space), count = new Map(), standing = new Set();
+    const places = tabPlaces(space), count = /** @type {Map<string, number>} */ (new Map()), standing = /** @type {Set<string>} */ (new Set());
     for (const path of places?.home.values() ?? []) {
       count.set(path, (count.get(path) ?? 0) + 1);
       if (!groups.has(path)) standing.add(path);
     }
+    /** @param {string} path */
     const isHere = (path) => space.active && places?.current === path;
+    /** @param {string} path */
     const tabsMark = (path) => count.get(path) > 1 ? div().flex_none().text_size(10.5).text_color(t.dim).tooltip(`${count.get(path)} tabs`).child(String(count.get(path))) : null;
     const idle = list.filter((w) => !w.main && !groups.has(w.path) && !standing.has(w.path)).sort((a, b) => b.at - a.at);
     const showIdle = this.expanded.has(space.id);
     /** @type {import("gpui-kit").Element[]} */
     const out = [];
 
+    /** @param {{ path: string, branch: string }} w @returns {MenuData[]} */
     const menuFor = (w) => [
       { label: "New tab here", icon: "tab-plus", action: { type: "open-tab", space: space.id, path: w.path } },
       { label: "Git", icon: BRANCH_ICON, action: { type: "git", path: w.path } },
       { label: "Open in", icon: "folder-open", openIn: w.path, separated: true },
       { label: "Copy path", icon: "copy", action: { type: "copy", text: w.path } },
       { label: "Copy branch name", icon: "copy", action: { type: "copy", text: w.branch } },
-      ...(w.path !== main ? [{ label: "Remove worktree…", icon: "trash", danger: true, separated: true,
-        action: { type: "remove", path: w.path, branch: w.branch, main, space: space.id } }] : []),
+      ...(w.path !== main ? /** @type {MenuData[]} */ ([{ label: "Remove worktree…", icon: "trash", danger: true, separated: true,
+        action: { type: "remove", path: w.path, branch: w.branch, main, space: space.id } }]) : []),
     ];
 
+    /** @param {Checkout & { path: string }} w @param {{ dim: boolean, open: boolean, onClick: (e: any, cx: any) => void }} options */
     const worktreeRow = (w, { dim, open, onClick }) => {
       const id = `wt-${space.id}-${w.path}`, hovered = this.hover === id;
       return h_flex().id(id).h(26).pl(24).pr(4).gap(7).items_center().rounded(7).flex_none().cursor_pointer()
@@ -202,21 +240,28 @@ export class WorktreeTree {
           .child(svg(MORE_ICON).size(13))));
     };
 
+    /** @type {Record<string, number>} */
     const rank = { blocked: 4, working: 3, done: 2, idle: 1 };
     const activeTab = space.active ? space.tabs.find((tb) => tb.active)?.id : null;
+    /** @param {number | null} ms */
     const ago = (ms) => {
       if (!ms) return "";
       const m = Math.floor((Date.now() - ms) / 60000);
       return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
     };
+    /** @type {Record<string, import("../ui/tokens.js").Color>} */
+    const statusColor = { working: t.working, blocked: t.blocked, done: t.done };
+    /** @type {Record<string, string>} */
+    const statusWord = { working: "running", blocked: "needs you", done: "done" };
+    /** @param {AgentInfo} a */
     const agentRow = (a) => h_flex().id(`wt-a-${a.pane}`).h(24).pr(4).gap(7).items_center().rounded(6).flex_none().cursor_pointer()
       .text_size(12).text_color(a.focused ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); run("space.select", { id: space.id }); run("tab.select", { id: a.tab }); run("pane.focus", { pane: a.pane }); })
       .child(statusMark(t, a.status))
       .child(appIcon(a.program, 14, t) ?? div().w(14).flex_none())
       .child(sessionLabel(t, a, mono))
-      .child(div().flex_none().text_size(10.5).text_color({ working: t.working, blocked: t.blocked, done: t.done }[a.status] ?? t.dim)
-        .child([{ working: "running", blocked: "needs you", done: "done" }[a.status], ago(a.since)].filter((x, i, [word]) => x && !(i && word && x === "now")).join(" ")));
+      .child(div().flex_none().text_size(10.5).text_color(statusColor[a.status] ?? t.dim)
+        .child([statusWord[a.status], ago(a.since)].filter((x, i, [word]) => x && !(i && word && x === "now")).join(" ")));
 
     // The main checkout is always at hand; an agent in it has its card instead.
     const rows = list.length > 1 ? list.filter((w) => !groups.has(w.path) && (w.main || standing.has(w.path))).sort((a, b) => Number(b.main) - Number(a.main) || a.branch.localeCompare(b.branch)) : [];

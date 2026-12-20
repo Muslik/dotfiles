@@ -3,17 +3,50 @@ import * as http from "./http.js";
 import { blockersOf, findJql, isLong, valueText } from "./jira-data.js";
 
 // Jira Server/Data Center REST v2 + Agile, with a personal access token kept in the Keychain.
+
+/**
+ * @typedef {import("./jira-data.js").JiraField} JiraField
+ * @typedef {import("./jira-data.js").JiraIssueRef} JiraIssueRef
+ * @typedef {import("./jira-data.js").JiraLink} JiraLink
+ * @typedef {import("./jira-data.js").JiraStatus} JiraStatus
+ * @typedef {{ name?: string, displayName?: string, [more: string]: any }} JiraUser
+ * @typedef {{ id: string, body?: string, created: string, author?: JiraUser, [more: string]: any }} JiraComment
+ * @typedef {{ summary?: string, status?: JiraStatus, issuetype?: { name?: string, [more: string]: any }, assignee?: JiraUser,
+ *   reporter?: JiraUser, parent?: JiraIssueRef, project?: { key?: string, [more: string]: any }, description?: string,
+ *   comment?: { comments?: JiraComment[], [more: string]: any }, issuelinks?: JiraLink[], subtasks?: JiraIssueRef[],
+ *   updated?: string, [more: string]: any }} JiraFields an issue's fields; custom fields by id
+ * @typedef {{ key: string, fields?: JiraFields, renderedFields?: { description?: string,
+ *   comment?: { comments?: { body?: string }[] }, [more: string]: any }, [more: string]: any }} JiraIssue
+ * @typedef {{ issues?: JiraIssue[], total?: number, [more: string]: any }} JiraSearchPage
+ * @typedef {{ reviewer: string | null, tester: string | null, sprint: string | null, epic: string | null }} FieldIds
+ * @typedef {{ id: number | string, name: string, type: string, columns: { name: string, statusIds: string[] }[],
+ *   quickFilters: { id: number, name: string, query: string }[], baseJql: string | null }} JiraBoard
+ * @typedef {{ id: string, name: string, to?: { name?: string }, fields?: Record<string, { required?: boolean, name: string }>,
+ *   [more: string]: any }} JiraTransition
+ */
+
+/** Jira's address. */
 export const DEFAULT_JIRA = "https://jira.twiket.com";
 const KEYCHAIN_SERVICE = "herdr-jira";
-/** @param {string} server */
+/**
+ * The Jira token saved in Keychain for `server`, or null.
+ * @param {string} server
+ * @returns {Promise<string | null>}
+ */
 export const readJiraToken = (server) => http.token(KEYCHAIN_SERVICE, server);
-/** @param {string} server @param {string} token */
+/**
+ * Saves the Jira token in Keychain.
+ * @param {string} server
+ * @param {string} token
+ * @returns {Promise<void>}
+ */
 export const saveJiraToken = (server, token) => http.saveToken(KEYCHAIN_SERVICE, server, token, "Herdr Jira token");
 
 /**
  * A client for one Jira: every call rejects with an http.ServiceError when Jira says no; a 401 drops the kept token.
  * @param {string} server
  * @param {string} token
+ * @returns the client: fields, task, ancestor, search, find, board, issue, transitions, comment and the rest
  */
 export function jira(server, token) {
   const base = server.replace(/\/+$/, "");
@@ -32,34 +65,49 @@ export function jira(server, token) {
       .filter(([, v]) => v !== undefined && v !== null)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join("&");
+  /** @type {FieldIds | null} */
   let fieldIds = null;
 
   const api = {
     base,
+    /** @returns {Promise<JiraUser>} */
     myself: () => request("/rest/api/2/myself"),
 
-    // Custom field ids by name (Reviewer, Test Engineer, Sprint, Epic Link), looked up once.
+    /**
+     * Custom field ids by name (Reviewer, Test Engineer, Sprint, Epic Link), looked up once.
+     * @returns {Promise<FieldIds>}
+     */
     async fields() {
       if (fieldIds) return fieldIds;
+      /** @type {JiraField[]} */
       const all = await request("/rest/api/2/field");
+      /** @param {string} name */
       const byName = (name) => all.find((f) => f.name === name)?.id ?? null;
       fieldIds = { reviewer: byName("Reviewer"), tester: byName("Test Engineer"), sprint: byName("Sprint"), epic: byName("Epic Link") };
       return fieldIds;
     },
 
-    // Every field of this Jira, to choose from.
+    /**
+     * Every field of this Jira, to choose from.
+     * @returns {Promise<{ id: string, name: string, long: boolean, type: string }[]>}
+     */
     fieldList: async () =>
-      (await request("/rest/api/2/field")).map((f) => ({
+      (await request("/rest/api/2/field")).map((/** @type {JiraField} */ f) => ({
         id: f.id,
         name: f.name,
         long: isLong(f),
         type: isLong(f) ? "text" : (f.schema?.items ?? f.schema?.type ?? ""),
       })),
 
-    // One task for the PR panel: what every Jira has, and the chosen fields by id.
+    /**
+     * One task for the PR panel: what every Jira has, and the chosen fields by id.
+     * @param {string} key
+     * @param {string[]} ids the chosen fields
+     */
     async task(key, ids) {
       const epic = (await api.fields()).epic;
       const fields = ["summary", "status", "issuetype", "assignee", "issuelinks", "description", "comment", "parent", epic, ...ids].filter(Boolean).join(",");
+      /** @type {JiraIssue} */
       const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`),
         x = i.fields ?? {};
       return {
@@ -78,9 +126,13 @@ export function jira(server, token) {
       };
     },
 
-    // A task above the one on screen (its parent, its epic): what it is and the text its links are in.
+    /**
+     * A task above the one on screen (its parent, its epic): what it is and the text its links are in.
+     * @param {string} key
+     */
     async ancestor(key) {
       const epic = (await api.fields()).epic;
+      /** @type {[JiraIssue, string[]]} */
       const [i, remote] = await Promise.all([
         request(
           `/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields: ["summary", "status", "issuetype", "description", "comment", "parent", epic].filter(Boolean).join(",") })}`,
@@ -99,20 +151,36 @@ export function jira(server, token) {
       };
     },
 
-    // Pages linked to the task outside its text: Confluence puts the pages that mention it here.
+    /**
+     * Pages linked to the task outside its text: Confluence puts the pages that mention it here.
+     * @param {string} key
+     * @returns {Promise<string[]>}
+     */
     remoteLinks: async (key) =>
-      ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/remotelink`).catch(() => [])) ?? []).map((r) => r.object?.url).filter(Boolean),
+      ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/remotelink`).catch(() => /** @type {any[]} */ ([]))) ?? [])
+        .map((/** @type {{ object?: { url?: string } }} */ r) => r.object?.url)
+        .filter(Boolean),
 
+    /**
+     * The fields a card shows, as Jira's `fields` parameter.
+     * @returns {Promise<string>}
+     */
     async cardFields() {
       const f = await api.fields();
       return ["summary", "status", "issuetype", "priority", "assignee", "parent", "updated", "project", f.reviewer, f.tester].filter(Boolean).join(",");
     },
 
-    // Every issue a JQL matches (pages of 100), as cards.
+    /**
+     * Every issue a JQL matches (pages of 100), as cards.
+     * @param {string} jql
+     * @param {number} [limit]
+     */
     async search(jql, limit = 300) {
       const fields = await api.cardFields();
+      /** @type {JiraIssue[]} */
       const out = [];
       for (let startAt = 0; out.length < limit;) {
+        /** @type {JiraSearchPage} */
         const page = await request(`/rest/api/2/search?${q({ jql, fields, startAt, maxResults: Math.min(100, limit) })}`);
         out.push(...(page.issues ?? []));
         if (!page.issues?.length || out.length >= page.total) break;
@@ -121,11 +189,16 @@ export function jira(server, token) {
       return Promise.all(out.map((i) => api.card(i)));
     },
 
-    // Tasks by words of the name first, then of the whole text; by a key or a link; by a number alone in any project.
+    /**
+     * Tasks by words of the name first, then of the whole text; by a key or a link; by a number alone in any project.
+     * @param {string} text
+     * @param {{ mine?: boolean, open?: boolean }} [filters]
+     */
     async find(text, filters) {
       const s = findJql(text, filters);
       if (!s) return [];
       if (s.number) {
+        /** @type {{ sections?: { issues?: { key: string }[] }[] }} */
         const found = await request(`/rest/api/2/issue/picker?${q({ query: s.number, currentJQL: "" })}`);
         const keys = [...new Set((found.sections ?? []).flatMap((x) => x.issues ?? []).map((x) => x.key))].filter((k) => k.split("-")[1].startsWith(s.number));
         return keys.length ? api.search([`key in (${keys.join(", ")})`, ...s.extra].join(" AND ") + " ORDER BY updated DESC", 30) : [];
@@ -135,11 +208,20 @@ export function jira(server, token) {
       return lists.flat().filter((c) => !seen.has(c.key) && seen.add(c.key));
     },
 
+    /**
+     * How many issues a JQL matches.
+     * @param {string} jql
+     * @returns {Promise<number>}
+     */
     async count(jql) {
       const page = await request(`/rest/api/2/search?${q({ jql, maxResults: 0 })}`);
       return page.total ?? 0;
     },
 
+    /**
+     * An issue as a board card.
+     * @param {JiraIssue} i
+     */
     async card(i) {
       const f = await api.fields(),
         x = i.fields ?? {};
@@ -160,9 +242,18 @@ export function jira(server, token) {
       };
     },
 
+    /**
+     * Agile boards whose name has `name`.
+     * @param {string} name
+     * @returns {Promise<{ id: number, name: string, type: string, [more: string]: any }[]>}
+     */
     boards: async (name) => (await request(`/rest/agile/1.0/board?${q({ name, maxResults: 50 })}`)).values ?? [],
 
-    // A board's columns (status ids per column), type, base JQL and quick filters.
+    /**
+     * A board's columns (status ids per column), type, base JQL and quick filters.
+     * @param {number | string} id
+     * @returns {Promise<JiraBoard>}
+     */
     async board(id) {
       const [info, config, model] = await Promise.all([
         request(`/rest/agile/1.0/board/${id}`),
@@ -173,12 +264,25 @@ export function jira(server, token) {
         id,
         name: info.name,
         type: info.type,
-        columns: (config.columnConfig?.columns ?? []).map((c) => ({ name: c.name, statusIds: c.statuses.map((s) => s.id) })),
-        quickFilters: (model.quickFilterConfig?.quickFilters ?? []).map((f) => ({ id: f.id, name: f.name, query: f.query })),
+        columns: (config.columnConfig?.columns ?? []).map((/** @type {{ name: string, statuses: { id: string }[] }} */ c) => ({
+          name: c.name,
+          statusIds: c.statuses.map((s) => s.id),
+        })),
+        quickFilters: (model.quickFilterConfig?.quickFilters ?? []).map((/** @type {{ id: number, name: string, query: string }} */ f) => ({
+          id: f.id,
+          name: f.name,
+          query: f.query,
+        })),
         baseJql: info.type === "scrum" ? "sprint in openSprints()" : (config.subQuery?.query ?? null),
       };
     },
 
+    /**
+     * A board's issues as cards, narrowed by one of its quick filters.
+     * @param {JiraBoard} board
+     * @param {number | null | undefined} quickFilterId
+     * @param {number} [limit]
+     */
     async boardIssues(board, quickFilterId, limit = 500) {
       const filter = board.quickFilters.find((f) => f.id === quickFilterId)?.query;
       const jql = [board.baseJql, filter]
@@ -186,8 +290,10 @@ export function jira(server, token) {
         .map((x) => `(${x})`)
         .join(" AND ");
       const fields = await api.cardFields();
+      /** @type {JiraIssue[]} */
       const out = [];
       for (let startAt = 0; ;) {
+        /** @type {JiraSearchPage} */
         const page = await request(`/rest/agile/1.0/board/${board.id}/issue?${q({ jql, fields, startAt, maxResults: 100 })}`);
         out.push(...(page.issues ?? []));
         if (!page.issues?.length || out.length >= page.total || out.length >= limit) break;
@@ -196,7 +302,10 @@ export function jira(server, token) {
       return Promise.all(out.map((i) => api.card(i)));
     },
 
-    // One issue for the detail pane: rendered description and comments, links, subtasks.
+    /**
+     * One issue for the detail pane: rendered description and comments, links, subtasks.
+     * @param {string} key
+     */
     async issue(key) {
       const f = await api.fields();
       const fields = [
@@ -217,10 +326,11 @@ export function jira(server, token) {
       ]
         .filter(Boolean)
         .join(",");
+      /** @type {JiraIssue} */
       const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`);
       const x = i.fields ?? {},
         rf = i.renderedFields ?? {};
-      const sprints = f.sprint ? (x[f.sprint] ?? []).map((s) => /name=([^,\]]+)/.exec(String(s))?.[1] ?? s?.name).filter(Boolean) : [];
+      const sprints = f.sprint ? (x[f.sprint] ?? []).map((/** @type {any} */ s) => /name=([^,\]]+)/.exec(String(s))?.[1] ?? s?.name).filter(Boolean) : [];
       return {
         key: i.key,
         summary: x.summary ?? "",
@@ -256,16 +366,35 @@ export function jira(server, token) {
       };
     },
 
+    /**
+     * Where the issue can move now, and the fields each move asks for.
+     * @param {string} key
+     * @returns {Promise<{ id: string, name: string, to: string, required: { id: string, name: string }[] }[]>}
+     */
     transitions: async (key) =>
-      ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`)).transitions ?? []).map((t) => ({
-        id: t.id,
-        name: t.name,
-        to: t.to?.name ?? "",
-        required: Object.entries(t.fields ?? {})
-          .filter(([, v]) => v.required)
-          .map(([id, v]) => ({ id, name: v.name })),
-      })),
+      ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`)).transitions ?? []).map(
+        (/** @type {JiraTransition} */ t) => ({
+          id: t.id,
+          name: t.name,
+          to: t.to?.name ?? "",
+          required: Object.entries(t.fields ?? {})
+            .filter(([, v]) => v.required)
+            .map(([id, v]) => ({ id, name: v.name })),
+        }),
+      ),
+    /**
+     * Moves the issue.
+     * @param {string} key
+     * @param {string} id the transition's
+     * @returns {Promise<unknown>}
+     */
     transition: (key, id) => request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, "POST", { transition: { id } }),
+    /**
+     * Comments on the issue.
+     * @param {string} key
+     * @param {string} body
+     * @returns {Promise<unknown>}
+     */
     comment: (key, body) => request(`/rest/api/2/issue/${encodeURIComponent(key)}/comment`, "POST", { body }),
   };
   return api;

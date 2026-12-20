@@ -100,6 +100,7 @@ export const known = (name) => name in KEYS || FAMILIES.some((family) => family.
  * @typedef {{ at: number }} Stamped a request: the time makes a repeat a new one
  * @typedef {{ id: string, kind: string, title?: string, agent?: string, space?: string, tab?: string, pane?: string, folder?: string, at?: number, [more: string]: any }} InboxItem
  * @typedef {{ repo: boolean, n: number }} Place
+ * @typedef {{ mod: string, props: any, tab: TabId, title?: string }} PaneMod a mod shown as a pane (or floating), with what it was opened with
  */
 
 /**
@@ -147,7 +148,7 @@ export const known = (name) => name in KEYS || FAMILIES.some((family) => family.
  *   "contexts.create": { context: string, at: number } | null,
  *   "contexts.removing": SpaceId | null,
  *   "contexts.folded": string[],
- *   "worktrees.index": Record<string, any[]>,
+ *   "worktrees.index": Record<string, import("../worktrees/worktrees-git.js").Worktree[]>,
  *   "worktrees.folded": Record<SpaceId, boolean>,
  *   "worktrees.homes": Record<TabId, string>,
  *   "worktrees.shown": Record<SpaceId, string>,
@@ -158,7 +159,7 @@ export const known = (name) => name in KEYS || FAMILIES.some((family) => family.
  *   [root: `git-panel.${string}:${string}`]: any,
  *   "panels.last": Record<TabId, string>,
  *   "panels.focus": { id: string, tab: TabId, at: number },
- *   "panels.wide": boolean,
+ *   "panels.wide": { px: number, back: number },
  *   "panels.git": any,
  *   "panels.room": number,
  *   "panels.aside": { ids: string[], at: number },
@@ -166,10 +167,10 @@ export const known = (name) => name in KEYS || FAMILIES.some((family) => family.
  *   "panels.toAgent": any,
  *   "panels.tabs": Record<TabId, { id: string, px: number }>,
  *   "panes.stack": Record<TabId, boolean>,
- *   "panes.mods": Record<PaneId, { mod: string, props: any }>,
- *   "panes.asked": { mod: string, props: any, tab: TabId, at: number }[],
- *   "panes.floats": Record<string, any>,
- *   "panes.work": Record<TabId, PaneId>,
+ *   "panes.mods": Record<PaneId, PaneMod>,
+ *   "panes.asked": { mod: string, props: any, tab: TabId, at: number, title?: string }[],
+ *   "panes.floats": Record<string, PaneMod>,
+ *   "panes.work": Record<TabId, "changes" | "git">,
  *   "ports.data": { ports: any[], roots: Record<string, string | null> },
  *   "space.icons": Record<SpaceId, { icon?: string, emoji?: string, fg?: string, bg?: string }>,
  *   "tabs.color": Record<TabId, string>,

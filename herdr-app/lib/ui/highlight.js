@@ -1,3 +1,4 @@
+// @ts-check
 import { exec } from "herdr";
 
 // Highlighting runs in `bat` (native, outside Herdr's script budget, which a JS highlighter overran
@@ -6,12 +7,17 @@ import { exec } from "herdr";
 
 const SGR = /\x1b\[([0-9;]*)m/g;
 
+/** @typedef {{ text: string, kind: string | null }} Token a run of text and its theme color name (ansi0..15), or null */
+
+/** @param {string} output @param {number} count @returns {Token[][]} */
 function parseAnsi(output, count) {
   const lines = output
     .replace(/\n$/, "")
     .split("\n")
     .map((line) => {
+      /** @type {Token[]} */
       const tokens = [];
+      /** @type {string | null} */
       let color = null,
         last = 0;
       for (const m of line.matchAll(SGR)) {
@@ -41,16 +47,27 @@ function parseAnsi(output, count) {
   return lines.slice(0, count);
 }
 
-// One bat run for a run of lines, so constructs spanning lines stay right; one token list per line.
+/**
+ * Highlights lines of file `path` in one bat run, so constructs spanning lines stay right.
+ * @param {string} path the file's name, for bat to pick the language
+ * @param {string[]} lines
+ * @returns {Promise<Token[][] | null>} one token list per line, or null without bat
+ */
 export async function highlightLines(path, lines) {
   if (!lines.length) return [];
   const r = await exec(
     "sh",
     ["-c", 'printf "%s" "$1" | bat --file-name "$2" --theme ansi --color always --style plain --paging never', "sh", lines.join("\n"), path],
     { timeout: 10000 },
-  ).catch(() => null);
+  ).catch(/** @returns {null} */ () => null);
   if (!r || r.code !== 0) return null;
   return parseAnsi(r.stdout, lines.length);
 }
 
+/**
+ * The color of a token kind in theme `t`.
+ * @param {Record<string, string>} t
+ * @param {string | null} kind
+ * @returns {string | null}
+ */
 export const tokenColor = (t, kind) => (kind ? t[kind] : null);

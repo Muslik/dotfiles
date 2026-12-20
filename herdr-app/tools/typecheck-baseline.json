@@ -1,18 +1,4 @@
 {
-  "lib/agents/agent-live.js": 2,
-  "lib/agents/agent-picker.js": 1,
-  "lib/clients/git.js": 3,
-  "lib/config/workbench-config.js": 1,
-  "lib/git-ui/branches.js": 2,
-  "lib/git-ui/conflicts.js": 1,
-  "lib/git-ui/panel.js": 24,
-  "lib/git-ui/run.js": 9,
-  "lib/git-ui/widgets.js": 2,
-  "lib/panels/panels.js": 7,
-  "lib/review/review-core.js": 11,
-  "lib/sidebar/needs-you.js": 1,
-  "lib/sidebar/sidebar-ui.js": 4,
-  "lib/worktrees/worktrees-git.js": 1,
   "mods/agent-history/ai.js": 1,
   "mods/agent-history/dialogs.js": 3,
   "mods/agent-history/history.js": 6,
@@ -23,7 +9,7 @@
   "mods/bitbucket-pr/board.js": 8,
   "mods/bitbucket-pr/main.js": 20,
   "mods/bitbucket-pr/review-bot.js": 9,
-  "mods/bitbucket-pr/review.js": 9,
+  "mods/bitbucket-pr/review.js": 6,
   "mods/bitbucket-pr/task.js": 35,
   "mods/contexts/main.js": 8,
   "mods/ctx-menu/main.js": 6,
@@ -34,5 +20,5 @@
   "mods/worktrees/main.js": 2,
   "mods/wt-review/git-block.js": 1,
   "mods/wt-review/local-review.js": 3,
-  "mods/wt-review/main.js": 3
+  "mods/wt-review/main.js": 2
 }

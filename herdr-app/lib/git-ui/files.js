@@ -1,19 +1,30 @@
+// @ts-check
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { longList, plural } from "./widgets.js";
 import { button, checkbox, empty, section } from "../ui/controls.js";
 
-const MARK = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], MODIFY: ["M", "ansi3"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"], CONFLICT: ["!", "ansi1"] };
-const when = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof import("../ui/tokens.js").colors>} Theme
+ * @typedef {import("./panel.js").GitPanel} GitPanel
+ * @typedef {import("./panel.js").GitFile} GitFile
+ */
 
+/** @type {Record<string, [string, string]>} the letter and the theme color of a change type */
+const MARK = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], MODIFY: ["M", "ansi3"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"], CONFLICT: ["!", "ansi1"] };
+const when = (/** @type {number} */ at) => { const d = new Date(at), two = (/** @type {number} */ n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+
+/** @param {GitPanel} p @param {Theme} t @param {GitFile} f @param {number} indent @param {string} [label] @returns {El} */
 function fileRow(p, t, f, indent, label) {
   const [letter, tone] = MARK[f.type] ?? MARK.MODIFY, wip = p.sel.kind === "wip", solved = wip && !f.conflict && f.check === 1 && p.met.has(f.path);
   return h_flex().id(`f-${f.path}`).h(26).pl(indent).pr(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
     .when(p.selected === f.path, (el) => el.bg(t.selected)).when(p.selected !== f.path, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click((_e, cx) => { p.area = "files"; p.handle.focus(); p.pick(f.path, cx); })
-    .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); p.fileMenu(f, e); })
-    .when(wip && !f.conflict && !solved, (el) => el.child(checkbox(`c-${f.path}`, f.check, (_e, cx) => p.toggleStage([f], cx), { tip: f.check === 1 ? "Unstage" : "Stage" })))
-    .child(div().w(11).flex_none().text_size(11).font_semibold().text_color(solved ? t.ansi2 : t[tone]).child(solved ? "✓" : letter))
+    .on_mouse_down("right", (/** @type {any} */ e, /** @type {Cx} */ cx) => { cx.stop_propagation(); p.fileMenu(f, e); })
+    .when(wip && !f.conflict && !solved, (el) => el.child(checkbox(`c-${f.path}`, /** @type {0 | 1 | 2} */ (f.check), (_e, cx) => p.toggleStage([f], cx), { tip: f.check === 1 ? "Unstage" : "Stage" })))
+    .child(div().w(11).flex_none().text_size(11).font_semibold().text_color(solved ? t.ansi2 : t[/** @type {keyof Theme} */ (tone)]).child(solved ? "✓" : letter))
     .child(div().flex_1().min_w(0).truncate().when(Boolean(f.from), (el) => el.tooltip(`Was ${f.from}`)).child(label ?? f.path.split("/").at(-1)))
     .when(Boolean(f.conflict), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(f.why)))
     .when(!f.conflict && f.added > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.added}`)))
@@ -21,13 +32,24 @@ function fileRow(p, t, f, indent, label) {
 }
 
 // Tree rows look their file up by path: the tree is kept while only the files' facts change.
+/** @param {GitPanel} p @param {Theme} t @param {Set<string>} visible @returns {ListRow[]} */
 function treeItems(p, t, visible) {
-  return p.treeRows(visible).map((r) => r.kind === "dir" ? { key: `d:${r.path}`, h: r.h, el: () => p.dirRow(t, r) }
+  return /** @type {import("../review/review-core.js").TreeRow<GitFile>[]} */ (p.treeRows(visible)).map((r) => r.kind === "dir" ? { key: `d:${r.path}`, h: r.h, el: () => p.dirRow(t, r) }
     : { key: `f:${r.file.path}`, h: r.h, path: r.file.path, el: () => fileRow(p, t, p.byPath.get(r.file.path), 6 + r.depth * 12) });
 }
 
+/** @typedef {{ key: string, h: number, path?: string, el: () => El }} ListRow */
+
+/**
+ * The file list: what is staged or in the selected commit, as a tree; conflicts first while resolving.
+ * @param {GitPanel} p
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function filesView(p, t) {
-  const files = p.files ?? [], rows = [];
+  const files = p.files ?? [];
+  /** @type {ListRow[]} */
+  const rows = [];
   if (p.sel.kind === "wip" && p.conflictMode()) {
     const met = files.filter((f) => p.met.has(f.path)), rest = files.filter((f) => !p.met.has(f.path));
     if (met.length) rows.push({ key: "s:met", h: 24, el: () => section("gf-s-met", "Conflicts", { count: met.length }).px(8) }, ...met.map((f) => ({ key: `f:${f.path}`, h: 26, path: f.path, el: () => fileRow(p, t, f, 8) })));
@@ -40,6 +62,7 @@ export function filesView(p, t) {
     .when(Boolean(p.files) && !files.length, (el) => el.child(div().absolute().top(44).left(0).right(0).child(empty({ icon: p.sel.kind === "wip" ? "circle-check" : "files", title: p.sel.kind === "wip" ? "No uncommitted changes" : "No files changed" }))));
 }
 
+/** @param {GitPanel} p @param {Theme} t @param {GitFile[]} files @returns {El} */
 function stageHeader(p, t, files) {
   if (p.conflictMode()) return div();
   const full = files.filter((f) => f.check === 1).length, staged = p.staged();
@@ -49,6 +72,7 @@ function stageHeader(p, t, files) {
       .child(button("gf-revert", "Revert all…", (_e, cx) => p.askRevert(files, cx), { kind: "ghost", size: "sm" })));
 }
 
+/** @param {GitPanel} p @param {Theme} t @param {GitFile[]} files @returns {El} */
 function detail(p, t, files) {
   const c = p.commit, box = v_flex().flex_none().p(12).gap(7).border_b(1).border_color(t.border);
   if (p.sel.kind === "compare") {
@@ -72,6 +96,12 @@ function detail(p, t, files) {
       .child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`)));
 }
 
+/**
+ * The commit form under the file list: the message, Amend, Commit and Commit & push; or Ask an agent while resolving.
+ * @param {GitPanel} p
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function formView(p, t) {
   const box = v_flex().w_full().flex_none().border_t(1).border_color(t.border).p(8).gap(7), busy = p.workers().find((a) => a.status === "working");
   if (p.conflictMode()) {
