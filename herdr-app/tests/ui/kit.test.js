@@ -174,20 +174,20 @@ describe("place", () => {
   const size = { width: 200, height: 100 };
 
   test.each([
-    ["below-end", { x: 128, y: 72 }],
-    ["below-start", { x: 300, y: 72 }],
+    ["below-end", { x: 128, y: 76 }],
+    ["below-start", { x: 300, y: 76 }],
     ["above-start", { x: 300, y: 8 }],
-    ["right-start", { x: 332, y: 40 }],
+    ["right-start", { x: 336, y: 40 }],
   ])("%s", (placement, spot) => {
     expect(place(placement, control, size, 1)).toEqual(spot);
   });
 
   test("control bounds come in window pixels: divided by the zoom", () => {
-    expect(place("below-start", { x: 600, y: 80, width: 56, height: 56 }, size, 2)).toEqual({ x: 300, y: 72 });
+    expect(place("below-start", { x: 600, y: 80, width: 56, height: 56 }, size, 2)).toEqual({ x: 300, y: 76 });
   });
 
   test("never past the window's top-left edge", () => {
-    expect(place("below-end", { x: 20, y: 0, width: 28, height: 28 }, size, 1)).toEqual({ x: 8, y: 32 });
+    expect(place("below-end", { x: 20, y: 0, width: 28, height: 28 }, size, 1)).toEqual({ x: 8, y: 36 });
   });
 
   test("without a control: at the pointer", () => {
@@ -204,7 +204,7 @@ describe("popover", () => {
     press(control);
 
     expect(world.overlays).toEqual([
-      { mod: "test-mod", kind: "popup", width: 200, height: 100, at: { x: 128, y: 72 }, props: { kit: "popover", key: "branches" } },
+      { mod: "test-mod", kind: "popup", width: 200, height: 100, at: { x: 128, y: 76 }, props: { kit: "popover", key: "branches" } },
     ]);
     expect(popoverOpen("branches")).toBe(true);
   });

@@ -46,7 +46,7 @@ function registry() {
 
 /** A press on the control that has just closed its popover (the press itself closed it, as a click outside) is not a new open. */
 const REOPEN_GUARD_MS = 400;
-const GAP = 4;
+const GAP = 8;
 const EDGE = 8;
 
 /** @returns {{ kit: string, key: string, overlay: string } | null} */
