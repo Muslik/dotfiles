@@ -2,6 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { PANELS, panelList } from "./lib/panels/panels.js";
 import { actions } from "./lib/panels/keymap.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
 
 // Workbench > Panels: the buttons at the right of the tab row.
 
@@ -45,6 +46,6 @@ export class PanelsView {
 
   arrow(t, id, dir, on, act) {
     return div().id(id).w(16).h(15).flex().items_center().justify_center().rounded(4).text_color(on ? t.muted : t.border)
-      .when(on, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { act(); cx.notify(); })).child(svg(`mods/bitbucket-pr/icons/${dir}.svg`).size(10));
+      .when(on, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { act(); cx.notify(); })).child(svg(legacyIcon("bitbucket-pr/icons", dir)).size(10));
   }
 }

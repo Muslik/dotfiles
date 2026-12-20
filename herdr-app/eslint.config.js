@@ -45,6 +45,10 @@ export default [
           selector: "CallExpression[callee.name='openOverlay'] Property[key.name='kind'][value.value='popup']",
           message: "Popups go through the kit (lib/ui/popover.js, menu.js): one behaviour — they hang from their control and a second press closes them.",
         },
+        {
+          selector: "Literal[value=/^mods\\/.*\\.svg$/], TemplateElement[value.raw=/^mods\\/.*/]",
+          message: 'Icons come from one Lucide set: icon("<name>") from lib/ui/icons.js (add one with `node tools/icons.mjs add <name>`).',
+        },
       ],
     },
   },

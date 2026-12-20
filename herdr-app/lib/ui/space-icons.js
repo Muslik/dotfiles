@@ -1,5 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { shared, setShared } from "herdr";
+import { legacyIcon } from "./legacy-icons.js";
 
 // A space's mark: a monochrome icon (or the person's emoji) on a tile, with a fore and a back color.
 // Stored in shared("space.icons") = { <space id>: { icon?, emoji?, fg, bg } }. Colors are theme names
@@ -24,7 +25,7 @@ export const SPACE_ICONS = [
   "card",
 ];
 export const COLORS = ["ansi1", "ansi3", "ansi2", "ansi6", "ansi4", "ansi5", "accent", "foreground", "muted", "raised", "background"];
-export const iconPath = (name) => `mods/workbench/space-icons/${name}.svg`;
+export const iconPath = (name) => legacyIcon("workbench/space-icons", name);
 
 export const spaceIcon = (spaceId) => shared("space.icons")?.[spaceId] ?? null;
 

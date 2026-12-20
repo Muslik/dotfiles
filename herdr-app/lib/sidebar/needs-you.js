@@ -49,5 +49,5 @@ export function historyRow(t, narrow) {
     .on_mouse_down("left", (e) => { if (e.bounds) setShared("agent-history.historyAt", e.bounds); })
     .on_click(() => run("agent-history.history"))
     .child(div().font_medium().child("History"))
-    .child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim))];
+    .child(svg("assets/icons/chevron-right.svg").size(13).text_color(t.dim))];
 }

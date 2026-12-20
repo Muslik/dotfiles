@@ -852,7 +852,7 @@ export class BoardView {
     return h_flex().h(44).flex_none().pl(10).pr(8).gap(6).items_center().border_b(1).border_color(t.border)
       .child(h_flex().id("bd-search").h(30).flex_1().min_w(0).max_w(560).px(9).gap(7).items_center().rounded(7).border_1().border_color(t.input).cursor_text()
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.query.focus(); })
-        .child(svg("mods/workspace-chrome/search.svg").size(12).flex_none().text_color(t.dim))
+        .child(svg("assets/icons/search.svg").size(12).flex_none().text_color(t.dim))
         .child(Input.new(this.query).flex_1().min_w(0).text_size(12.5).text_color(t.foreground))
         .when(Boolean(this.find), (el) => el.child(div().id("bd-search-x").size(18).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer().text_color(t.muted)
           .hover((s) => s.bg(t.hover)).tooltip("Clear (Esc)").on_click((_e, cx) => this.stopSearch(cx)).child(svg(icon("x")).size(11)))))

@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, appHome, exec, home, notify, readTextFile, run, shared, setShared, window, checking } from "herdr";
+import { legacyIcon } from "../ui/legacy-icons.js";
 
 // What each running agent is doing, from agent-live.py: model, effort, context, last reply, prompt cache, and the
 // background work it started (subagents, shells, monitors, cron jobs, wakeups). One copy of the sidebar asks
@@ -8,7 +9,6 @@ import { agents, appHome, exec, home, notify, readTextFile, run, shared, setShar
 
 const KEY = "agents.live";
 const SCRIPT = () => `${appHome()}/mods/workbench/agent-live.py`;
-const ICONS = "mods/workbench/live-icons";
 const KIND_ICON = { agent: "bot", subagent: "git-fork", shell: "terminal", monitor: "activity", cron: "calendar-clock", wakeup: "alarm-clock" };
 const KIND_NAME = { subagent: "Subagent", shell: "Background command", monitor: "Monitor", cron: "Scheduled prompt", wakeup: "Wakeup" };
 
@@ -131,7 +131,7 @@ export function foldParts(t, members) {
   const counts = new Map();
   for (const m of members) counts.set(m.kind ?? "agent", (counts.get(m.kind ?? "agent") ?? 0) + 1);
   return [...counts].map(([kind, n]) => h_flex().gap(1).items_center()
-    .child(svg(`${ICONS}/${KIND_ICON[kind] ?? "terminal"}.svg`).size(10))
+    .child(svg(legacyIcon("workbench/live-icons", KIND_ICON[kind] ?? "terminal")).size(10))
     .child(String(n)));
 }
 
@@ -170,13 +170,13 @@ export function taskRows(t, a, tasks, holder) {
       .tooltip(`${KIND_NAME[task.kind]}${task.type ? ` (${task.type})` : ""}: ${task.title}${canPeek ? " \u00b7 click to watch it" : ""}`)
       .on_hover((over, cx) => { holder.hoveredTask = over ? id : holder.hoveredTask === id ? null : holder.hoveredTask; cx.notify(); })
       .child(div().self_start().mt(-4).w(9).h(16).mr(4).flex_none().border_l(1.5).border_color(t.input).when(last, (el) => el.border_b(1.5).rounded_bl(6)))
-      .child(svg(`${ICONS}/${KIND_ICON[task.kind]}.svg`).size(13).flex_none().mr(7).text_color(task.status === "working" ? t.working : t.dim))
+      .child(svg(legacyIcon("workbench/live-icons", KIND_ICON[task.kind])).size(13).flex_none().mr(7).text_color(task.status === "working" ? t.working : t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(task.title || KIND_NAME[task.kind]))
       .child(div().flex_none().ml(6).text_size(10.5).text_color(t.dim).child(when))
       .when(canStop && holder.hoveredTask === id, (el) => el.child(div().id(`${id}-stop`).ml(4).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
         .hover((s) => s.bg(t.raised).text_color(t.foreground))
         .tooltip("Ask the agent to stop it")
         .on_click((_e, cx) => { cx.stop_propagation(); stop(a, task); })
-        .child(svg(`${ICONS}/x.svg`).size(11))));
+        .child(svg(legacyIcon("agent-history/icons", "x")).size(11))));
   });
 }

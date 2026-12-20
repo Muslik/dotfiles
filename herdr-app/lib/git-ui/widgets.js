@@ -1,7 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
+import { legacyIcon } from "../ui/legacy-icons.js";
 
-export const glyph = (name) => `mods/workspace-chrome/${name}.svg`;
+export const glyph = (name) => legacyIcon("workspace-chrome", name);
 
 export function ago(at) {
   const s = Math.max(0, (Date.now() - at) / 1000);

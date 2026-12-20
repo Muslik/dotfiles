@@ -107,7 +107,7 @@ export function select(t, id, { open, onToggle, current, items, onPick, width })
           cx.notify();
         })
         .child(h_flex().flex_1().min_w(0).gap(8).items_center().child(current))
-        .child(svg("mods/bitbucket-pr/icons/down.svg").size(12).text_color(t.dim)),
+        .child(svg("assets/icons/chevron-down.svg").size(12).text_color(t.dim)),
     )
     .when(open, (el) =>
       el.child(

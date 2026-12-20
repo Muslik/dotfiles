@@ -5,6 +5,7 @@ import { togglePopover } from "./lib/ui/popover.js";
 import * as fs from "fs/promises";
 import { addQuestion } from "./ai.js";
 import { attachment } from "./images.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
 
 // The popups of the review reader, as in Plannotator: kit popovers, at a point (a selection's end, a press) or hanging
 // from the reader's control that opened them. Comment: a field, Ask AI (sends the field as a question to the AI tab) and Save. Markup: Plannotator's
@@ -14,7 +15,6 @@ import { attachment } from "./images.js";
 // into the review's drafts (shared "inbox.drafts"); what the reader must do is shared "reader.cmd".
 
 export const DRAFTS = "inbox.drafts", CMD = "reader.cmd", SIDE = "reader.side";
-const ICONS = "mods/agent-history/icons";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const SIZE = { comment: [440, 240], global: [460, 240], markup: [264, 44], label: [300, 404], decide: [340, 0], attach: [360, 290] };
 export const ATTACHED = "inbox.attachments";
@@ -132,7 +132,7 @@ export class NotePopup {
   item(t, id, icon, text, onClick, { sub = null, color = null } = {}) {
     return h_flex().id(id).flex_none().px(10).py(sub ? 8 : 0).when(!sub, (el) => el.h(36)).gap(8).items_start().rounded(7).cursor_pointer().text_size(13)
       .hover((s) => s.bg(t.hover)).on_click(onClick)
-      .when(Boolean(icon), (el) => el.child(svg(`${ICONS}/${icon}.svg`).size(15).mt(sub ? 2 : 10).flex_none().text_color(color ?? t.muted)))
+      .when(Boolean(icon), (el) => el.child(svg(legacyIcon("agent-history/icons", icon)).size(15).mt(sub ? 2 : 10).flex_none().text_color(color ?? t.muted)))
       .child(v_flex().when(!sub, (el) => el.h(36).justify_center()).child(div().text_color(color ?? t.foreground).child(text))
         .when(Boolean(sub), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(sub))));
   }
@@ -141,7 +141,7 @@ export class NotePopup {
     return h_flex().id(id).h(30).px(12).gap(6).items_center().rounded(7).text_size(13).font_medium()
       .when(primary, (el) => el.bg(t.accent).text_color(t.accent_foreground)).when(!primary, (el) => el.text_color(t.muted))
       .when(!enabled, (el) => el.opacity(0.4)).when(enabled, (el) => el.cursor_pointer().hover((s) => primary ? s.opacity(0.88) : s.bg(t.hover).text_color(t.foreground)).on_click(onClick))
-      .when(!primary, (el) => el.child(svg(`${ICONS}/sparkles.svg`).size(14))).child(text);
+      .when(!primary, (el) => el.child(svg(legacyIcon("agent-history/icons", "sparkles")).size(14))).child(text);
   }
 
   render(t, _cx) {
@@ -155,7 +155,7 @@ export class NotePopup {
     }, { sub: it.sub, color: it.color ? t[it.color] ?? it.color : null })));
     if (a.mode === "markup") {
       const icon = (id, name, tip, color, onClick) => h_flex().id(id).w(32).h(32).flex_none().justify_center().items_center().rounded(7).cursor_pointer()
-        .text_color(color).hover((s) => s.bg(t.hover)).tooltip(tip).on_click(onClick).child(svg(`${ICONS}/${name}.svg`).size(16));
+        .text_color(color).hover((s) => s.bg(t.hover)).tooltip(tip).on_click(onClick).child(svg(legacyIcon("agent-history/icons", name)).size(16));
       const bar = () => div().w(1).h(20).mx(3).bg(t.border);
       return shell.child(h_flex().p(4).gap(2).items_center()
         .child(icon("nt-copy", "copy", "Copy", t.muted, () => { exec("sh", ["-c", "printf %s \"$1\" | pbcopy", "sh", a.text]).catch(() => null); this.done(); }))
@@ -179,7 +179,7 @@ export class NotePopup {
         .child(div().text_size(12).text_color(t.dim).child(a.back ? "Add images to this comment" : "Add images to include with your feedback")))
       .child(v_flex().id("nt-drop").flex_1().gap(4).items_center().justify_center().rounded(10).border_1().border_dashed().border_color(t.input).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(cx)).on_drop((e, cx) => { this.attach(e.paths.map((path) => ({ path, name: path.split("/").at(-1) }))); cx.notify(); })
-        .child(svg(`${ICONS}/image.svg`).size(20).text_color(t.muted))
+        .child(svg(legacyIcon("agent-history/icons", "image")).size(20).text_color(t.muted))
         .child(div().text_size(13).text_color(t.muted).child("Drop image or click to browse"))
         .child(h_flex().id("nt-clip").gap(4).text_size(11.5).text_color(t.dim).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); this.add("clipboard", cx); }).child("⌘V or click here to paste from clipboard")))
@@ -194,16 +194,16 @@ export class NotePopup {
       .child(h_flex().flex_none().h(40).pl(12).pr(4).gap(6).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(global ? "Global Comment" : `“${a.text.replace(/\s+/g, " ").trim()}”`))
         .child(h_flex().id("nt-x").w(30).h(30).justify_center().items_center().rounded(7).cursor_pointer().text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.done()).child(svg(`${ICONS}/close.svg`).size(15))))
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.done()).child(svg(legacyIcon("agent-history/icons", "close")).size(15))))
       .child(div().id("nt-field").flex_1().m(10).mb(6).px(10).py(8).rounded(8).border_1().border_color(t.accent).bg(t.background).cursor_text()
         .child(Textarea.new(this.state).w_full().text_size(13.5).text_color(t.foreground)))
       .when(this.images.length > 0, (el) => el.child(h_flex().px(10).pb(6).gap(6).overflow_hidden().children(this.images.map((x, i) =>
         h_flex().id(`nt-img-${i}`).h(22).px(7).gap(5).items_center().rounded(6).border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
-          .child(svg(`${ICONS}/image.svg`).size(12)).child(div().max_w(120).truncate().child(x.name))))))
+          .child(svg(legacyIcon("agent-history/icons", "image")).size(12)).child(div().max_w(120).truncate().child(x.name))))))
       .child(h_flex().flex_none().px(10).pb(10).gap(6).items_center().justify_end()
         .child(h_flex().id("nt-pic").w(30).h(30).justify_center().items_center().rounded(7).cursor_pointer().text_color(t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => { this.done(); openNote({ ...a, draft: this.state?.value() ?? "", back: a.mode }, "attach", { at: a.at, point: a.point }); })
-          .child(svg(`${ICONS}/image.svg`).size(15)))
+          .child(svg(legacyIcon("agent-history/icons", "image")).size(15)))
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("⌘↵"))
         .child(this.button(t, "nt-to-ai", "Ask AI", false, typed, () => this.askAI()))
         .child(this.button(t, "nt-save", verb, true, typed || (global && Boolean(a.then)), (_e, cx) => this.save(cx))));

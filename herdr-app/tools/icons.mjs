@@ -26,6 +26,21 @@ const all = readdirSync(folder)
   .sort();
 writeFileSync(
   `${root}lib/ui/icon-names.js`,
-  `// @ts-check\n// Written by tools/icons.mjs from assets/icons/: add icons with \`node tools/icons.mjs add <name>\`.\n\n/** @typedef {${all.map((n) => JSON.stringify(n)).join(" | ")}} IconName */\n\n/** @type {readonly IconName[]} */\nexport const ICON_NAMES = ${JSON.stringify(all)};\n`,
+  [
+    "// @ts-check",
+    "// Written by tools/icons.mjs from assets/icons/: add icons with `node tools/icons.mjs add <name>`.",
+    "",
+    "/**",
+    " * @typedef {(",
+    ...all.map((name) => ` *   | ${JSON.stringify(name)}`),
+    " * )} IconName",
+    " */",
+    "",
+    "/** @type {readonly IconName[]} */",
+    "export const ICON_NAMES = [",
+    ...all.map((name) => `  ${JSON.stringify(name)},`),
+    "];",
+    "",
+  ].join("\n"),
 );
 console.log(`${all.length} icons`);

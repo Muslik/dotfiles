@@ -100,7 +100,7 @@ export class AddWorktree {
     const m = methodOf(this.saved, this.method), methods = methodsOf(this.saved), star = defaultMethodId(this.saved);
     const taken = new Set((shared("worktrees.index")?.[this.target?.main] ?? []).map((w) => w.branch));
     const filter = (q, names) => names.filter((n) => !q || n.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
-    const branchIcon = (c) => svg("mods/workspace-chrome/git-branch.svg").size(13).text_color(c);
+    const branchIcon = (c) => svg("assets/icons/git-branch.svg").size(13).text_color(c);
     const name = this.nameInput.value().trim();
     const nameBad = this.source !== "branch" && name ? nameError(m, name) : null;
 

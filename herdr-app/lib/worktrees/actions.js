@@ -115,7 +115,7 @@ function installedEditors() {
 }
 
 // The old icon names these items carry, as Lucide names.
-const ICONS = { "tab-plus": "plus", trash: "trash-2", ext: "external-link", "mods/workspace-chrome/git-branch.svg": "git-branch" };
+const ICONS = { "tab-plus": "plus", trash: "trash-2", ext: "external-link", "assets/icons/git-branch.svg": "git-branch" };
 const iconOf = (name) => (name ? (ICONS[name] ?? name) : undefined);
 
 /** Runs an action from a menu: what takes time keeps the menu (the kit closes it when the promise settles). */

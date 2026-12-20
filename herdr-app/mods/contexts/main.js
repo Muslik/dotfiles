@@ -431,8 +431,8 @@ export default class ContextsMod extends View {
       h_flex().id(`sort-${s.id}`).h(30).px(8).gap(9).items_center().rounded(7).cursor_pointer()
         .text_color(t.foreground).hover((st) => st.bg(t.hover))
         .on_click(() => { setShared("agents.sort", s.id); closeOverlay(props()?.overlay); })
-        .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(svg(`assets/icons/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().child(s.label))
-        .when(current === s.id, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(13).text_color(t.accent)))));
+        .when(current === s.id, (el) => el.child(svg("assets/icons/check.svg").size(13).text_color(t.accent)))));
   }
 }

@@ -13,6 +13,7 @@ import { checkbox, plural } from "./lib/git-ui/widgets.js";
 import { anchor, popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
+import { icon as kitIcon } from "./lib/ui/icons.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
 // pile up as drafts and go to the agent in one message; its REVIEW: line comes back under each comment.
@@ -895,7 +896,7 @@ export class LocalReview extends DiffReview {
       button = base.cursor_pointer().bg(t.raised).border_1().border_color(t.input).text_color(t.muted)
         .tooltip(agent.status === "blocked" ? "The agent asks you something in its terminal: sends once you answer. Click to cancel." : "Sends when the agent is free. Click to cancel.")
         .on_click((_e, cx) => { this.waiting = null; this.redraw(cx); })
-        .child(div().child("◐").frames(["◐", "◓", "◑", "◒"], 160)).child(agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`);
+        .child(kitIcon("loader-circle", { size: 12 }).spin(900)).child(agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`);
     } else if (!drafts) button = base.bg(t.raised).border_1().border_color(t.input).text_color(t.dim).when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who}`);
     else {
       button = base.cursor_pointer().bg(`${t.accent}1f`).border_1().border_color(t.accent).text_color(t.accent).font_medium().hover((s) => s.bg(`${t.accent}33`))

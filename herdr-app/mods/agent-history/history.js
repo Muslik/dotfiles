@@ -9,10 +9,11 @@ import { anchor } from "./lib/ui/popover.js";
 import { locate } from "./lib/worktrees/worktrees-entry.js";
 import { gitSource, panelShown, takeFocus } from "./lib/panels/panels.js";
 import { inboxWatched, showInbox } from "./inbox.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
 
 const ROW = 120, HEAD = 34, DAY = 86400000, NARROW = 430, TURNS = 3;
 const TEXT = "Geist"; // sessions are prose: the app's own proportional font, whatever the rest uses
-const glyph = (name) => `mods/workspace-chrome/${name}.svg`, own = (name) => `mods/agent-history/icons/${name}.svg`;
+const glyph = (name) => legacyIcon("workspace-chrome", name), own = (name) => legacyIcon("agent-history/icons", name);
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -290,7 +291,7 @@ export class HistoryPanel {
           .when((hover || open) && !s.live, (el) => el.child(small("as-r", own("play"), "Resume", (cx) => this.resume(s, {}, cx))))
           .when((hover || open) && readable(s), (el) => el.child(small("as-f", own("to-agent"), "Hand off to another agent", () => openDialog(this, "handoff", s))))
           .child(svg(glyph(open ? "chevron-down" : "chevron-right")).size(13).flex_none().text_color(t.dim))
-          .child(anchor(small("as-m", "mods/bitbucket-pr/icons/more.svg", "More", () => openMenu(`as-m-${key}`, this.menuItems(s), { width: 270 })), `as-m-${key}`)))
+          .child(anchor(small("as-m", "assets/icons/ellipsis.svg", "More", () => openMenu(`as-m-${key}`, this.menuItems(s), { width: 270 })), `as-m-${key}`)))
         .when(!open, (el) => el.child(h_flex().h(34).items_start().text_size(12).text_color(t.muted)
           .child(this.clamp(s.text ? `${s.who === "you" ? "You" : "Agent"}: ${tidy(s.text)}` : "No messages", 2, 34))))
         .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim).child(this.mark(t, s.agent)).child(div().flex_1().min_w(0).truncate().child(this.meta(s))))
@@ -382,7 +383,7 @@ export class HistoryPanel {
           .child(h_flex().id("ah-arch").h(26).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(12).text_color(this.archived ? t.accent : t.muted).hover((x) => x.bg(t.hover)).tooltip(this.archived ? "Back to the others" : "Show the archive")
             .on_click((_e, cx) => { this.archived = !this.archived; this.shownFor = null; cx.notify(); }).child(svg(glyph("archive")).size(13)).child(this.archived ? "Archive" : String(c.archived)))
           .child(anchor(icon("ah-filter", own("filter"), this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu()), "ah-filter").when(Boolean(this.agent), (el) => el.text_color(t.accent)))
-          .child(icon("ah-refresh", "mods/bitbucket-pr/icons/refresh.svg", "Look again", (cx) => this.load(cx))))
+          .child(icon("ah-refresh", "assets/icons/refresh-cw.svg", "Look again", (cx) => this.load(cx))))
         .child(h_flex().p(2).gap(2).rounded(8).bg(`${t.foreground}08`).children([["worktree", "Worktree"], ["project", "Project"], ["all", "All"]].map(([v, label]) =>
           div().id(`ah-scope-${v}`).flex_1().h(26).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(12).when(this.scope === v, (el) => el.bg(t.selected).text_color(t.foreground).font_medium()).when(this.scope !== v, (el) => el.text_color(t.muted).hover((x) => x.text_color(t.foreground)))
             .on_click((_e, cx) => { this.scope = v; this.shownFor = null; cx.notify(); }).child(label))))

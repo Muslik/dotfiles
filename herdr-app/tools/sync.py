@@ -49,7 +49,7 @@ CLONES = [
              '        .when(!squeeze && Boolean(reviewOf({ tab: c.id })), el => el.child(h_flex().id(`review-${c.id}`).h(18).px(6).flex_none().items_center().rounded(5)\n'
              '          .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().cursor_pointer().tooltip(reviewOf({ tab: c.id }).title || "Waiting for your review")\n'
              '          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); openInbox(reviewOf({ tab: c.id })); }).child(reviewLabel(reviewOf({ tab: c.id })))))\n'
-             '        .when(!squeeze && !reviewOf({ tab: c.id }) && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))'),
+             '        .when(!squeeze && !reviewOf({ tab: c.id }) && c.status === "working", el => el.child(svg("assets/icons/loader-circle.svg").size(12).flex_none().text_color(t.working).spin(900)))'),
             ('run("tab.move", { id: from, index: i + 1 });', 'run("tab.move", { id: from, index: space.tabs.findIndex(tab => tab.id === c.id) + 1 });'),
             (
                 'openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })',
@@ -151,7 +151,7 @@ CLONES = [
                     '          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))\n'
                     '          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()',
                     '          .when(!tree, el => el.child(this.worktreeTree?.chevron(t, w) ?? div().w(12)))\n'
-                    '          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))\n'
+                    '          .when(Boolean(tree), el => el.pl(22).child(svg("assets/icons/git-branch.svg").size(13).flex_none().text_color(t.dim)))\n'
                     '          .when(!tree && Boolean(spaceTile(t, spaceIcon(w.id))), el => el.child(spaceTile(t, spaceIcon(w.id), 18)))\n'
                     '          .when(!tree && !spaceTile(t, spaceIcon(w.id)) && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))\n'
                     '          .when(!tree && !spaceTile(t, spaceIcon(w.id)) && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()',
@@ -397,7 +397,7 @@ CLONES = [
             (
                 '"Open worktree\\u2026", () => openWorktreeMenu(space?.id, panes().find(p => p.focused)?.cwd), "", Boolean(space)));',
                 '"Open worktree\\u2026", () => openWorktreeMenu(space?.id, panes().find(p => p.focused)?.cwd), "", Boolean(space)))\n'
-                '      .child(this.row("agent-settings", svg("mods/bitbucket-pr/icons/gear.svg").size(14), "Agent settings\\u2026", () => openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "agents" } })));',
+                '      .child(this.row("agent-settings", svg("assets/icons/settings.svg").size(14), "Agent settings\\u2026", () => openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "agents" } })));',
             ),
         ]},
         "renames": renames("new-menu", "my-new-menu"),
@@ -440,13 +440,13 @@ CLONES = [
              '    const on = stacked(p.tab);\n'
              '    return div().id(`ph-s-${p.pane}`).p(3).rounded(4).text_color(on ? t.foreground : t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))\n'
              '      .tooltip(on ? "Panes side by side" : "One pane at a time").on_click((_e, cx) => { cx.stop_propagation(); toggleStack(p.tab); })\n'
-             '      .child(svg(`mods/panels/${on ? "split" : "stack"}.svg`).size(14));\n'
+             '      .child(svg(`assets/icons/${on ? "columns-2" : "layers"}.svg`).size(14));\n'
              '  }\n\n'
              '  button(t, id, icon, command, args) {'),
             ('        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));',
              '        .when(Boolean((shared(PANE_MODS) ?? {})[pane]), x => x.child(div().id(`ph-f-${pane}`).p(3).rounded(4).text_color(t.dim)\n'
              '          .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Float as a window")\n'
-             '          .on_click((_e, cx) => { cx.stop_propagation(); floatPane(pane); }).child(svg("mods/panels/float.svg").size(14))))\n'
+             '          .on_click((_e, cx) => { cx.stop_propagation(); floatPane(pane); }).child(svg("assets/icons/picture-in-picture-2.svg").size(14))))\n'
              '        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));'),
             ('        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))',
              '        .when(!inStack, x => x.child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })))'),

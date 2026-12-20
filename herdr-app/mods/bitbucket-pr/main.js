@@ -15,8 +15,10 @@ import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
 import { sideShown } from "./lib/panels/panels.js";
 import { checkoutOf, inside } from "./lib/worktrees/worktrees-git.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
+import { icon as kitIcon } from "./lib/ui/icons.js";
 
-const icon = (name) => `mods/bitbucket-pr/icons/${name}.svg`;
+const icon = (name) => legacyIcon("bitbucket-pr/icons", name);
 const INTERVALS = [30, 60, 120, 300];
 // Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
 const KEY = {
@@ -701,7 +703,7 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     if (pr.drafts) {
       rows.push(h_flex().id("pr-drafts").mt(6).px(10).py(7).gap(8).items_center().rounded(7).cursor_pointer().bg(`${t.ansi3}17`).text_color(t.ansi3)
         .hover((s) => s.bg(`${t.ansi3}29`)).on_click(() => openReview(pr, null))
-        .child(`✎ ${pr.drafts} pending in your review`).child(div().flex_1()).child(div().text_color(t.muted).child("Continue →")));
+        .child(kitIcon("pencil", { size: 12 })).child(`${pr.drafts} pending in your review`).child(div().flex_1()).child(div().text_color(t.muted).child("Continue →")));
     }
     return this.section(t, "Threads", open.length ? `${open.length} unresolved` : null, rows);
   }
@@ -772,7 +774,7 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
         .child("user:API token, stored in Keychain. Shows why a build failed. Saved with Check & save."));
     content.push(label("Task fields"), ...this.task.settingsRows(t));
     content.push(this.section(t, "Refresh", null, [this.row(t, "pr-interval", div(), "Poll every", null,
-      h_flex().gap(4).text_color(t.foreground).child(`${interval} s`).child(div().text_color(t.muted).child("⌄")),
+      h_flex().gap(4).text_color(t.foreground).child(`${interval} s`).child(kitIcon("chevron-down", { size: 12, color: t.muted })),
       (_e, cx) => { saveConfig({ interval: INTERVALS[(INTERVALS.indexOf(interval) + 1) % INTERVALS.length] }); cx.notify(); })]));
     if (this.hasToken) {
       content.push(h_flex().mt(18).child(this.button("pr-disconnect", "Disconnect", (_e, cx) => this.disconnect(cx), { danger: true, grow: true })));

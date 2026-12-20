@@ -85,7 +85,7 @@ export default class Worktrees extends View {
     ];
     return v_flex().size_full().p(18).gap(12)
       .child(v_flex().gap(4).child(div().text_size(14).font_semibold().child("Remove worktree"))
-        .child(h_flex().gap(6).items_center().child(svg("mods/workspace-chrome/git-branch.svg").size(13).text_color(t.dim))
+        .child(h_flex().gap(6).items_center().child(svg("assets/icons/git-branch.svg").size(13).text_color(t.dim))
           .child(div().font_family(settings().font ?? "JetBrains Mono").text_size(12).child(p.branch)))
         .child(k.text("meta", p.path, 11)))
       .child(v_flex().gap(6).children(facts))

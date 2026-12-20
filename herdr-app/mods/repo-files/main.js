@@ -6,8 +6,9 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, setting
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { iconButton } from "./lib/ui/controls.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
 
-const icon = (name) => `mods/repo-files/icons/${name}.svg`;
+const icon = (name) => legacyIcon("repo-files/icons", name);
 const OPTIONS = "repo-files.options";
 const options = () => ({ hidden: true, changed: false, collapseAt: 0, ...(shared(OPTIONS) ?? {}) });
 const setOption = (patch) => setShared(OPTIONS, { ...options(), ...patch });

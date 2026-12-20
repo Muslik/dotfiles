@@ -3,13 +3,14 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { history } from "./plannotator.js";
 import { mono } from "./lib/ui/widgets.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
 
 // Decided: what you answered in Plannotator, from its archive (~/.plannotator/feedback), under the Inbox. Plannotator
 // never prunes it, so this shows the last week, one row per document with its rounds (ten rounds of one plan are one
 // row), folded to a line until opened. "Older" reads the whole archive. A round opens the decision: the feedback the
 // agent got and the document it was about.
 
-const WEEK = 7 * 86400000, FRESH = 60000, ICONS = "mods/agent-history/icons";
+const WEEK = 7 * 86400000, FRESH = 60000;
 const WORD = { approved: "Approved", "approved-with-notes": "Approved", lgtm: "Approved", denied: "Changes", feedback: "Feedback", annotated: "Feedback", dismissed: "Closed" };
 const SURFACE = { plan: "plan", review: "diff", "annotate-last": "msg", "annotate-folder": "folder", "annotate-bundle": "files" };
 
@@ -84,7 +85,7 @@ export class Decided {
         else if (open) this.expanded.delete(g.key); else this.expanded.add(g.key);
         cx.notify();
       })
-      .child(svg(`${ICONS}/${open ? "chevron-down" : "chevron"}.svg`).size(12).flex_none().text_color(n > 1 ? t.dim : "#00000000"))
+      .child(svg(legacyIcon("agent-history/icons", open ? "chevron-down" : "chevron")).size(12).flex_none().text_color(n > 1 ? t.dim : "#00000000"))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().truncate().text_size(13).text_color(t.foreground).child(g.title))
         .child(div().truncate().font_family(mono()).text_size(11).text_color(t.dim).child(meta)))
@@ -105,7 +106,7 @@ export class Decided {
     if (!this.groups) return [];
     const head = h_flex().id("dc-head").flex_shrink_0().mx(6).mt(12).px(10).py(5).gap(8).items_center().rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.folded = !this.folded; localStorage.setItem("decided.folded", String(this.folded)); cx.notify(); })
-      .child(svg(`${ICONS}/${this.folded ? "chevron" : "chevron-down"}.svg`).size(12).flex_none().text_color(t.dim))
+      .child(svg(legacyIcon("agent-history/icons", this.folded ? "chevron" : "chevron-down")).size(12).flex_none().text_color(t.dim))
       .child(div().flex_1().text_size(12).font_medium().text_color(t.muted).child(`Decided · ${plural(this.groups.length, "document")}${this.older ? "" : " this week"}`));
     if (this.folded) return [head];
     const older = div().id("dc-older").flex_shrink_0().mx(6).px(10).py(5).cursor_pointer().text_size(12).text_color(t.dim)
@@ -123,7 +124,7 @@ export class Decided {
     return v_flex().id("decided").size_full().min_h(0)
       .child(h_flex().flex_none().px(8).py(8).gap(6).items_center().border_b(1).border_color(t.border)
         .child(h_flex().id("dc-back").w(30).h(30).justify_center().items_center().rounded(7).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => { this.open = null; cx.notify(); }).child(svg(`${ICONS}/back.svg`).size(16)))
+          .on_click((_e, cx) => { this.open = null; cx.notify(); }).child(svg(legacyIcon("agent-history/icons", "back")).size(16)))
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(d.title))
         .child(this.pill(t, d)))
       .child(h_flex().flex_none().px(12).py(6).gap(4).items_center().border_b(1).border_color(t.border)

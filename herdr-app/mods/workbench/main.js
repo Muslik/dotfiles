@@ -14,9 +14,9 @@ import { loadKeys, clearRecording } from "./keys-view.js";
 // What panels.js and keymap.js read in every mod.
 const publish = (b) => setShared("workbench.config", { panels: b.panels ?? [], prefix: b.prefix ?? null, keys: b.keys ?? {}, commands: b.commands ?? [] });
 
-const SECTIONS = [["worktrees", "Worktrees", "mods/workspace-chrome/git-branch.svg"], ["agents", "Agents", "mods/bitbucket-pr/icons/agent.svg"],
-  ["spaces", "Spaces", "mods/workspace-chrome/layers.svg"], ["panels", "Panels", "mods/workspace-chrome/panel-right.svg"], ["keys", "Keys", "mods/workbench/keyboard.svg"],
-  ["usage", "Usage", "mods/workspace-chrome/clock.svg"]];
+const SECTIONS = [["worktrees", "Worktrees", "assets/icons/git-branch.svg"], ["agents", "Agents", "assets/icons/bot.svg"],
+  ["spaces", "Spaces", "assets/icons/layers.svg"], ["panels", "Panels", "assets/icons/panel-right.svg"], ["keys", "Keys", "assets/icons/keyboard.svg"],
+  ["usage", "Usage", "assets/icons/clock.svg"]];
 const USAGE_AGENTS = [["claude", "Claude", "icons/claude.svg"], ["codex", "Codex", "icons/codex.svg"]];
 
 function left(ms) {
@@ -358,7 +358,7 @@ export default withKit("workbench", class Workbench extends View {
       .child(div().id("workbench-open").size(20).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Workbench settings")
         .on_click(() => toggleSettings())
-        .child(svg("mods/workspace-chrome/settings.svg").size(13)));
+        .child(svg("assets/icons/settings.svg").size(13)));
   }
 
   usageDetail(t, close) {

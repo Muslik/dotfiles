@@ -305,7 +305,7 @@ export class KeysView {
           .child(this.cap(t, "wk-prefix", this.prefix, this.recording?.kind === "prefix", (_e, cx) => cx.spawn((cx) => this.record({ kind: "prefix" }, cx))))))
       .child(h_flex().gap(8).items_center().child(seg)
         .child(h_flex().flex_1().min_w(0).h(30).px(9).gap(7).items_center().rounded(7).border_1().border_color(t.input)
-          .child(svg("mods/workspace-chrome/search.svg").size(12).flex_none().text_color(t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(12).text_color(t.foreground))))
+          .child(svg("assets/icons/search.svg").size(12).flex_none().text_color(t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(12).text_color(t.foreground))))
       .child(this.conflictBar(t, k))
       .when(Boolean(this.note), (el) => el.child(div().text_size(12).text_color(t.ansi3).whitespace_normal().child(this.note)))
       .children(boxes);

@@ -1,5 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { legacyIcon } from "./legacy-icons.js";
 
 // The visual language every screen of this mod uses (PR panel, PR window, task board), in Herdr's own
 // terms. Rules:
@@ -9,7 +10,7 @@ import { h_flex } from "gpui-base";
 //  4. Actions in place: row/card icons on hover, the rest in a "⋯" popover (Herdr's menu look) or the selected pane.
 //  5. Spacing 4/8/12/16; text 11 (meta) / 12.5 (body) / 15 (object title).
 
-export const icon = (name) => `mods/bitbucket-pr/icons/${name}.svg`;
+export const icon = (name) => legacyIcon("bitbucket-pr/icons", name);
 
 // The control last pressed, so a menu it opens hangs from it rather than from wherever the pointer is.
 let anchor = null;

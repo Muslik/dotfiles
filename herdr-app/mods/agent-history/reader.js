@@ -8,6 +8,7 @@ import { mono } from "./lib/ui/widgets.js";
 import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
 import { anchor } from "./lib/ui/popover.js";
 import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
+import { legacyIcon } from "./lib/ui/legacy-icons.js";
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
 // pictures, the annotation toolbar, notes on what you select (popups in note.js), and the decision button that changes
@@ -16,7 +17,7 @@ import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 // "inbox.drafts" (both places see them) until sent; the toolbar's modes are shared "reader.modes". A plan's earlier
 // version shows as changes. The browser does the rest.
 
-const MODES = "reader.modes", ANSWERS = "inbox.answers", EDITS = "inbox.edits", VIEW = "reader.view", ICONS = "mods/agent-history/icons", PROSE = "Geist";
+const MODES = "reader.modes", ANSWERS = "inbox.answers", EDITS = "inbox.edits", VIEW = "reader.view", PROSE = "Geist";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -351,10 +352,10 @@ export class Reader {
     return stop(h_flex().id("rd-decide").flex_none().h(30).rounded(7).overflow_hidden().bg(good ? t.done : t.accent).text_color(t.accent_foreground).text_size(13).font_semibold()
       .when(busy, (el) => el.opacity(0.6))
       .child(h_flex().id("rd-decide-main").h_full().px(12).gap(6).items_center().when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.send(action, cx)))
-        .child(svg(`${ICONS}/${good ? "check" : "send"}.svg`).size(14)).child(busy ? "Sending…" : label))
+        .child(svg(legacyIcon("agent-history/icons", good ? "check" : "send")).size(14)).child(busy ? "Sending…" : label))
       .child(h_flex().id("rd-decide-more").h_full().px(7).items_center().border_l(1).border_color(tint(t.background, "40")).when(!busy, (el) => anchor(stop(el.cursor_pointer().hover((s) => s.opacity(0.88))), "rd-decide")
         .on_click((_e, cx) => { cx.stop_propagation(); openNote({ review: this.item.id, items }, "decide", { key: "rd-decide" }); }))
-        .child(svg(`${ICONS}/chevron-down.svg`).size(14))));
+        .child(svg(legacyIcon("agent-history/icons", "chevron-down")).size(14))));
   }
 
   // ---- drawing
@@ -379,7 +380,7 @@ export class Reader {
       .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
       .hover((s) => s.bg(active ? t.selected : t.hover).text_color(t.foreground))
       .tooltip(tip).on_click(onClick)
-      .child(svg(`${ICONS}/${icon}.svg`).size(16).flex_none())
+      .child(svg(legacyIcon("agent-history/icons", icon)).size(16).flex_none())
       .when(Boolean(text), (el) => el.child(text)));
   }
 
@@ -476,7 +477,7 @@ export class Reader {
             cx.notify();
           }))
           .child(div().mt(3).size(15).flex_none().rounded(multi ? 4 : 8).border_1().border_color(on ? t.accent : t.input).when(on, (x) => x.bg(t.accent))
-            .when(on, (x) => x.child(svg(`${ICONS}/check.svg`).size(13).text_color(t.accent_foreground))))
+            .when(on, (x) => x.child(svg(legacyIcon("agent-history/icons", "check")).size(13).text_color(t.accent_foreground))))
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(h_flex().gap(8).items_center().child(div().text_size(14).whitespace_normal().child(c.label))
               .when(c.recommended, (x) => x.child(div().h(18).px(6).flex().items_center().rounded(5).bg(tint(t.done, "26")).text_size(11).text_color(t.done).child("recommended")))
@@ -546,7 +547,7 @@ export class Reader {
       .when(n.type !== "GLOBAL_COMMENT", (el) => el.child(div().text_size(12.5).text_color(t.dim).child(`“${short(n.originalText, 120)}”`)))
       .when(Boolean(n.text), (el) => el.child(div().whitespace_normal().child(n.text)))
       .when(Boolean(n.images?.length), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(t.dim)
-        .child(svg(`${ICONS}/image.svg`).size(12)).child(n.images.map((x) => x.name).join(", "))));
+        .child(svg(legacyIcon("agent-history/icons", "image")).size(12)).child(n.images.map((x) => x.name).join(", "))));
   }
 
   // The person's edit as Plannotator shows it: where, +added / −removed, Diff, and what happens with it.
@@ -582,7 +583,7 @@ export class Reader {
       .when(this.attached.length > 0, (el) => el.child(v_flex().mx(10).p(10).gap(6).rounded(9).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
         .child(div().text_size(12).font_semibold().text_color(t.muted).child("Images"))
         .children(this.attached.map((a, i) => h_flex().id(`rd-att-${i}`).gap(6).items_center()
-          .child(svg(`${ICONS}/image.svg`).size(13).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(a.name))
+          .child(svg(legacyIcon("agent-history/icons", "image")).size(13).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(a.name))
           .child(this.iconButton(t, `rd-att-x-${i}`, "close", "Remove", (_e, cx) => { this.attached = this.attached.filter((_, j) => j !== i); cx.notify(); }))))));
   }
 
@@ -603,10 +604,10 @@ export class Reader {
             : q.error ? div().p(8).rounded(8).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1 ?? t.blocked).child(q.error)
             : TextView.markdown(`rd-ans-${q.id}`, q.answer ?? "").selectable(true))))
         : v_flex().flex_1().pt(48).px(20).gap(6).items_center().text_size(13).text_color(t.dim)
-          .child(svg(`${ICONS}/sparkles.svg`).size(18).text_color(t.muted))
+          .child(svg(legacyIcon("agent-history/icons", "sparkles")).size(18).text_color(t.muted))
           .child(div().whitespace_normal().text_center().child("Select text and click Ask AI in its comment, or ask a general question below.")))
       .child(v_flex().flex_none().pt(6).gap(6).border_t(1).border_color(t.border)
-        .child(h_flex().px(12).gap(6).items_center().text_size(12).text_color(t.dim).child(svg(`${ICONS}/comment.svg`).size(12)).child(this.label ?? "AI"))
+        .child(h_flex().px(12).gap(6).items_center().text_size(12).text_color(t.dim).child(svg(legacyIcon("agent-history/icons", "comment")).size(12)).child(this.label ?? "AI"))
         .child(field));
   }
 
@@ -628,7 +629,7 @@ export class Reader {
     const tab = (id, icon, text, count) => h_flex().id(`rd-tab-${id}`).h(28).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13)
       .when(this.side === id, (el) => el.bg(t.selected).text_color(t.foreground)).when(this.side !== id, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => { this.side = id; cx.notify(); })
-      .when(Boolean(icon), (el) => el.child(svg(`${ICONS}/${icon}.svg`).size(14))).child(text)
+      .when(Boolean(icon), (el) => el.child(svg(legacyIcon("agent-history/icons", icon)).size(14))).child(text)
       .when(count > 0, (el) => el.child(div().h(17).px(6).flex().items_center().rounded(9).bg(t.raised).text_size(11).text_color(t.muted).child(String(count))));
     return v_flex().id("rd-side").size_full().min_h(0).bg(t.background)
       .child(h_flex().flex_none().px(10).py(8).gap(4).items_center().border_b(1).border_color(t.border)
@@ -687,7 +688,7 @@ export class Reader {
           .when(Boolean(this.onBack), (x) => x.child(this.iconButton(t, "rd-hide", "minimize", "Hide the window: the review keeps waiting", (_e, cx) => this.onBack(cx))))
           .child(h_flex().id("rd-close").h(30).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer")
-            .on_click((_e, cx) => this.close(cx)).child(svg(`${ICONS}/close.svg`).size(14)).child("Close"))
+            .on_click((_e, cx) => this.close(cx)).child(svg(legacyIcon("agent-history/icons", "close")).size(14)).child("Close"))
           .child(this.decision(t)))
         .when(ready && !this.view.focus, (el) => el.child(this.sideButtons(t)))
         .when(!this.wide && ready, (el) => el.child(this.iconButton(t, "rd-expand", "expand", "Open in a window", () => this.expand())))

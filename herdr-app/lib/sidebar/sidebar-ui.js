@@ -71,8 +71,8 @@ export function contextSections(store, t, collapsed, rows, draw) {
           .text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(`New space in ${c.label}`)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); setShared("contexts.create", { context: id, at: Date.now() }); run("space.new"); })
-          .child(svg("mods/workspace-chrome/plus.svg").size(12))))
-        .child(svg(`mods/workspace-chrome/chevron-${isFolded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
+          .child(svg("assets/icons/plus.svg").size(12))))
+        .child(svg(`assets/icons/chevron-${isFolded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
     const first = isFolded ? -1 : mine.findIndex((r) => r.w.active);
     if (first >= 0) store.activeAt = out.length + 1 + first;
     out.push(head);

@@ -32,11 +32,11 @@ export function gitBar(review, g, t) {
   const act = off ? { main: null, quiet: null } : barAction({ staged: n, ahead, behind });
   const name = g.view ? g.view.name : s ? s.branch ?? (g.op?.head ? `${g.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`) : "…";
   const count = (arrow, k, tone, tip) => h_flex().id(`wr-${arrow}`).gap(2).flex_none().items_center().text_size(12).font_semibold().text_color(tone).tooltip(tip)
-    .child(svg(`mods/bitbucket-pr/icons/arrow-${arrow}.svg`).size(12)).child(String(k));
+    .child(svg(`assets/icons/arrow-${arrow}.svg`).size(12)).child(String(k));
   const outlined = (id, label, arrow, tone, onClick) => h_flex().id(id).h(28).px(11).gap(5).flex_none().items_center().rounded(7).text_size(12).font_medium()
     .border_1().border_color(`${tone}99`).bg(`${tone}14`).text_color(tone).cursor_pointer().hover((x) => x.bg(`${tone}26`))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
-    .child(svg(`mods/bitbucket-pr/icons/arrow-${arrow}.svg`).size(12)).child(label);
+    .child(svg(`assets/icons/arrow-${arrow}.svg`).size(12)).child(label);
   const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
   return h_flex().id("wr-git-bar").h(40).px(10).gap(10).flex_none().w_full().items_center().bg(t.chrome).border_t(1).border_color(t.border)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())

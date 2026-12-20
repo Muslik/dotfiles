@@ -2,6 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { settings, theme } from "herdr";
 import { highlightLines, tokenColor } from "../ui/highlight.js";
+import { legacyIcon } from "../ui/legacy-icons.js";
 
 // The review window without its data source: file tree, diff rows with bat highlighting, the "+" gutter,
 // scroll areas and buttons. A source subclasses DiffReview and supplies:
@@ -15,7 +16,7 @@ import { highlightLines, tokenColor } from "../ui/highlight.js";
 // Copied into mods/wt-review by workbench/sync.py.
 
 export const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
-export const icon = (name) => `mods/bitbucket-pr/icons/${name}.svg`;
+export const icon = (name) => legacyIcon("bitbucket-pr/icons", name);
 export const initials = (name) => name.split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 export const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 

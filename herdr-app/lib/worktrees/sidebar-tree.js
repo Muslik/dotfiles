@@ -12,8 +12,8 @@ import { gitAt } from "../panels/panels.js";
 // agents in each, then worktrees with no terminal, then "Add worktree". Git is asked on a timer, never
 // in render. Copied into my-sheet-side as worktrees-tree.js by workbench/sync.py.
 
-const BRANCH_ICON = "mods/workspace-chrome/git-branch.svg";
-const MORE_ICON = "mods/bitbucket-pr/icons/more.svg";
+const BRANCH_ICON = "assets/icons/git-branch.svg";
+const MORE_ICON = "assets/icons/ellipsis.svg";
 const INFO_TTL = 20_000, LIST_TTL = 30_000;
 
 // An agent's status, left of its icon: a turning ring while working,
@@ -21,7 +21,7 @@ const INFO_TTL = 20_000, LIST_TTL = 30_000;
 function statusMark(t, status) {
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "blocked") return h_flex().h(16).px(4).flex_none().items_center().rounded(4).bg(t.blocked + "26").text_color(t.blocked).text_size(10).font_semibold().child("!");
-  if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(11).text_color(t.working).spin(900));
+  if (status === "working") return slot.child(svg("assets/icons/loader-circle.svg").size(11).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
   if (status === "idle") return slot.child(div().size(5).rounded_full().bg(t.input));
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
@@ -124,7 +124,7 @@ export class WorktreeTree {
         else next[space.id] = true;
         setShared("worktrees.folded", next);
       })
-      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11));
+      .child(svg(`assets/icons/chevron-${folded ? "right" : "down"}.svg`).size(11));
   }
 
   // The space's repository (main checkout): from its agents, else from any of its terminals.
@@ -258,7 +258,7 @@ export class WorktreeTree {
         .when(many, (el) => el.child(h_flex().id(`${id}-agents`).h(22).pl(4).gap(6).items_center().text_size(11.5).text_color(t.dim)
           .on_click((_e, cx) => { cx.stop_propagation(); const k = `agents:${g.root}`; if (this.expanded.has(k)) this.expanded.delete(k); else this.expanded.add(k); cx.notify(); })
           .child(div().flex_1().child(`${g.agents.length} agents`))
-          .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11))))
+          .child(svg(`assets/icons/chevron-${open ? "down" : "right"}.svg`).size(11))))
         .when(open, (el) => el.children(g.agents.map(agentRow))));
     }
     // Agents outside any git checkout (a space on a plain folder): right under the space.
@@ -268,7 +268,7 @@ export class WorktreeTree {
       out.push(h_flex().id(`wt-more-${space.id}`).h(22).mt(2).mb(4).ml(20).pl(8).pr(6).gap(7).items_center().rounded(7).flex_none().cursor_pointer()
         .text_size(10.5).text_color(t.dim).hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { if (showIdle) this.expanded.delete(space.id); else this.expanded.add(space.id); cx.notify(); })
-        .child(div().w(13).flex_none().flex().justify_center().child(svg(`mods/workspace-chrome/chevron-${showIdle ? "down" : "right"}.svg`).size(10)))
+        .child(div().w(13).flex_none().flex().justify_center().child(svg(`assets/icons/chevron-${showIdle ? "down" : "right"}.svg`).size(10)))
         .child(div().flex_none().child(showIdle ? "Hide the rest" : `${idle.length} more`))
         .child(div().flex_1().h(1).bg(t.border)));
       const all = this.expanded.has(`all:${space.id}`), shown = all ? idle : idle.slice(0, 8);

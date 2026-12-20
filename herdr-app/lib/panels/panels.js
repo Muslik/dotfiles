@@ -6,10 +6,10 @@ import { run, panes, agents, spaces, openOverlay, notify, shared, setShared, exe
 // its own column of the layout (block), shown on every tab until closed; side-keeper.js leaves it alone.
 
 export const PANELS = [
-  { id: "files", name: "Files", icon: "mods/files/file.svg", block: "files" },
-  { id: "changes", name: "Changes", icon: "mods/workspace-chrome/git-compare.svg", pane: true },
-  { id: "tasks", name: "Tasks", icon: "mods/bitbucket-pr/icons/list.svg", block: "side-tasks" },
-  { id: "pr", name: "Task", icon: "mods/bitbucket-pr/icons/task.svg", block: "pr" },
+  { id: "files", name: "Files", icon: "assets/icons/file.svg", block: "files" },
+  { id: "changes", name: "Changes", icon: "assets/icons/git-compare.svg", pane: true },
+  { id: "tasks", name: "Tasks", icon: "assets/icons/list.svg", block: "side-tasks" },
+  { id: "pr", name: "Task", icon: "assets/icons/clipboard-check.svg", block: "pr" },
 ];
 
 // What the Workbench saved, published by its headless copy: { panels, prefix, keys, commands }.

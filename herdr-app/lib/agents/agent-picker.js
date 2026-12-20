@@ -97,8 +97,8 @@ export class AgentPicker {
     const a = this.agent(), flags = a && AGENT_FLAGS[a.key], prefs = a ? agentPrefs(this.bench, a.key) : null;
     if (this.agentsOnly && !this.agents.length) return div().text_size(12).text_color(t.dim).child(this.reviewer ? "Neither Claude nor Codex is installed" : "No agent is installed");
     const items = [
-      ...(this.agentsOnly ? [] : [{ id: "terminal", label: "Terminal", icon: svg("mods/bitbucket-pr/icons/right.svg").size(14).text_color(t.muted) }]),
-      ...(this.allowCommand ? [{ id: "command", label: "Command…", icon: svg("mods/bitbucket-pr/icons/diff.svg").size(14).text_color(t.muted) }] : []),
+      ...(this.agentsOnly ? [] : [{ id: "terminal", label: "Terminal", icon: svg("assets/icons/chevron-right.svg").size(14).text_color(t.muted) }]),
+      ...(this.allowCommand ? [{ id: "command", label: "Command…", icon: svg("assets/icons/file-diff.svg").size(14).text_color(t.muted) }] : []),
       ...this.agents.map((x) => ({ id: x.key, label: x.name, icon: programIcon(x, 15, t), hint: x.key === this.bench.defaultAgent ? "default" : undefined })),
     ];
     return v_flex().gap(10)
