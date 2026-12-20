@@ -1,4 +1,5 @@
-import { exec, shared, appHome, panes, terminals } from "herdr";
+import { exec, appHome, panes, terminals } from "herdr";
+import { shared } from "./lib/config/state.js";
 import * as fs from "fs/promises";
 import { inside } from "./lib/worktrees/worktrees-git.js";
 

@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
-import { props, shared, setShared, settings, run, spaces, agents, checking, appHome, closeOverlay, nextCommand } from "herdr";
+import { props, settings, run, spaces, agents, checking, appHome, closeOverlay, nextCommand } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { readToken, loadChanges, loadDiff, loadThreads, setResolved, countsAsOpen, downloadRaw,
   loadReview, pendingComments, createComment, editComment, deleteComment, loadPrState, mySlug, finishReview, discardReview, setStatus } from "./bitbucket.js";
 import { DiffReview, fileTree, highlightDiff, plain, IMAGE } from "./lib/review/review-core.js";

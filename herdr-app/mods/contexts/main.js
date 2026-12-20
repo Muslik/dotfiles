@@ -4,7 +4,8 @@ import { withKit } from "./lib/ui/popover.js";
 import { TEXT, colors } from "./lib/ui/tokens.js";
 import { button, field } from "./lib/ui/controls.js";
 import { menuState, menuView } from "./lib/ui/menu.js";
-import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, shared, setShared, props, closeOverlay, openOverlay, checking, window } from "herdr";
+import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, props, closeOverlay, openOverlay, checking, window } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { services } from "./lib/config/workbench.js";
 
 // Work / Personal for every space, published for the sidebar and for any mod:

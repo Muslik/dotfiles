@@ -1,4 +1,5 @@
-import { exec, run, spaces, panes, notify, openOverlay, readTextFile, appHome, setShared } from "herdr";
+import { exec, run, spaces, panes, notify, openOverlay, readTextFile, appHome } from "herdr";
+import { setShared } from "../config/state.js";
 import { keyOf } from "./worktrees-git.js";
 import { methodOf, fill } from "../config/workbench-config.js";
 import { gitAt } from "../panels/panels.js";

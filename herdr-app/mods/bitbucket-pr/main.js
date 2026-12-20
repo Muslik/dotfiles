@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { spaces, panes, focused, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec } from "herdr";
+import { spaces, panes, focused, window, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./bitbucket.js";
 import { buildNews, fixMessage, duration } from "./builds.js";
 import { failureOf, saveJenkinsToken } from "./jenkins.js";

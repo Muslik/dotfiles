@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
-import { exec, shared, setShared, props, closeOverlay, home, pickFiles } from "herdr";
+import { exec, props, closeOverlay, home, pickFiles } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { togglePopover } from "./lib/ui/popover.js";
 import * as fs from "fs/promises";
 import { addQuestion } from "./ai.js";

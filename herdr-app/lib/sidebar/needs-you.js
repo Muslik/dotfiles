@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { shared, setShared, run, focused, spaces, agents, settings } from "herdr";
+import { run, focused, spaces, agents, settings } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { openReview, REVIEW_PANES } from "../panels/panels.js";
 import { tint } from "../ui/tokens.js";
 

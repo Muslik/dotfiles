@@ -1,4 +1,5 @@
-import { shared, setShared, openOverlay, panes, spaces, run } from "herdr";
+import { openOverlay, panes, spaces, run } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { openMenu } from "../ui/menu.js";
 import { kitItems } from "./actions.js";
 import { appOf } from "../agents/providers.js";

@@ -2,7 +2,8 @@
 // menu's context items and the agents list's "by context" grouping. Reads what the contexts mod publishes.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, shared, setShared, closeOverlay, openOverlay, props, run } from "herdr";
+import { agents, closeOverlay, openOverlay, props, run } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { contextMenu } from "../ui/menu.js";
 
 const DEFAULTS = {

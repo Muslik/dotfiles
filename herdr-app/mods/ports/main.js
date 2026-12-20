@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
+import { props, spaces, panes, terminals, home, run, exec, closeOverlay, window, checking } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { Scanner, address, url } from "./scan.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
 import { HEIGHT, RADIUS, TEXT, mono as monoFont, colors } from "./lib/ui/tokens.js";

@@ -3,7 +3,7 @@ import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
 import { DiffReview, fileTree, hash, IMAGE } from "./lib/review/review-core.js";
 import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
-import { readJson, updateJson } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
 import { gateFor, answer } from "./plannotator.js";

@@ -1,4 +1,4 @@
-import { shared, setShared } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 
 // Ask AI, as Plannotator's AI tab does it: questions about a review (about a selection or the whole document) go to the
 // review server's AI (its default, "Ask this session", is the agent that wrote the document). The thread of one review

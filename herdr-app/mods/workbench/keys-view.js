@@ -3,7 +3,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { keys as liveKeys } from "herdr";
 import { HEIGHT, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { button, field, iconButton, segments } from "./lib/ui/controls.js";
-import { readJson, updateJson, writeJson } from "./lib/config/workbench-config.js";
+import { readJson, updateJson, writeJson } from "./lib/config/store.js";
 import { PANELS, panelList } from "./lib/panels/panels.js";
 import { DEFAULT_PREFIX, DIGITS, actions, chord, norm, prefix, pretty } from "./lib/panels/keymap.js";
 

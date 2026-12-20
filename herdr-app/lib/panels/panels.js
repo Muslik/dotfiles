@@ -1,4 +1,5 @@
-import { run, panes, agents, spaces, openOverlay, notify, shared, setShared, exec, layout } from "herdr";
+import { run, panes, agents, spaces, openOverlay, notify, exec, layout } from "herdr";
+import { setShared, shared } from "../config/state.js";
 
 // My panels: the tabs of the one sidebar at the right, in the order and with the names chosen in Workbench > Panels.
 // Everything that opens or names one goes through here. Copied by workbench/sync.py into the mods that import it.

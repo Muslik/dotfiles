@@ -1,4 +1,5 @@
-import { spaces, run, shared, setShared, nextCommand, window } from "herdr";
+import { spaces, run, nextCommand, window } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { tabFolder, tabPlaces } from "./worktrees-entry.js";
 
 // The tab row as one worktree's tabs. Copied by workbench/sync.py into my-sheet-tabs, whose commands
@@ -35,7 +36,11 @@ export function watchTabs(cx) {
   let before = null;
   cx.timer.every(200, () => {
     if (!window()) return;
-    const all = spaces(), homes = {}, shown = {}, last = { ...(shared("worktrees.last") ?? {}) };
+    const all = spaces(), last = { ...(shared("worktrees.last") ?? {}) };
+    /** @type {Record<string, string>} tab → its checkout */
+    const homes = {};
+    /** @type {Record<string, string>} space → the checkout it shows */
+    const shown = {};
     for (const space of all) {
       const places = tabPlaces(space);
       if (!places) continue;
@@ -50,7 +55,9 @@ export function watchTabs(cx) {
     }
     if (homes[active]) last[homes[active]] = active;
     for (const [path, id] of Object.entries(last)) if (!(id in homes)) delete last[path];
-    for (const [key, value] of [["worktrees.homes", homes], ["worktrees.shown", shown], ["worktrees.last", last]]) if (!same(shared(key), value)) setShared(key, value);
+    if (!same(shared("worktrees.homes"), homes)) setShared("worktrees.homes", homes);
+    if (!same(shared("worktrees.shown"), shown)) setShared("worktrees.shown", shown);
+    if (!same(shared("worktrees.last"), last)) setShared("worktrees.last", last);
     before = space && homes[active] ? { space: space.id, path: homes[active], active, tabs: space.tabs.filter((tb) => homes[tb.id] === homes[active]).map((tb) => tb.id) } : null;
   });
 }

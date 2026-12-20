@@ -1,9 +1,10 @@
-import { shared, setShared, panes, notify } from "herdr";
+import { panes, notify } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { readLoopToken, loopClient } from "./loop.js";
 import { rootsOf, threadView, loopNews, preview } from "./loop-data.js";
 import { classify } from "./links.js";
 import { keyOf } from "./lib/worktrees/worktrees-git.js";
-import { readJson, updateJson } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
 
 // The Loop threads of my work tasks, kept fresh by the headless copy also while the window is away:
 // shared(LOOP_KEY) = { [task]: { threads: [view + url, where, from, names], unread, at } }, and a toast per new reply.

@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { setShared, shared, window, exec, notify } from "herdr";
+import { window, exec, notify } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { LOOP_LINKS } from "./loop-watch.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { menuHeight, menuState, menuView } from "./lib/ui/menu.js";
@@ -10,7 +11,7 @@ import { button, checkbox, field, iconButton, row, tag } from "./lib/ui/controls
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
-import { readJson, updateJson } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
 import { jira, readJiraToken } from "./lib/jira/jira.js";
 import { flagsOf, parseWhy } from "./lib/jira/task-data.js";
 import { openSide } from "./lib/panels/panels.js";

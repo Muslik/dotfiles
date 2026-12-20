@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, appHome, exec, home, notify, readTextFile, run, shared, setShared, window, checking } from "herdr";
+import { agents, appHome, exec, home, notify, readTextFile, run, window, checking } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { icon } from "../ui/icons.js";
 import { tint } from "../ui/tokens.js";
 

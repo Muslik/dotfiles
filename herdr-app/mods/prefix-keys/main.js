@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, spaces, panes, focused, nextCommand, setShared, shared } from "herdr";
+import { run, props, closeOverlay, openOverlay, spaces, panes, focused, nextCommand } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { button } from "./lib/ui/controls.js";
 

@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { shared, setShared } from "herdr";
+import { setShared, shared } from "../config/state.js";
 
 // A space's mark: a monochrome icon (or the person's emoji) on a tile, with a fore and a back color.
 // Stored in shared("space.icons") = { <space id>: { icon?, emoji?, fg, bg } }. Colors are theme names

@@ -1,5 +1,6 @@
 import { View, div } from "gpui-kit";
-import { props, checking, shared, closeOverlay, run, focused, panes } from "herdr";
+import { props, checking, closeOverlay, run, focused, panes } from "herdr";
+import { shared } from "./lib/config/state.js";
 import { reviewPane } from "./lib/panels/panels.js";
 import { HistoryPanel } from "./history.js";
 import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS } from "./inbox.js";

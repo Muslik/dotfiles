@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, settings } from "herdr";
+import { agents, panes, spaces, terminals, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, settings } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { DRAFTS } from "./note.js";

@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
 import { knownAgents } from "herdr";
-import { readJson } from "../config/workbench-config.js";
+import { readJson } from "../config/store.js";
 import { EFFORTS, PERMISSIONS, prefsOf, providerOf } from "./providers.js";
 import { field, segments, select } from "../ui/controls.js";
 import { programIcon } from "../ui/icons.js";

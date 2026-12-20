@@ -1,5 +1,6 @@
 import { View, div } from "gpui-kit";
-import { run, props, closeOverlay, keys, terminals, spaces, panes, agents, exec, shared, setShared, notify, checking } from "herdr";
+import { run, props, closeOverlay, keys, terminals, spaces, panes, agents, exec, notify, checking } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { moveMenu, moveTabMenu, tabPlaces } from "./lib/worktrees/worktrees-entry.js";
 import { config } from "./lib/panels/panels.js";
 import { runCommand } from "./lib/panels/keymap.js";

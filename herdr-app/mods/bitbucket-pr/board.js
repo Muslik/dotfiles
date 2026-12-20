@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
-import { notify, shared, setShared, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
+import { notify, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { activeSpace, config, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
 import { openDialog } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
@@ -9,7 +10,8 @@ import { icon } from "./lib/ui/icons.js";
 import { button, count, empty, fact, failure, field, iconButton, loading, row, section, segments, tabs, tag } from "./lib/ui/controls.js";
 
 /** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
-import { methodOf, fill, readJson, updateJson } from "./lib/config/workbench-config.js";
+import { methodOf, fill } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
 import { prefsOf, providerOf } from "./lib/agents/providers.js";
 import { worktreesOf } from "./lib/worktrees/worktrees-git.js";
 import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";

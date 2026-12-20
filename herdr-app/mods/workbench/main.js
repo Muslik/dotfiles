@@ -1,13 +1,14 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, shared, window } from "herdr";
+import { props, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, window } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./lib/ui/space-icons.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
 import { HEIGHT, ICON, RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, failure, field, iconButton, loading, row, segments, tabs, tag } from "./lib/ui/controls.js";
 import { readJson, updateJson } from "./lib/config/store.js";
-import { migrateAndPublish, publish } from "./lib/config/workbench.js";
+import { migrateAndPublish, publish, pruneShared } from "./lib/config/workbench.js";
 import { methodsOf, defaultMethodId, normalized, METHOD_FIELDS, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
 import { EFFORTS, PERMISSIONS, PROVIDERS, prefsOf, providerOf } from "./lib/agents/providers.js";
 
@@ -277,7 +278,7 @@ export default withKit("workbench", class Workbench extends View {
   initWatch(cx) {
     this.watching = true;
     if (checking()) return;
-    cx.spawn(async () => migrateAndPublish().catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })));
+    cx.spawn(async () => migrateAndPublish().then(pruneShared).catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })));
     const sync = `${appHome()}/tools/sync.py`;
     cx.spawn(async () => {
       const check = await exec("python3", [sync, "--check"]).catch(() => null);

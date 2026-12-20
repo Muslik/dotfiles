@@ -1,7 +1,9 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, shared, spaces, panes, exec, closeOverlay, openOverlay } from "herdr";
-import { readJson, updateJson, methodsOf, methodOf, defaultMethodId, nameError } from "./lib/config/workbench-config.js";
+import { props, spaces, panes, exec, closeOverlay, openOverlay } from "herdr";
+import { shared } from "./lib/config/state.js";
+import { methodsOf, methodOf, defaultMethodId, nameError } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
 import { jira, readJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
 import { RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";

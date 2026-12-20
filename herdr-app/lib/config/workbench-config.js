@@ -1,4 +1,4 @@
-import { readTextFile, writeTextFile, appHome } from "herdr";
+
 
 // Workbench settings in the app home, shared by the workbench, worktrees and bitbucket-pr mods and
 // ~/.claude/hooks/worktree-create.py. sync.py copies this file next to the mods that import it.
@@ -29,40 +29,8 @@ export const METHOD_FIELDS = [
   ["dir", "Folder for {dir}", "~/.worktrees"],
 ];
 
-const file = (name) => `${appHome()}/${name}`;
+// readJson / writeJson / updateJson live in ./store.js.
 
-// A JSON file and the text it was read from (writeTextFile replaces only what it read).
-export async function readJson(name) {
-  const text = await readTextFile(file(name)).catch(() => null);
-  try {
-    return { data: text ? JSON.parse(text) : {}, text };
-  } catch {
-    return { data: {}, text, broken: true };
-  }
-}
-
-export async function writeJson(name, data, text) {
-  const next = JSON.stringify(data, null, 2) + "\n";
-  await writeTextFile(file(name), next, text ?? null);
-  return next;
-}
-
-// Read, change, write; retried once when another writer got there first.
-export async function updateJson(name, change) {
-  for (let attempt = 0; ; attempt++) {
-    const { data, text, broken } = await readJson(name);
-    if (broken) throw new Error(`${name} is not valid JSON`);
-    const next = change(JSON.parse(JSON.stringify(data))) ?? data;
-    try {
-      await writeJson(name, next, text);
-      return next;
-    } catch (e) {
-      if (attempt) throw e;
-    }
-  }
-}
-
-// Methods: the built-in git one, then the person's own. An old { tool } (one custom method) becomes "wt".
 export function methodsOf(saved) {
   const own = [...(saved?.methods ?? [])];
   if (!own.length && saved?.tool) own.push({ id: "wt", name: "wt", ...saved.tool });

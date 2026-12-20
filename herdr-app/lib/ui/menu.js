@@ -2,7 +2,7 @@
 // Menus: a popover (popover.js) holding rows. One look and one behaviour for every menu in every mod.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { setShared } from "herdr";
+import { setShared } from "../config/state.js";
 import { HEIGHT, ICON, MENU, RADIUS, TEXT, colors, tint } from "./tokens.js";
 import { icon } from "./icons.js";
 import { togglePopover } from "./popover.js";

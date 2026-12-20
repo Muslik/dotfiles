@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
-import { props, settings, shared, setShared, panes, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
+import { props, settings, panes, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { DiffReview, fileTree, highlightDiff, plain } from "../review/review-core.js";
 import * as git from "./git.js";
 import { Job } from "./run.js";

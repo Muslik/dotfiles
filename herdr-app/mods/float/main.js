@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, shared, closeOverlay, checking } from "herdr";
+import { props, closeOverlay, checking } from "herdr";
+import { shared } from "./lib/config/state.js";
 import { TEXT, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { iconButton } from "./lib/ui/controls.js";

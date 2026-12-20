@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { shared } from "herdr";
+import { shared } from "../config/state.js";
 import { longList } from "./widgets.js";
 import { button, empty, loading, section } from "../ui/controls.js";
 import { tint } from "../ui/tokens.js";

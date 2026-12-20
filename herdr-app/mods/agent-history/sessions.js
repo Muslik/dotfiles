@@ -1,5 +1,6 @@
 import { exec, appHome, knownAgents, spaces, panes, run, notify } from "herdr";
-import { readJson, updateJson, shellLine } from "./lib/config/workbench-config.js";
+import { shellLine } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
 import { PROVIDERS, prefsOf, providerOf, send } from "./lib/agents/providers.js";
 import { locate, tabPlaces } from "./lib/worktrees/worktrees-entry.js";
 import { activeSpace } from "./lib/panels/panels.js";

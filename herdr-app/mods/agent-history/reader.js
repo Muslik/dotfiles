@@ -1,6 +1,7 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, EditorState, Editor } from "gpui-base";
-import { exec, notify, shared, setShared, openOverlay, settings, appHome, writeTextFile } from "herdr";
+import { exec, notify, openOverlay, settings, appHome, writeTextFile } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
@@ -240,7 +241,6 @@ export class Reader {
 
   // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
   select(sel, b, cx) {
-    if (sel?.range && !sel.position) exec("sh", ["-c", 'printf "%s\\n" "$1" >> "$2"', "sh", JSON.stringify({ at: Date.now(), text: sel?.text?.slice(0, 40), range: sel?.range ?? null, position: sel?.position ?? null, pointer: this.pointer ?? null }), `${appHome()}/data/plans/selection.log`]).catch(() => null);
     if (!sel?.range || !sel.text.trim()) return;
     const range = { start: b.start + sel.range.start, end: b.start + sel.range.end }, line = (o) => this.doc.text.slice(0, o).split("\n").length;
     const [l0, l1] = [line(range.start), line(range.end)], where = [this.item.target, l0 === l1 ? `line ${l0}` : `lines ${l0}-${l1}`].filter(Boolean).join(", ");

@@ -1,5 +1,6 @@
 import { View, div } from "gpui-kit";
-import { nextCommand, checking, exec, focused, notify, run, setShared, shared, spaces, window } from "herdr";
+import { nextCommand, checking, exec, focused, notify, run, spaces, window } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { PANELS, PANE_MODS, FLOATS, activeSpace, claimPanes, floatPane, gitSource, keepStacks, noteTerminal, openById, placeOf, toggleStack } from "./lib/panels/panels.js";
 
 // Headless, always in the layout: takes the panels' commands (panels.git, panels.agents, …) from keys and the palette,

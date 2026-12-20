@@ -2,7 +2,8 @@
 // file dates and a search over every file. As a pane (props.file) it is a read-only viewer of one file.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, settings, window, props, run, shared, setShared, checking, home } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, settings, window, props, run, checking, home } from "herdr";
+import { setShared, shared } from "./lib/config/state.js";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { empty, field, iconButton, loading } from "./lib/ui/controls.js";

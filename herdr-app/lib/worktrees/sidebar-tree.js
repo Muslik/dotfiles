@@ -1,6 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { panes, agents, shared, setShared, run, window, settings } from "herdr";
+import { panes, agents, run, window, settings } from "herdr";
+import { setShared, shared } from "../config/state.js";
 import { rememberAnchor } from "../ui/popover.js";
 import { contextMenu, openMenu as kitMenu } from "../ui/menu.js";
 import { kitItems } from "./actions.js";
