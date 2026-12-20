@@ -1,0 +1,19 @@
+[open]
+rules = [
+	{ mime = "text/*", use = "edit" },
+	{ mime = "video/*", use = "play" },
+	{ url = "*.json", use = "edit" },
+	{ url = "*.html", use = [ "open", "edit" ] },
+]
+
+[opener]
+edit = [
+	{ run = 'nvim %s', block = true, for = "unix" },
+	{ run = 'code %s', block = true, for = "unix" },
+]
+play = [
+	{ run = 'mpv %s', orphan = true, for = "unix" },
+]
+open = [
+	{ run = 'open %s', desc = "Open", for = "macos" },
+]
