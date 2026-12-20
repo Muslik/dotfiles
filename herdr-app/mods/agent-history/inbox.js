@@ -1,12 +1,14 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, closeOverlay } from "herdr";
+import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, settings, theme } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
 import { programIcon, segments, mono } from "./lib/ui/widgets.js";
 import { openReview, openSide, waiting } from "./lib/panels/panels.js";
+import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
+import { HistoryPanel } from "./history.js";
 
 // Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
 // or done. A review Herdr can read opens by itself: the Agents panel shows on its Inbox with the review open. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
@@ -77,22 +79,24 @@ export function listen(cx) {
   });
 }
 
-// Past sessions (and the full Inbox) in a popover at the pointer: a click beside it closes it, and so does a second
-// click on History (that click first closes the popover as a click beside it, so one closed just now stays closed).
-let historyOpen = null, historyClosedAt = 0;
+// Past sessions (and the full Inbox) in a popover beside the sidebar's History row, its bottom at the row's; a second
+// click on History closes it. The row is another mod's: it leaves its bounds in shared "agent-history.historyAt".
+const HISTORY_HEIGHT = 560;
 export function openHistory() {
-  if (historyOpen) { closeOverlay(historyOpen); historyClosed(); return; }
-  if (Date.now() - historyClosedAt < 400) return;
-  setShared(SEGMENT, "sessions");
-  // Right of the sidebar, its bottom at the History row's; without the row's place, at the pointer.
-  const row = shared("agent-history.historyAt"), height = 560;
-  const at = row ? { x: row.x + row.width + 10, y: Math.max(8, row.y + row.height - height) } : "pointer";
-  historyOpen = openOverlay({ kind: "popup", mod: "agent-history", props: { history: true, height }, width: 460, height, at });
-}
-export function historyClosed() {
-  if (!historyOpen) return;
-  historyOpen = null;
-  historyClosedAt = Date.now();
+  if (!popoverOpen("history")) setShared(SEGMENT, "sessions");
+  // The sidebar's History row saves its bounds as the press reported them (window pixels), as the kit takes them.
+  const bounds = shared("agent-history.historyAt") ?? undefined;
+  const held = {};
+  togglePopover("history", ({ state }) => div().id("history-pop").w_full().h(HISTORY_HEIGHT).child(agentsPanel(theme(), state.later, state.panel, state.inbox)), {
+    width: 460, height: HISTORY_HEIGHT, placement: "right-end", bounds,
+    setup: (cx) => {
+      const panel = new HistoryPanel(cx);
+      // Popover content gets no cx: what needs one (the Decided list's loading) runs as the panel's own task.
+      const later = { spawn: (job) => panel.act((cx) => cx.spawn(job)), notify: () => panel.act((cx) => cx.notify()) };
+      return Object.assign(held, { panel, inbox: new InboxPanel(), later });
+    },
+    onClose: () => { held.panel?.close(); held.inbox?.close(); },
+  });
 }
 export const inboxWatched = () => inLayout("inbox-watch");
 

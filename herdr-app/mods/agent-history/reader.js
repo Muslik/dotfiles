@@ -6,6 +6,7 @@ import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { mono } from "./lib/ui/widgets.js";
 import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
+import { anchor } from "./lib/ui/popover.js";
 import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
@@ -244,7 +245,7 @@ export class Reader {
     const ask = { review: this.item.id, text: sel.text, src: this.doc.text.slice(range.start, range.end), range, port: this.item.port, mode: this.item.mode, target: this.item.target ?? null, source: where };
     const { mode } = this.modes;
     if (mode === "redline") { addNote(ask.review, { type: "DELETION", originalText: ask.text, source: ask.src, start: ask.range.start, end: ask.range.end }); cx.notify(); return; }
-    openNote(ask, sel.position ?? this.pointer ?? { x: 200, y: 200 }, mode);
+    openNote(ask, mode, sel.position ? { point: sel.position } : { at: this.pointer });
   }
 
   send(decision, cx) {
@@ -294,7 +295,7 @@ export class Reader {
   close(cx) {
     if (this.item.mode === "plan" || !this.doc || this.closed) return this.onBack?.(cx);
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
-    if (n) return openNote({ review: this.item.id, items: [{ icon: "close", text: `Close, discard ${n} unsent`, sub: "The agent is told the review was closed", action: "dismiss", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 400 }, "decide");
+    if (n) return openNote({ review: this.item.id, items: [{ icon: "close", text: `Close, discard ${n} unsent`, sub: "The agent is told the review was closed", action: "dismiss", color: "ansi1" }] }, "decide", { at: this.pointer });
     this.dismiss(cx);
   }
 
@@ -319,7 +320,7 @@ export class Reader {
     if (c?.review !== id || c.at <= this.born || done.has(c.at)) return;
     done.add(c.at);
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
-    if (c.action === "approve-discard") return openNote({ review: id, items: [{ icon: "check", text: `Discard ${n} and approve`, sub: "The annotations are not sent", action: "approve-discard-yes", color: "ansi1" }] }, this.pointer ?? { x: 400, y: 60 }, "decide");
+    if (c.action === "approve-discard") return openNote({ review: id, items: [{ icon: "check", text: `Discard ${n} and approve`, sub: "The annotations are not sent", action: "approve-discard-yes", color: "ansi1" }] }, "decide", { at: this.pointer });
     if (c.action === "dismiss") return this.dismiss(cx);
     this.send({ send: "changes", "approve-discard-yes": "approve-discard" }[c.action] ?? c.action, cx);
   }
@@ -332,8 +333,6 @@ export class Reader {
 
   // Room for the tabs beside the document: the window, or a panel at least 760 px wide.
   get split() { return this.wide || (this.full ?? 0) >= 760; }
-
-  at(e) { const z = settings().zoom || 1; return { x: e.position.x / z, y: e.position.y / z }; }
 
   // The decision button: Approve ▾ with nothing to say, Send Feedback ▾ once there are notes; its menu as Plannotator's.
   decision(t) {
@@ -353,8 +352,8 @@ export class Reader {
       .when(busy, (el) => el.opacity(0.6))
       .child(h_flex().id("rd-decide-main").h_full().px(12).gap(6).items_center().when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.send(action, cx)))
         .child(svg(`${ICONS}/${good ? "check" : "send"}.svg`).size(14)).child(busy ? "Sending…" : label))
-      .child(h_flex().id("rd-decide-more").h_full().px(7).items_center().border_l(1).border_color(tint(t.background, "40")).when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); const p = this.at(e); openNote({ review: this.item.id, items }, { x: Math.max(8, p.x - 320), y: p.y + 16 }, "decide"); }))
+      .child(h_flex().id("rd-decide-more").h_full().px(7).items_center().border_l(1).border_color(tint(t.background, "40")).when(!busy, (el) => anchor(stop(el.cursor_pointer().hover((s) => s.opacity(0.88))), "rd-decide")
+        .on_click((_e, cx) => { cx.stop_propagation(); openNote({ review: this.item.id, items }, "decide", { key: "rd-decide" }); }))
         .child(svg(`${ICONS}/chevron-down.svg`).size(14))));
   }
 
@@ -393,7 +392,7 @@ export class Reader {
     const { input, mode } = this.modes, words = this.docWidth >= 380, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
     const pick = (id, icon, tip, key, value, word) => this.iconButton(t, id, icon, tip, () => this.setMode(key, value), { active: this.modes[key] === value, text: words && this.modes[key] === value ? word : null });
     return h_flex().id("rd-tools").flex_none().px(this.wide ? 20 : 12).py(8).gap(8).items_center().overflow_hidden()
-      .on_mouse_down("left", (e) => { this.pointer = this.at(e); })
+      .on_mouse_down("left", (e) => { this.pointer = e.position; })
       .child(group()
         .child(pick("rd-in-select", "select", "Select text", "input", "select", "Select"))
         .child(pick("rd-in-pin", "pinpoint", "Pinpoint: click a whole block", "input", "pinpoint", "Pinpoint")))
@@ -406,8 +405,8 @@ export class Reader {
       .child(div().flex_1())
       .when(Boolean(this.questions?.length) && this.docWidth >= 480, (el) => el.child(this.progress(t)))
       .child(h_flex().flex_none().gap(2)
-        .child(this.iconButton(t, "rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "attach"), { active: this.attached.length > 0 }))
-        .child(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, this.pointer ?? { x: 400, y: 160 }, "global")))
+        .child(anchor(this.iconButton(t, "rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, "attach", { key: "rd-images" }), { active: this.attached.length > 0 }), "rd-images"))
+        .child(anchor(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, "global", { key: "rd-global" })), "rd-global"))
         .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy())));
   }
 
@@ -676,7 +675,7 @@ export class Reader {
 
   head(t, ready) {
     const it = this.item;
-    return v_flex().id("rd-head").flex_none().border_b(1).border_color(t.border).on_mouse_down("left", (e) => { this.pointer = this.at(e); })
+    return v_flex().id("rd-head").flex_none().border_b(1).border_color(t.border).on_mouse_down("left", (e) => { this.pointer = e.position; })
       .child(h_flex().px(8).py(8).gap(6).items_center()
         .when(Boolean(this.onBack) && !this.wide && !this.pane, (el) => el.child(this.iconButton(t, "rd-back", "back", "Back to the Inbox", (_e, cx) => this.onBack(cx))))
         .child(div().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))

@@ -1,4 +1,4 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { openOverlay, closeOverlay, props, home } from "herdr";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
@@ -6,34 +6,11 @@ import { segments } from "./lib/ui/widgets.js";
 import { NAMES, folderOf, handoffPrompt, rename, start } from "./sessions.js";
 import { button } from "./history.js";
 
-// What the panel opens over itself: the menus, Rename and Hand off. They act through the panel (owner.act), since their
+// What the panel opens over itself: Rename and Hand off. They act through the panel (owner.act), since their
 // own tasks end when they close.
 export const owners = new Map();
 
-const OWN = new Set(["trash", "copy", "folder-open", "play", "to-agent"]);
-const picture = (name) => (OWN.has(name) ? `mods/agent-history/icons/${name}.svg` : `mods/workspace-chrome/${name}.svg`);
-
-export function openMenu(owner, items) {
-  owner.items = items;
-  owner.armed = null;
-  openOverlay({ mod: "agent-history", kind: "popup", width: 270, height: 14 + items.reduce((h, it) => h + 28 + (it.separated ? 9 : 0), 0), at: "pointer", props: { view: "menu", owner: owner.id } });
-}
-
 export const openDialog = (owner, view, session) => openOverlay({ mod: "agent-history", kind: "dialog", width: view === "handoff" ? 560 : 420, height: view === "handoff" ? 620 : 170, props: { view, owner: owner.id, session } });
-
-export function menuView(t, p, owner) {
-  return v_flex().w_full().p(6).bg(t.popover).text_size(12.5).children((owner?.items ?? []).map((it, n) => v_flex()
-    .when(Boolean(it.separated), (el) => el.child(div().mx(8).my(4).h(1).bg(t.border)))
-    .child(h_flex().id(`am-${n}`).h(28).px(8).gap(10).items_center().rounded(6).text_color(it.disabled ? t.dim : it.danger || owner.armed === n ? t.ansi1 : t.foreground)
-      .when(!it.disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
-        if (it.twice && owner.armed !== n) { owner.armed = n; return cx.notify(); }
-        closeOverlay(p.overlay);
-        owner.act(it.run);
-      }))
-      .child(it.agent ? owner.mark(t, it.agent, 14) : it.icon ? svg(picture(it.icon)).size(14).flex_none().text_color(it.danger ? t.ansi1 : it.disabled ? t.dim : t.muted) : div().w(14).flex_none())
-      .child(div().flex_1().min_w(0).truncate().child(owner.armed === n ? it.twice : it.label))
-      .when(Boolean(it.hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(it.hint))))));
-}
 
 const frame = (t, title, sub) => v_flex().size_full().p(18).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5)
   .child(v_flex().gap(4).child(div().text_size(14).font_semibold().child(title)).when(Boolean(sub), (el) => el.child(div().whitespace_normal().text_size(12).text_color(t.muted).child(sub))));

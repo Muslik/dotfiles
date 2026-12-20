@@ -3,7 +3,9 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui
 import { settings, agents, run, notify, window, checking, nextCommand, exec, home } from "herdr";
 import { NAMES, agentFor, archive, canFork, goTo, keyOf, loadDetail, loadSessions, openLog, paneOf, readable, remove, resume, resumeArgv, searchAll, toTrash } from "./sessions.js";
 import { shellLine } from "./lib/config/workbench-config.js";
-import { openMenu, openDialog, owners } from "./dialogs.js";
+import { openDialog, owners } from "./dialogs.js";
+import { openMenu, contextMenu } from "./lib/ui/menu.js";
+import { anchor } from "./lib/ui/popover.js";
 import { locate } from "./lib/worktrees/worktrees-entry.js";
 import { gitSource, panelShown, takeFocus } from "./lib/panels/panels.js";
 import { inboxWatched, showInbox } from "./inbox.js";
@@ -185,19 +187,24 @@ export class HistoryPanel {
     }, cx);
   }
 
-  menu(s) {
+  // Menu items run as the panel's own task (act): the menu's popup goes before they finish.
+  items(list) {
+    return list.map(({ run, ...it }) => ({ ...it, onSelect: () => this.act(run) }));
+  }
+
+  menuItems(s) {
     const here = Boolean(paneOf(s)), live = Boolean(s.live), copy = (text) => (cx) => cx.write_to_clipboard(text);
-    openMenu(this, [
+    return this.items([
       here ? { label: "Go to its tab", icon: "terminal", run: () => goTo(s) } : { label: "Resume", icon: "play", disabled: live, hint: live ? "running elsewhere" : "", run: (cx) => this.resume(s, {}, cx) },
       { label: "Resume in a new tab", icon: "plus", disabled: live, run: (cx) => this.resume(s, { newTab: true }, cx) },
       { label: "Fork as a new session", icon: "git-branch", disabled: !canFork(s), run: (cx) => this.resume(s, { fork: true, newTab: true }, cx) },
-      { label: "Hand off to another agent…", icon: "to-agent", disabled: !readable(s), run: () => openDialog(this, "handoff", s) },
+      { label: "Hand off to another agent…", icon: "bot", disabled: !readable(s), run: () => openDialog(this, "handoff", s) },
       { label: "Rename…", icon: "square-pen", separated: true, run: () => openDialog(this, "rename", s) },
       { label: "Copy resume command", icon: "copy", run: (cx) => cx.spawn(async (cx) => cx.write_to_clipboard(await this.command(s))) },
       { label: "Copy session ID", icon: "copy", run: copy(s.id) },
       ...(s.log ? [{ label: "Open log", icon: "file-text", run: () => openLog(s.log) }, { label: "Reveal log in Finder", icon: "folder-open", run: () => exec("open", ["-R", s.log]) }] : []),
       { label: s.archived ? "Move out of the archive" : "Archive", icon: "archive", separated: true, disabled: live, run: (cx) => this.change(() => archive(s, !s.archived), cx) },
-      { label: "Delete", icon: "trash", danger: true, disabled: live || !readable(s), twice: toTrash(s) ? "Move to the Trash?" : "Delete for good?", run: (cx) => this.change(() => remove(s), cx) },
+      { label: "Delete", icon: "trash-2", danger: true, disabled: live || !readable(s), confirm: toTrash(s) ? "Move to the Trash?" : "Delete for good?", run: (cx) => this.change(() => remove(s), cx) },
     ]);
   }
 
@@ -207,19 +214,19 @@ export class HistoryPanel {
 
   filterMenu() {
     const old = (this.listed ?? []).filter((s) => !s.live && !s.archived && s.at < Date.now() - 30 * DAY), found = new Set((this.list ?? []).map((s) => s.agent));
-    openMenu(this, [
-      ...[["project", "Group by project"], ["date", "Group by date"]].map(([by, label]) => ({ label, hint: this.by === by ? "✓" : "", run: (cx) => { this.by = by; localStorage.setItem("by", by); cx.notify(); } })),
+    openMenu("ah-filter", this.items([
+      ...[["project", "Group by project"], ["date", "Group by date"]].map(([by, label]) => ({ label, checked: this.by === by, run: (cx) => { this.by = by; localStorage.setItem("by", by); cx.notify(); } })),
       { label: "Fold all", icon: "chevron-right", run: (cx) => { for (const key of this.groups ?? []) this.folded.add(key); this.keepFolded(); cx.notify(); } },
       { label: "Unfold all", icon: "chevron-down", run: (cx) => { this.folded.clear(); this.keepFolded(); cx.notify(); } },
-      ...[[null, "All"], ...Object.entries(NAMES).filter(([k]) => found.has(k))].map(([key, label], i) => ({ label, agent: key, separated: i === 0, hint: `${this.agent === key ? "✓  " : ""}${(this.list ?? []).filter((s) => !key || s.agent === key).length}`, run: (cx) => { this.agent = key; cx.notify(); } })),
-      { label: "Archive older than 30 days", icon: "archive", separated: true, disabled: !old.length || this.archived, hint: old.length ? String(old.length) : "", twice: `Archive ${plural(old.length, "session")}?`,
+      ...[[null, "All"], ...Object.entries(NAMES).filter(([k]) => found.has(k))].map(([key, label], i) => ({ label, separated: i === 0, checked: this.agent === key, hint: String((this.list ?? []).filter((s) => !key || s.agent === key).length), run: (cx) => { this.agent = key; cx.notify(); } })),
+      { label: "Archive older than 30 days", icon: "archive", separated: true, disabled: !old.length || this.archived, hint: old.length ? String(old.length) : "", confirm: `Archive ${plural(old.length, "session")}?`,
         run: (cx) => this.change(async (cx) => {
           let skipped = 0;
           for (const [i, s] of old.entries()) { this.progress = `Archiving ${i + 1} of ${old.length}…`; if (i % 5 === 0) cx.notify(); try { await archive(s, true); } catch { skipped++; } }
           this.progress = null;
           if (skipped) notify({ title: `${plural(skipped, "session")} left as they are`, body: "They may be open in a running agent.", level: "info", timeout: 5000 });
         }, cx) },
-    ]);
+    ]), { width: 270 });
   }
 
   // ---- drawing
@@ -276,14 +283,14 @@ export class HistoryPanel {
     return v_flex().id(`as-${key}`).w_full().border_b(1).border_color(t.border).when(open, (el) => el.bg(t.surface))
       .on_hover((h, cx) => { this.hover = h ? key : this.hover === key ? null : this.hover; cx.notify(); })
       .child(v_flex().id(`as-h-${key}`).when(!open, (el) => el.h(ROW - 1).hover((x) => x.bg(t.surface))).px(14).py(10).gap(4).cursor_pointer()
-        .on_click((_e, cx) => { this.handle.focus(); this.toggle(s, cx); }).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(s); })
+        .on_click((_e, cx) => { this.handle.focus(); this.toggle(s, cx); }).on_mouse_down("right", (e, cx) => { cx.stop_propagation(); contextMenu(`as-ctx-${key}`, e, this.menuItems(s), { width: 270 }); })
         .child(h_flex().h(22).gap(6).items_center()
           .when(Boolean(status), (el) => el.child(div().id(`as-dot-${key}`).size(7).flex_none().rounded(4).bg(status === "idle" ? t.ansi2 : t[status] ?? t.ansi2).tooltip(`${status === "idle" ? "Open" : status[0].toUpperCase() + status.slice(1)}${paneOf(s) ? "" : " · in another app"}`)))
           .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(s.title))
           .when((hover || open) && !s.live, (el) => el.child(small("as-r", own("play"), "Resume", (cx) => this.resume(s, {}, cx))))
           .when((hover || open) && readable(s), (el) => el.child(small("as-f", own("to-agent"), "Hand off to another agent", () => openDialog(this, "handoff", s))))
           .child(svg(glyph(open ? "chevron-down" : "chevron-right")).size(13).flex_none().text_color(t.dim))
-          .child(small("as-m", "mods/bitbucket-pr/icons/more.svg", "More", () => this.menu(s))))
+          .child(anchor(small("as-m", "mods/bitbucket-pr/icons/more.svg", "More", () => openMenu(`as-m-${key}`, this.menuItems(s), { width: 270 })), `as-m-${key}`)))
         .when(!open, (el) => el.child(h_flex().h(34).items_start().text_size(12).text_color(t.muted)
           .child(this.clamp(s.text ? `${s.who === "you" ? "You" : "Agent"}: ${tidy(s.text)}` : "No messages", 2, 34))))
         .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim).child(this.mark(t, s.agent)).child(div().flex_1().min_w(0).truncate().child(this.meta(s))))
@@ -374,7 +381,7 @@ export class HistoryPanel {
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(this.list ? `${(this.listed ?? []).length} of ${this.list.length} sessions` : ""))
           .child(h_flex().id("ah-arch").h(26).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(12).text_color(this.archived ? t.accent : t.muted).hover((x) => x.bg(t.hover)).tooltip(this.archived ? "Back to the others" : "Show the archive")
             .on_click((_e, cx) => { this.archived = !this.archived; this.shownFor = null; cx.notify(); }).child(svg(glyph("archive")).size(13)).child(this.archived ? "Archive" : String(c.archived)))
-          .child(icon("ah-filter", own("filter"), this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu()).when(Boolean(this.agent), (el) => el.text_color(t.accent)))
+          .child(anchor(icon("ah-filter", own("filter"), this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu()), "ah-filter").when(Boolean(this.agent), (el) => el.text_color(t.accent)))
           .child(icon("ah-refresh", "mods/bitbucket-pr/icons/refresh.svg", "Look again", (cx) => this.load(cx))))
         .child(h_flex().p(2).gap(2).rounded(8).bg(`${t.foreground}08`).children([["worktree", "Worktree"], ["project", "Project"], ["all", "All"]].map(([v, label]) =>
           div().id(`ah-scope-${v}`).flex_1().h(26).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(12).when(this.scope === v, (el) => el.bg(t.selected).text_color(t.foreground).font_medium()).when(this.scope !== v, (el) => el.text_color(t.muted).hover((x) => x.text_color(t.foreground)))

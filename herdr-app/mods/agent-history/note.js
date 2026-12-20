@@ -1,18 +1,19 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
-import { exec, shared, setShared, props, closeOverlay, openOverlay, home, pickFiles } from "herdr";
+import { exec, shared, setShared, props, closeOverlay, home, pickFiles, theme } from "herdr";
+import { togglePopover } from "./lib/ui/popover.js";
 import * as fs from "fs/promises";
 import { addQuestion } from "./ai.js";
 import { attachment } from "./images.js";
 
-// The popups of the review reader, as in Plannotator. The reader puts what they are about in shared "reader.ask" and
-// opens one there. Comment: a field, Ask AI (sends the field as a question to the AI tab) and Save. Markup: Plannotator's
+// The popups of the review reader, as in Plannotator: kit popovers, at a point (a selection's end, a press) or hanging
+// from the reader's control that opened them. Comment: a field, Ask AI (sends the field as a question to the AI tab) and Save. Markup: Plannotator's
 // icon bar first (Copy | Delete, Comment, Label, 👍 Looks good | Close). Label: Plannotator's quick labels. Global: the same field for the whole
 // document, then Add (or the decision it was opened for). Decide: the decision button's menu. Attach: pictures, for
 // the whole review (shared "inbox.attachments") or for the comment being written (it reopens with them). Notes are saved straight
 // into the review's drafts (shared "inbox.drafts"); what the reader must do is shared "reader.cmd".
 
-export const ASK = "reader.ask", DRAFTS = "inbox.drafts", CMD = "reader.cmd", SIDE = "reader.side";
+export const DRAFTS = "inbox.drafts", CMD = "reader.cmd", SIDE = "reader.side";
 const ICONS = "mods/agent-history/icons";
 const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const SIZE = { comment: [440, 240], global: [460, 240], markup: [264, 44], label: [300, 404], decide: [340, 0], attach: [360, 290] };
@@ -38,19 +39,23 @@ export function addNote(review, note) {
   setShared(DRAFTS, all);
 }
 
-// Open a popup at a window point: mode picks what it shows; ask says what it is about ({ review, text?, range?, … }).
-export function openNote(ask, at, mode) {
-  setShared(ASK, { ...ask, mode, at, when: Date.now() });
-  const [width, height] = SIZE[mode];
-  openOverlay({ kind: "popup", mod: "agent-history", props: { view: "note" }, at, width, height: height || 60 + 52 * (ask.items?.length ?? 1) });
+// Open a popup: mode picks what it shows; ask says what it is about ({ review, text?, range?, … }).
+// at: a point in window pixels (as events report it) · key + placement: from the control with that popover key.
+export function openNote(ask, mode, { at, point, key, placement } = {}) {
+  const [width, height] = SIZE[mode], held = {};
+  togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => state.render(theme()), {
+    width, height: height || 60 + 52 * (ask.items?.length ?? 1), at, point, placement,
+    setup: (cx) => (held.note = new NotePopup(cx, { ...ask, mode, at, point })),
+    onClose: () => held.note?.close(),
+  });
 }
 
 // Tell the reader of a review to do something: "send" | "approve" | "approve-discard", or show a side tab.
 export const command = (review, action) => setShared(CMD, { review, action, at: Date.now() });
 
 export class NotePopup {
-  constructor(cx) {
-    this.ask = shared(ASK);
+  constructor(cx, ask) {
+    this.ask = ask;
     this.labels = null;
     const m = this.ask?.mode;
     if (m === "comment" || m === "global") {
@@ -74,7 +79,7 @@ export class NotePopup {
   // Back to the comment this was opened from, with the pictures; or onto the whole review.
   attach(list) {
     const a = this.ask;
-    if (a.back) { this.done(); return openNote({ ...a, images: [...(a.images ?? []), ...list] }, a.at, a.back); }
+    if (a.back) { this.done(); return openNote({ ...a, images: [...(a.images ?? []), ...list] }, a.back, { at: a.at, point: a.point }); }
     const all = { ...(shared(ATTACHED) ?? {}) };
     all[a.review] = [...(all[a.review] ?? []), ...list.filter((x) => !(all[a.review] ?? []).some((y) => y.path === x.path))];
     setShared(ATTACHED, all);
@@ -122,7 +127,7 @@ export class NotePopup {
     this.done();
   }
 
-  switchTo(mode) { this.done(); openNote(this.ask, this.ask.at, mode); }
+  switchTo(mode) { this.done(); openNote(this.ask, mode, { at: this.ask.at, point: this.ask.point }); }
 
   item(t, id, icon, text, onClick, { sub = null, color = null } = {}) {
     return h_flex().id(id).flex_none().px(10).py(sub ? 8 : 0).when(!sub, (el) => el.h(36)).gap(8).items_start().rounded(7).cursor_pointer().text_size(13)
@@ -145,7 +150,7 @@ export class NotePopup {
     const shell = v_flex().id("note").size_full().bg(t.popover ?? t.raised).text_color(t.foreground).font_family("Geist");
     if (a.mode === "decide") return shell.p(4).gap(2).children(a.items.map((it, i) => this.item(t, `nt-d-${i}`, it.icon, it.text, () => {
       this.done();
-      if (it.note) openNote({ review: a.review, then: it.action }, a.at, "global");
+      if (it.note) openNote({ review: a.review, then: it.action }, "global", { at: a.at, point: a.point });
       else command(a.review, it.action);
     }, { sub: it.sub, color: it.color ? t[it.color] ?? it.color : null })));
     if (a.mode === "markup") {
@@ -197,7 +202,7 @@ export class NotePopup {
           .child(svg(`${ICONS}/image.svg`).size(12)).child(div().max_w(120).truncate().child(x.name))))))
       .child(h_flex().flex_none().px(10).pb(10).gap(6).items_center().justify_end()
         .child(h_flex().id("nt-pic").w(30).h(30).justify_center().items_center().rounded(7).cursor_pointer().text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => { this.done(); openNote({ ...a, draft: this.state?.value() ?? "", back: a.mode }, a.at, "attach"); })
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => { this.done(); openNote({ ...a, draft: this.state?.value() ?? "", back: a.mode }, "attach", { at: a.at, point: a.point }); })
           .child(svg(`${ICONS}/image.svg`).size(15)))
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("⌘↵"))
         .child(this.button(t, "nt-to-ai", "Ask AI", false, typed, () => this.askAI()))

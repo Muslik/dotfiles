@@ -46,7 +46,7 @@ export function historyRow(t, narrow) {
     .text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
     .tooltip("Past sessions: resume one")
     // Where the row is, so the popover opens beside it, the same spot every time (inbox.js openHistory).
-    .on_mouse_down("left", (e, cx) => { const z = settings().zoom ?? 1, b = e.bounds; if (b) setShared("agent-history.historyAt", { x: b.x / z, y: b.y / z, width: b.width / z, height: b.height / z }); })
+    .on_mouse_down("left", (e) => { if (e.bounds) setShared("agent-history.historyAt", e.bounds); })
     .on_click(() => run("agent-history.history"))
     .child(div().font_medium().child("History"))
     .child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim))];
