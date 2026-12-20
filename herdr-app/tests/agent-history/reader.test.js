@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/rd-`);
 writeFileSync(`${dir}/r.mjs`, readFileSync(new URL("../../mods/agent-history/reader.js", import.meta.url), "utf8").replace(/^import .*$/gm, ""));
 const { lineDiff } = await import(`${dir}/r.mjs`);

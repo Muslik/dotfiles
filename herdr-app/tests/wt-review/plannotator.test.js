@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { execFileSync } from "node:child_process";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { execFileSync } from "node:child_process";
 const dir = mkdtempSync(`${tmpdir()}/wtp-`);
 writeFileSync(`${dir}/p.mjs`, readFileSync(new URL("../../mods/wt-review/plannotator.js", import.meta.url), "utf8").replace(/^import .*$/gm, ""));
 const { annotations } = await import(`${dir}/p.mjs`);

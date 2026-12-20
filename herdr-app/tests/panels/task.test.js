@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/td-`); writeFileSync(`${dir}/t.mjs`, readFileSync(new URL("../../mods/bitbucket-pr/task-data.js", import.meta.url)));
 const { valueText, isLong, blockersOf, parseWhy, flagsOf, findJql } = await import(`${dir}/t.mjs`);
 test("a value of any type as text", () => {

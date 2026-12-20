@@ -7,14 +7,16 @@
   },
   "scripts": {
     "check": "node tools/check.mjs",
-    "test": "node --import ./tests/setup.mjs --test 'tests/**/*.test.js' && python3 -m unittest discover -s tests -p 'test_*.py'",
-    "lint": "eslint ."
+    "test": "vitest run && npm run test:py",
+    "lint": "eslint .",
+    "test:py": "for d in tests/agent-history tests/workbench; do python3 -m unittest discover -s $d -p 'test_*.py' || exit 1; done"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "prettier": "^3.10.3",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }

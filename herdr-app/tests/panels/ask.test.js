@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 // wt-review's agent-link.js with a herdr that does nothing: the prompt of an Ask in the Changes pane.
 const dir = mkdtempSync(`${tmpdir()}/ask-`); mkdirSync(`${dir}/node_modules/herdr`, { recursive: true });
 writeFileSync(`${dir}/node_modules/herdr/package.json`, JSON.stringify({ name: "herdr", type: "module", main: "i.js" }));

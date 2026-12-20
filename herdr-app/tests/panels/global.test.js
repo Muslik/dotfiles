@@ -1,15 +1,8 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test, vi } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 // panels.js with a herdr whose layout follows the commands at once: the sidebar stack; and the Inbox opening reviews.
-const dir = mkdtempSync(`${tmpdir()}/pg-`); mkdirSync(`${dir}/node_modules/herdr`, { recursive: true });
-writeFileSync(`${dir}/node_modules/herdr/package.json`, JSON.stringify({ name: "herdr", type: "module", main: "i.js" }));
-writeFileSync(`${dir}/node_modules/herdr/i.js`, `const H = globalThis.H; const find = (n, id) => !n ? null : n.id === id ? n : (n.children ?? []).reduce((f, c) => f ?? find(c, id), null);
-export const layout = () => H.layout, shared = (k) => H.shared[k], setShared = (k, v) => { H.shared[k] = v; }, panes = () => H.panes ?? [], agents = () => [], notify = () => {}, openOverlay = () => {}, exec = async () => ({ code: 0 });
-export const spaces = () => [{ id: "s", active: true, machine: null, tabs: [{ id: H.tab, active: true }] }];
-export const run = (name, a) => { H.ran.push([name, a]); if (name === "layout.show" || name === "layout.hide") find(H.layout, a.id).hidden = name === "layout.hide"; if (name === "layout.select") find(H.layout, a.stack).active = a.child; };`);
-writeFileSync(`${dir}/package.json`, JSON.stringify({ type: "module" }));
-writeFileSync(`${dir}/panels.js`, readFileSync(new URL("../../mods/panels/panels.js", import.meta.url)));
+vi.mock("herdr", () => import("./global-herdr.js"));
 const H = globalThis.H = {};
-const P = await import(`${dir}/panels.js`);
+const P = await import("../../mods/panels/panels.js");
 const fresh = (room = 1600) => Object.assign(H, { tab: "a", ran: [], panes: [], shared: { "panels.room": room }, layout: { id: "sheet", children: [{ id: "main" },
   { id: "panel", hidden: true, children: [{ id: "panel-body", active: "files", children: [{ id: "files" }, { id: "side-git" }] }] }] } });
 

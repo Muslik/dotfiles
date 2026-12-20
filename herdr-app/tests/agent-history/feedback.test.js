@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { execFileSync } from "node:child_process"; import { mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { execFileSync } from "node:child_process"; import { mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const script = new URL("../../mods/agent-history/feedback.ts", import.meta.url).pathname;
 const run = (input) => { const file = `${mkdtempSync(`${tmpdir()}/fb-`)}/in.json`; writeFileSync(file, JSON.stringify(input)); return JSON.parse(execFileSync("bun", [script, file], { encoding: "utf8" })); };
 

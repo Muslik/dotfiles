@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/lp-`); writeFileSync(`${dir}/l.mjs`, readFileSync(new URL("../../mods/bitbucket-pr/loop-data.js", import.meta.url)));
 const { rootsOf, threadView, loopNews, agentMessage, preview } = await import(`${dir}/l.mjs`);
 

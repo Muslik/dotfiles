@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/bd-`); writeFileSync(`${dir}/b.mjs`, readFileSync(new URL("../../mods/bitbucket-pr/builds.js", import.meta.url)));
 const { buildBase, rootStage, parseFailures, fixMessage, commitState, buildNews } = await import(`${dir}/b.mjs`);
 

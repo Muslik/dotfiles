@@ -1,3 +1,4 @@
+// Stand-ins for Herdr's modules in tests: tests/setup.mjs resolves "herdr" here.
 import { spawn, execFileSync } from "node:child_process"; import { writeFileSync } from "node:fs";
 export const W = { panes: [], agents: [], shared: {}, notes: [], overlays: [], execDelay: null, terms: new Map(), ran: [] };
 const proc = (c, a, o) => new Promise((ok, no) => { const p = spawn(c, a, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"] }); let out = "", err = ""; p.stdout.on("data", (d) => out += d); p.stderr.on("data", (d) => err += d); p.on("error", no); p.on("close", (code) => ok({ code, stdout: out, stderr: err })); if (o.term) { o.term.p = p; p.stdout.on("data", (d) => o.term.out += d); p.stderr.on("data", (d) => o.term.out += d); } });
@@ -15,8 +16,8 @@ export async function exec(c, a = [], o = {}) {
 }
 export const props = () => ({}), theme = () => ({}), settings = () => ({}), shared = (k) => W.shared[k], setShared = (k, v) => { W.shared[k] = v; }, panes = () => W.panes, agents = () => W.agents, spaces = () => [{ active: true, id: "s", machine: null, tabs: [{ id: "tab", active: true }] }];
 export const run = () => {}, notify = (n) => W.notes.push(n), window = () => ({ visible: true }), watchFolder = () => { let end; const p = new Promise((r) => end = r); p.cancel = () => end([]); return p; }, closeOverlay = () => {}, openOverlay = (o) => W.overlays.push(o), nextCommand = () => new Promise(() => {}), checking = () => false, home = () => "/home/nobody";
-
-export const keys = () => W.keys ?? [], layout = () => null, appHome = () => W.home, knownAgents = async () => W.known ?? [];
+const PANEL_TREE = { id: "root", children: [{ id: "panel", children: [{ id: "panel-body", active: "side-git" }] }] };
+export const layout = () => (W.layout === undefined ? PANEL_TREE : W.layout), keys = () => W.keys ?? [], appHome = () => W.home, knownAgents = async () => W.known ?? [];
 import { readFileSync, mkdirSync } from "node:fs"; import { dirname } from "node:path";
 const text = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
 export const readTextFile = async (p) => text(p);

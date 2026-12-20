@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/sk-`); writeFileSync(`${dir}/k.mjs`, readFileSync(new URL("../../mods/panels/side-keeper.js", import.meta.url)));
 const { SideKeeper } = await import(`${dir}/k.mjs`);
 const ALL = ["files", "agents", "git", "changes", "tasks", "pr"], BARE = ["files", "agents"];

@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/ln-`); writeFileSync(`${dir}/l.mjs`, readFileSync(new URL("../../mods/bitbucket-pr/links.js", import.meta.url)));
 const { classify, findLinks, groupLinks, linkTitle, contextMessage } = await import(`${dir}/l.mjs`);
 

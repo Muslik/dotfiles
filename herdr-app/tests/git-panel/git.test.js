@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict";
+import { test } from "vitest"; import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync as w, readFileSync as rd, existsSync, chmodSync, statSync, symlinkSync, unlinkSync, readlinkSync } from "node:fs"; import { tmpdir } from "node:os"; import { execFileSync } from "node:child_process";
 import * as g from "./src/git.js";
 function make(born = true) { const root = mkdtempSync(`${tmpdir()}/gp-`); const r = { root, on: null }; r.g = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); r.try = (...a) => { try { r.g(...a); return true; } catch { return false; } };

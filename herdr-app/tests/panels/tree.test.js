@@ -1,4 +1,4 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { readFileSync } from "node:fs";
+import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync } from "node:fs";
 // treeRows and fileTree taken out of review-core.js: the module itself needs Herdr.
 const src = readFileSync(new URL("../../mods/bitbucket-pr/review-core.js", import.meta.url), "utf8");
 const cut = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
