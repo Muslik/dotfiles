@@ -63,6 +63,8 @@ function menuView(key, state, close) {
   const t = colors();
   const page = state.pages[state.pages.length - 1];
   const nested = state.pages.length > 1;
+  // Room for icons only when some row on this page has one: then every row keeps it, so labels line up.
+  const iconColumn = page.items.some((it) => it.icon);
   const choose = (/** @type {MenuItem} */ it, /** @type {number} */ n, /** @type {any} */ cx) => {
     if (it.disabled) return;
     if (it.items) {
@@ -123,7 +125,7 @@ function menuView(key, state, close) {
           .child(/** @type {string} */ (page.title).toUpperCase()),
       ),
     )
-    .children(page.items.map((it, n) => menuRow(key, it, n, state.armed === n, choose)));
+    .children(page.items.map((it, n) => menuRow(key, it, n, state.armed === n, iconColumn, choose)));
 }
 
 /**
@@ -131,9 +133,10 @@ function menuView(key, state, close) {
  * @param {MenuItem} it
  * @param {number} n
  * @param {boolean} armed
+ * @param {boolean} iconColumn whether the page's rows keep a column for icons
  * @param {(it: MenuItem, n: number, cx: any) => void} choose
  */
-function menuRow(key, it, n, armed, choose) {
+function menuRow(key, it, n, armed, iconColumn, choose) {
   const t = colors();
   const color = it.disabled ? t.dim : it.danger || armed ? t.blocked : t.foreground;
   return v_flex()
@@ -155,7 +158,9 @@ function menuRow(key, it, n, armed, choose) {
             .when(!armed, (/** @type {any} */ c) => c.hover((/** @type {any} */ s) => s.bg(t.hover)))
             .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => choose(it, n, cx)),
         )
-        .child(it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none())
+        .when(iconColumn, (/** @type {any} */ el) =>
+          el.child(it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none()),
+        )
         .child(
           div()
             .flex_1()

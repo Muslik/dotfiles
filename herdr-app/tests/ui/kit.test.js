@@ -251,6 +251,18 @@ describe("menu", () => {
     expect(menuHeight([{ label: "more", items: sub }])).toBe(MENU.padding * 2 + MENU.title + 5 * MENU.row);
   });
 
+  test.each([
+    ["no row has an icon: no room for one", [{ label: "master" }, { label: "dev" }], 0],
+    ["one row has an icon: every row keeps the room", [{ label: "Copy", icon: "copy" }, { label: "Rename" }], 2],
+  ])("%s", (_name, items, slots) => {
+    openMenu("m", items);
+    const { drawn } = popupCopy();
+    const rows = tree(drawn).filter((node) => callsOf(node, "on_click").length);
+    const iconSlot = (rowEl) => tree(rowEl).some((node) => node.kind === "svg" || callsOf(node, "w").some(([w]) => w === 14));
+
+    expect(rows.filter(iconSlot)).toHaveLength(slots);
+  });
+
   test("a choice closes the menu, then runs", () => {
     const order = [];
     openMenu("m", [{ label: "Copy", onSelect: () => order.push("ran") }]);
