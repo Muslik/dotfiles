@@ -23,9 +23,28 @@ import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
-import { ICON, RADIUS, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT, mono, tint, tone, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
-import { button, count, empty, failure, field, iconButton, loading, pill, section, select, tabs } from "./lib/ui/controls.js";
+import {
+  avatar,
+  button,
+  callout,
+  copyButton,
+  dot,
+  empty,
+  failure,
+  field,
+  iconButton,
+  loading,
+  panelHeader,
+  pill,
+  row2,
+  section,
+  select,
+  skeleton,
+  tabs,
+  tag,
+} from "./lib/ui/controls.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
 import { gitSource, sideShown } from "./lib/panels/panels.js";
@@ -35,20 +54,20 @@ import { saveServices, services } from "./lib/config/workbench.js";
 import { gitLine } from "./lib/clients/git.js";
 const INTERVALS = [30, 60, 120, 300];
 // Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
-const KEY = {
+const KEY = /** @type {const} */ ({
   view: "bitbucket-pr.view",
   ask: "bitbucket-pr.ask",
   token: "bitbucket-pr.token-version",
   settings: "bitbucket-pr.open-settings",
   goto: "bitbucket-pr.review-goto",
   summary: (space) => `bitbucket-pr.${space}`,
-};
+});
 
 // Shared state, not per-copy storage: the poller and the panel have different props.
 // The services' settings live in workbench.json (lib/config/workbench.js); saving publishes them to every copy.
 const config = () => services();
-const jiraUrl = (key) => `${config().jira.replace(/\/+$/, "")}/browse/${key}`;
-const saveConfig = (next) => saveServices(next).catch((e) => notify({ title: "Settings not saved", body: String(e?.message ?? e), level: "error" }));
+const saveConfig = (next) =>
+  saveServices(next).catch((e) => notify({ title: "Settings not saved", body: String(/** @type {Error} */ (e)?.message ?? e), level: "error" }));
 const setIfChanged = (key, value) => {
   if (JSON.stringify(shared(key) ?? null) !== JSON.stringify(value ?? null)) setShared(key, value);
 };
@@ -75,14 +94,10 @@ function ago(ms) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-const initials = (name) =>
-  name
-    .split(/[\s.@_-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0].toUpperCase())
-    .join("");
-const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+// The kit's tone of each verdict: ok passed, bad failed, warn waits on someone.
+/** @type {Record<string, import("./lib/ui/tokens.js").Tone>} */
+const TONE = { ok: "done", bad: "blocked", warn: "working" };
+const tones = () => ({ ok: tone("done"), bad: tone("blocked"), warn: tone("working") });
 
 const REVIEW = {
   APPROVED: { label: "Approved", tone: "ok" },
@@ -95,23 +110,13 @@ const BUILD = {
   INPROGRESS: { label: "Running", tone: "warn", icon: "loader-circle" },
 };
 
-export function avatar(t, name, tone, tones, size = 22) {
-  const palette = [t.ansi6, t.ansi3, t.ansi5, t.ansi4, t.ansi2];
-  return div()
-    .size(size)
+// A reviewer: the kit's avatar with their verdict as a dot on its corner.
+const reviewer = (name, verdict) =>
+  div()
     .flex_none()
     .relative()
-    .rounded_full()
-    .flex()
-    .items_center()
-    .justify_center()
-    .bg(palette[hash(name) % palette.length])
-    .text_color(t.background)
-    .text_size(Math.round(size * 0.45))
-    .font_semibold()
-    .child(initials(name))
-    .when(Boolean(tone), (el) => el.child(div().absolute().right(-3).bottom(-3).size(11).rounded_full().border_2().border_color(t.background).bg(tones[tone])));
-}
+    .child(avatar(name, { size: "md" }))
+    .when(Boolean(verdict), (el) => el.child(dot(TONE[verdict]).absolute().right(-3).bottom(-3).border_2().border_color(colors().background)));
 
 // The review opens as a window over the workspace, one per tab (its key): minimizing closes it and
 // leaves the tab as it was; opening it again restores the file and filters it showed.
@@ -237,7 +242,7 @@ class Poller {
         else if (!loc.cwd) result = { kind: "no-folder" };
         else result = await loadPullRequest({ server, token, cwd: loc.cwd, on: loc.on, branch: loc.branch });
       } catch (e) {
-        result = { kind: "error", message: String(e?.message ?? e) };
+        result = { kind: "error", message: String(/** @type {Error} */ (e)?.message ?? e) };
       }
       if (gen !== this.gen) return;
       this.inflight = null;
@@ -280,12 +285,12 @@ export default withKit(
         return;
       }
       this.screen = "pr";
+      this.tabs = {}; // task key -> the tab shown for it
       this.settingsSeen = shared(KEY.settings);
       // Opened by the palette's settings command just now: this copy did not exist yet when it was asked.
       if (Date.now() - (this.settingsSeen ?? 0) < 3000) this.screen = "settings";
       this.note = null;
       this.saving = false;
-      this.copied = false;
       this.serverInput = InputState.new({ placeholder: DEFAULT_SERVER, value: config().server });
       this.jiraInput = InputState.new({ placeholder: DEFAULT_JIRA, value: config().jira });
       this.botInput = InputState.new({ placeholder: "Empty: not shown", value: config().reviewBot });
@@ -351,7 +356,7 @@ export default withKit(
           }
           this.note = await this.connect(server, typed);
         } catch (e) {
-          this.note = { tone: "bad", text: "Couldn’t check the token", detail: String(e?.message ?? e) };
+          this.note = { tone: "bad", text: "Couldn’t check the token", detail: String(/** @type {Error} */ (e)?.message ?? e) };
         }
         this.saving = false;
         cx.notify();
@@ -365,14 +370,14 @@ export default withKit(
       try {
         name = await whoAmI(server, token);
       } catch (e) {
-        return e?.status === 401
+        return /** @type {any} */ (e)?.status === 401
           ? { tone: "bad", text: "Bitbucket rejected the token (401)" }
-          : { tone: "bad", text: "Can’t reach Bitbucket", detail: String(e?.message ?? e) };
+          : { tone: "bad", text: "Can’t reach Bitbucket", detail: String(/** @type {Error} */ (e)?.message ?? e) };
       }
       try {
         if (typed) await saveToken(server, token);
       } catch (e) {
-        return { tone: "bad", text: "Couldn’t save the token to Keychain", detail: String(e?.message ?? e) };
+        return { tone: "bad", text: "Couldn’t save the token to Keychain", detail: String(/** @type {Error} */ (e)?.message ?? e) };
       }
       saveConfig({ server });
       this.tokenInput.set_value("");
@@ -386,7 +391,7 @@ export default withKit(
           await deleteToken(config().server);
           this.note = { tone: null, text: "Token removed from Keychain" };
         } catch (e) {
-          this.note = { tone: "bad", text: "Couldn’t remove the token", detail: String(e?.message ?? e) };
+          this.note = { tone: "bad", text: "Couldn’t remove the token", detail: String(/** @type {Error} */ (e)?.message ?? e) };
         }
         cx.notify();
       });
@@ -403,16 +408,6 @@ export default withKit(
       this.serverInput.set_value(config().server);
       this.jiraInput.set_value(config().jira);
       this.botInput.set_value(config().reviewBot);
-      cx.notify();
-    }
-
-    copy(url, cx) {
-      cx.write_to_clipboard(url);
-      this.copied = true;
-      cx.timer.after(1500, (cx) => {
-        this.copied = false;
-        cx.notify();
-      });
       cx.notify();
     }
 
@@ -434,8 +429,7 @@ export default withKit(
       this.hasToken = Boolean(this.result) && this.result.kind !== "disconnected";
       if (!checking()) this.loadCheckout(cx);
       const t = colors();
-      const tones = { ok: t.ansi2, bad: t.ansi1, warn: t.ansi3 };
-      this.ui = { t, tones };
+      this.ui = { t, tones: tones() };
       return v_flex()
         .id("bitbucket-pr")
         .size_full()
@@ -446,19 +440,8 @@ export default withKit(
         .children(this.screen === "settings" ? this.settings(t) : this.main(t));
     }
 
-    header(t, title, actions, back) {
-      return h_flex()
-        .h(32)
-        .flex_none()
-        .px(back ? 8 : 14)
-        .gap(6)
-        .items_center()
-        .text_size(TEXT.body)
-        .when(Boolean(back), (el) => el.child(iconButton("pr-back", "arrow-left", "Back", back)))
-        .when(!back, (el) => el.child(icon("clipboard-check", { color: t.muted })))
-        .child(div().font_medium().child(title))
-        .child(div().flex_1())
-        .children(actions);
+    header(title, actions, back) {
+      return panelHeader("pr-header", { title, icon: back ? iconButton("pr-back", "arrow-left", "Back", back) : "clipboard-check", actions });
     }
 
     // The checkout the panel is about: its branch, how far from the PR's target (or origin's default), changes.
@@ -530,113 +513,65 @@ export default withKit(
     // Under a failed build: where it broke, what failed, and the fix handed to the agent.
     failureBlock(t, pr) {
       const f = this.failures.get(pr.build.url),
-        bad = t.ansi1,
-        stop = (_e, cx) => cx.stop_propagation();
-      const box = v_flex()
-        .id("pr-fail")
-        .mt(8)
-        .px(10)
-        .py(8)
-        .gap(4)
-        .rounded(RADIUS.menu)
-        .bg(tint(bad, 0.09))
-        .border_1()
-        .border_color(tint(bad, 0.28))
-        .line_height("17px")
-        .on_click(stop);
-      if (!f || f.loading) return box.child(div().text_color(t.muted).child("Looking at Jenkins…"));
+        note = (title, body, action) =>
+          callout("pr-fail", { tone: "bad", title, body, action })
+            .mt(8)
+            .on_click((_e, cx) => cx.stop_propagation());
+      if (!f || f.loading) return note("Build failed", "Looking at Jenkins…");
       if (f.error)
-        return box
-          .child(
-            div()
-              .whitespace_normal()
-              .text_color(t.muted)
-              .child(String(f.error.message ?? f.error)),
-          )
-          .when(f.error.status === 401 || f.error.status === 403, (el) =>
-            el.child(
-              h_flex()
-                .mt(4)
-                .child(button("pr-jenkins", "Open settings", (_e, cx) => this.openSettings(cx), { size: "sm" })),
-            ),
-          );
-      const d = f.data;
-      if (!d) return box.child(div().text_color(t.muted).child("Jenkins shows no failed stage"));
-      const { tests, total, tail } = d.failure,
-        shown = tests.slice(0, 5);
-      return box
-        .child(
-          h_flex()
-            .gap(6)
-            .flex_wrap()
-            .child(div().font_semibold().child(`Failed in ${d.stage.name}`))
-            .child(
-              div()
-                .text_color(t.muted)
-                .child([duration(d.stage.ms), total].filter(Boolean).join(" · ")),
-            ),
-        )
-        .children(
-          shown.map((x, i) =>
-            div()
-              .id(`pr-fail-${i}`)
-              .font_family(mono())
-              .text_size(TEXT.meta)
-              .text_color(t.muted)
-              .truncate()
-              .tooltip(`${x.file} › ${x.name}`)
-              .child(`× ${x.name}`),
-          ),
-        )
-        .when(tests.length > shown.length, (el) =>
-          el.child(
-            div()
-              .text_size(TEXT.meta)
-              .text_color(t.dim)
-              .child(`+${tests.length - shown.length} more`),
-          ),
-        )
-        .when(!tests.length, (el) =>
-          el.children(tail.slice(-6).map((l) => div().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).truncate().child(l))),
-        )
-        .child(
-          h_flex()
-            .mt(6)
-            .gap(8)
-            .child(
-              button(
-                "pr-fix",
-                "Fix with agent",
-                (_e, cx) => {
-                  cx.stop_propagation();
-                  this.fix(pr, d, cx);
-                },
-                { kind: "primary" },
-              ),
-            )
-            .child(
-              button(
-                "pr-log",
-                "Log",
-                (_e, cx) => {
-                  cx.stop_propagation();
-                  cx.open_url(d.log);
-                },
-                { icon: "external-link" },
-              ),
-            )
-            .child(
-              button(
-                "pr-build",
-                "Build",
-                (_e, cx) => {
-                  cx.stop_propagation();
-                  cx.open_url(pr.build.url);
-                },
-                { icon: "external-link" },
-              ),
-            ),
+        return note(
+          "Build failed",
+          String(f.error.message ?? f.error),
+          f.error.status === 401 || f.error.status === 403 ? { label: "Open settings", onClick: (_e, cx) => this.openSettings(cx) } : undefined,
         );
+      const d = f.data;
+      if (!d) return note("Build failed", "Jenkins shows no failed stage");
+      const { tests, total, tail } = d.failure,
+        shown = tests.slice(0, 5),
+        line = (text) => div().font_family(mono()).truncate().child(text);
+      const open = (id, label, url) =>
+        button(
+          id,
+          label,
+          (_e, cx) => {
+            cx.stop_propagation();
+            cx.open_url(url);
+          },
+          { size: "sm", icon: "external-link" },
+        );
+      return note(
+        `Failed in ${d.stage.name}`,
+        v_flex()
+          .gap(2)
+          .child([duration(d.stage.ms), total].filter(Boolean).join(" · "))
+          .children(shown.map((x, i) => line(`× ${x.name}`).id(`pr-fail-${i}`).tooltip(`${x.file} › ${x.name}`)))
+          .when(tests.length > shown.length, (el) =>
+            el.child(
+              div()
+                .text_color(t.dim)
+                .child(`+${tests.length - shown.length} more`),
+            ),
+          )
+          .when(!tests.length, (el) => el.children(tail.slice(-6).map(line)))
+          .child(
+            h_flex()
+              .mt(6)
+              .gap(8)
+              .child(
+                button(
+                  "pr-fix",
+                  "Fix with agent",
+                  (_e, cx) => {
+                    cx.stop_propagation();
+                    this.fix(pr, d, cx);
+                  },
+                  { size: "sm", kind: "primary" },
+                ),
+              )
+              .child(open("pr-log", "Log", d.log))
+              .child(open("pr-build", "Build", pr.build.url)),
+          ),
+      );
     }
 
     fix(pr, d, cx) {
@@ -645,7 +580,7 @@ export default withKit(
         try {
           notify(sentNote(await sendToAgent(this.checkout()?.root, text, cx), "the failed build"));
         } catch (e) {
-          notify({ title: "Couldn’t send to the agent", body: String(e?.message ?? e), level: "error" });
+          notify({ title: "Couldn’t send to the agent", body: String(/** @type {Error} */ (e)?.message ?? e), level: "error" });
         }
       });
     }
@@ -660,93 +595,64 @@ export default withKit(
           try {
             await fn(cx);
           } catch (e) {
-            notify({ title: "Loop", body: String(e?.message ?? e), level: "error" });
+            notify({ title: "Loop", body: String(/** @type {Error} */ (e)?.message ?? e), level: "error" });
           }
           run("bitbucket-pr.loop");
         });
       };
       const rows = threads.map((th) => {
         const sub = [th.where, { key: "by key", jira: "from Jira", added: "added" }[th.from]].filter(Boolean).join(" · ");
-        return h_flex()
-          .id(`pr-loop-${th.root}`)
-          .min_h(40)
-          .py(5)
-          .px(8)
-          .mx(-8)
-          .gap(10)
-          .items_start()
-          .rounded(RADIUS.control)
-          .cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .on_click(
-            act(async () => {
-              this.openUrl(th.url);
-              await markRead(key, th.root, th.at);
-            }),
-          )
-          .child(icon("message-square", { color: th.unread ? t.accent : t.muted }).mt(2))
-          .child(
-            v_flex()
-              .flex_1()
-              .min_w(0)
-              .child(
-                div()
-                  .truncate()
-                  .text_size(TEXT.meta)
-                  .text_color(t.dim)
-                  .child(sub || "Loop"),
-              )
-              .child(
-                div()
-                  .truncate()
-                  .child(th.last ? `${th.names?.[th.last.user] ?? ""}: ${th.last.text}` : th.title),
-              ),
-          )
-          .child(
-            h_flex()
-              .flex_none()
-              .gap(2)
-              .items_center()
-              .child(
-                th.unread
-                  ? pill(`${th.unread} new`, "accent")
-                  : div()
-                      .text_size(TEXT.meta)
-                      .text_color(t.dim)
-                      .child(`${th.replies} repl${th.replies === 1 ? "y" : "ies"}`),
-              )
-              .when(th.unread > 0, (el) =>
-                el
-                  .child(
-                    iconButton(
-                      `pr-loop-agent-${th.root}`,
-                      "bot",
-                      "Give the new replies to the agent",
-                      act(async (cx) => {
-                        const text = agentMessage({ key, url: th.url, where: th.where, posts: th.fresh, name: (u) => th.names?.[u] ?? "?" });
-                        notify(sentNote(await sendToAgent(this.checkout()?.root, text, cx), "the new replies"));
-                        await markRead(key, th.root, th.at);
-                      }),
-                    ),
-                  )
-                  .child(
-                    iconButton(
-                      `pr-loop-read-${th.root}`,
-                      "check",
-                      "Mark read",
-                      act(() => markRead(key, th.root, th.at)),
-                    ),
+        return row2(`pr-loop-${th.root}`, {
+          lead: icon("message-square", { color: th.unread ? t.accent : t.muted }),
+          title: th.last ? `${th.names?.[th.last.user] ?? ""}: ${th.last.text}` : th.title,
+          subtitle: sub || "Loop",
+          onClick: act(async () => {
+            this.openUrl(th.url);
+            await markRead(key, th.root, th.at);
+          }),
+          trailing: h_flex()
+            .gap(2)
+            .items_center()
+            .child(
+              th.unread
+                ? pill(`${th.unread} new`, "accent")
+                : div()
+                    .text_size(TEXT.meta)
+                    .text_color(t.dim)
+                    .child(`${th.replies} repl${th.replies === 1 ? "y" : "ies"}`),
+            )
+            .when(th.unread > 0, (el) =>
+              el
+                .child(
+                  iconButton(
+                    `pr-loop-agent-${th.root}`,
+                    "bot",
+                    "Give the new replies to the agent",
+                    act(async (cx) => {
+                      const text = agentMessage({ key, url: th.url, where: th.where, posts: th.fresh, name: (u) => th.names?.[u] ?? "?" });
+                      notify(sentNote(await sendToAgent(this.checkout()?.root, text, cx), "the new replies"));
+                      await markRead(key, th.root, th.at);
+                    }),
                   ),
-              )
-              .child(
-                iconButton(
-                  `pr-loop-hide-${th.root}`,
-                  "x",
-                  "Not about this task: hide",
-                  act(() => hideThread(key, th.root)),
+                )
+                .child(
+                  iconButton(
+                    `pr-loop-read-${th.root}`,
+                    "check",
+                    "Mark read",
+                    act(() => markRead(key, th.root, th.at)),
+                  ),
                 ),
+            )
+            .child(
+              iconButton(
+                `pr-loop-hide-${th.root}`,
+                "x",
+                "Not about this task: hide",
+                act(() => hideThread(key, th.root)),
               ),
-          );
+            ),
+        }).mx(-8);
       });
       if (!rows.length) rows.push(data ? empty({ icon: "message-square", title: `No threads mention ${key}` }) : loading("Looking in Loop…"));
       return [div().h(8), ...rows, ...this.task.addLinkRows(t, key, "+ Link a thread")];
@@ -761,16 +667,15 @@ export default withKit(
         w = loc.cwd && !loc.on ? this.checkouts.get(loc.cwd)?.data : null;
       if (w === undefined)
         return h_flex()
-          .h(22)
+          .h(HEIGHT.badge)
           .gap(6)
           .items_center()
           .text_size(TEXT.body)
           .text_color(t.dim)
           .child(icon("loader-circle", { color: t.dim }).spin(900))
           .child("Reading the checkout…");
-      if (!w) return div().h(22);
+      if (!w) return div().h(HEIGHT.badge);
       const agent = agentIn(w.root, { source: gitSource()?.pane });
-      const tone = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[agent?.status] ?? t.dim;
       const name = agent ? (appOf(agent.app)?.id ?? agent.app ?? "agent") : "no agent";
       const far = [w.ahead && `↑${w.ahead}`, w.behind && `↓${w.behind}`].filter(Boolean).join(" ");
       return h_flex()
@@ -778,19 +683,7 @@ export default withKit(
         .items_center()
         .text_size(TEXT.body)
         .text_color(t.muted)
-        .child(
-          div()
-            .min_w(0)
-            .flex_shrink(1)
-            .px(6)
-            .py(1)
-            .rounded(RADIUS.control)
-            .bg(t.raised)
-            .text_color(t.foreground)
-            .font_family(mono())
-            .truncate()
-            .child(w.branch),
-        )
+        .child(tag(w.branch, { mono: true, icon: "git-branch" }).flex_shrink(1).min_w(0).overflow_hidden())
         .child(
           div()
             .id("pr-strip-base")
@@ -804,14 +697,13 @@ export default withKit(
             .flex_none()
             .gap(6)
             .items_center()
-            .child(div().size(7).rounded(4).bg(tone))
+            .child(dot(["working", "blocked", "done"].includes(agent?.status) ? agent.status : "idle"))
             .child(agent ? `${name} ${agent.status}` : name),
         );
     }
 
     main(t) {
-      const r = this.result,
-        { tones } = this.ui;
+      const r = this.result;
       const pr = r?.kind === "pr" ? r.pr : null,
         key = pr ? pr.task : r?.kind === "none" ? r.task : null;
       const actions = h_flex()
@@ -820,27 +712,22 @@ export default withKit(
         .items_center()
         .child(iconButton("pr-settings", "settings", "Settings", (_e, cx) => this.openSettings(cx)))
         .child(
-          this.loading
-            ? div()
-                .id("pr-refreshing")
-                .size(28)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(t.muted)
-                .tooltip("Refreshing…")
-                .child(icon("loader-circle").spin(900))
-            : iconButton("pr-refresh", "refresh-cw", "Refresh", (_e, cx) => {
-                this.bot?.stale();
-                this.task.stale();
-                this.askRefresh();
-                this.loadCheckout(cx, true);
-                run("bitbucket-pr.loop");
-              }),
+          iconButton(
+            "pr-refresh",
+            "refresh-cw",
+            this.loading ? "Refreshing…" : "Refresh",
+            (_e, cx) => {
+              this.bot?.stale();
+              this.task.stale();
+              this.askRefresh();
+              this.loadCheckout(cx, true);
+              run("bitbucket-pr.loop");
+            },
+            { busy: this.loading },
+          ),
         );
-      if (!r) return [this.header(t, "Task", [actions]), this.skeleton(t)];
-      if (!pr && r.kind !== "none") return [this.header(t, "Task", [actions]), this.empty(t, r)];
+      if (!r) return [this.header("Task", [actions]), this.skeleton()];
+      if (!pr && r.kind !== "none") return [this.header("Task", [actions]), this.empty(t, r)];
       if (!key) {
         const top = v_flex()
           .flex_none()
@@ -873,12 +760,7 @@ export default withKit(
             .gap(6)
             .items_center()
             .child("PR")
-            .child(
-              div()
-                .size(7)
-                .rounded(4)
-                .bg(tones[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? t.dim),
-            )
+            .child(dot(TONE[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? "idle"))
         : "PR";
       const top = v_flex()
         .flex_none()
@@ -897,7 +779,7 @@ export default withKit(
                 "pr-tab",
                 [
                   { value: "task", label: "Task" },
-                  { value: "pr", label: prLabel },
+                  { value: "pr", label: /** @type {any} */ (prLabel) },
                   { value: "loop", label: "Loop", count: unread > 0 ? unread : undefined },
                 ],
                 tab,
@@ -934,16 +816,12 @@ export default withKit(
     }
 
     noPr(t, r, key) {
-      return h_flex()
-        .mt(10)
-        .p(8)
-        .gap(10)
-        .items_center()
-        .rounded(RADIUS.menu)
-        .border_1()
-        .border_color(t.border)
-        .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))
-        .when(Boolean(key && r.createUrl), (el) => el.child(button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { icon: "external-link" })));
+      return callout("pr-none", {
+        tone: "info",
+        icon: "git-pull-request",
+        title: "No pull request for this branch",
+        action: key && r.createUrl ? { label: "Create", onClick: (_e, cx) => cx.open_url(r.createUrl) } : undefined,
+      }).mt(10);
     }
 
     // The PR tab: what it is, a failed build's reason, then all its details.
@@ -956,11 +834,7 @@ export default withKit(
           .child(pill(pr.draft ? "Draft" : "Open", pr.draft ? "idle" : "done"))
           .child(div().flex_none().font_semibold().child(`#${pr.id}`))
           .child(div().id("pr-title").flex_1().min_w(0).truncate().text_color(t.muted).tooltip(pr.title).child(pr.title))
-          .child(
-            iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => this.copy(pr.url, cx), {
-              tone: this.copied ? t.ansi2 : undefined,
-            }),
-          )
+          .child(copyButton("pr-copy", pr.url, { tip: "Copy link", size: "md" }))
           .child(iconButton("pr-open", "external-link", "Open in Bitbucket", (_e, cx) => cx.open_url(pr.url))),
         ...(pr.build?.state === "FAILED" ? [this.failureBlock(t, pr)] : []),
         ...this.prDetails(t, pr),
@@ -996,31 +870,9 @@ export default withKit(
         .children(rows);
     }
 
-    // Two lines (what, then its detail): taller than the kit's one-line row.
-    row(t, id, lead, title, sub, right, onClick) {
-      return h_flex()
-        .id(id)
-        .min_h(32)
-        .px(8)
-        .mx(-8)
-        .gap(10)
-        .items_center()
-        .rounded(RADIUS.control)
-        .when(Boolean(onClick), (el) =>
-          el
-            .cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .on_click(onClick),
-        )
-        .child(lead)
-        .child(
-          v_flex()
-            .flex_1()
-            .min_w(0)
-            .child(div().truncate().child(title))
-            .when(Boolean(sub), (el) => el.child(div().truncate().text_size(TEXT.meta).text_color(t.muted).child(sub))),
-        )
-        .child(right);
+    // Two lines (what, then its detail), its edge in line with the section titles.
+    row(id, lead, title, sub, right, onClick) {
+      return row2(id, { lead, title, subtitle: sub ?? undefined, trailing: right, onClick: onClick ?? undefined }).mx(-8);
     }
 
     prDetails(t, pr) {
@@ -1051,7 +903,6 @@ export default withKit(
               .child(String(value)),
           )
           .child(div().text_size(TEXT.meta).text_color(t.muted).child(label));
-      const code = (text) => div().px(6).py(1).rounded(RADIUS.control).bg(t.raised).text_color(t.foreground).child(text);
 
       const content = [
         h_flex()
@@ -1061,37 +912,25 @@ export default withKit(
           .font_family(mono())
           .text_size(TEXT.body)
           .text_color(t.muted)
-          .child(code(pr.from))
+          .child(tag(pr.from, { mono: true }))
           .child("→")
-          .child(code(pr.to))
+          .child(tag(pr.to, { mono: true }))
           .child(div().flex_1())
           .child(
             div()
-              .font_family(settings().ui_font ?? "Geist")
+              .font_family(String(settings().ui_font ?? "Geist"))
               .child(`updated ${ago(pr.updated)}`),
           ),
       ];
       if (pr.blockers.length) {
-        const alert = pr.tone === "bad" ? t.ansi1 : t.ansi3;
         content.push(
-          h_flex()
-            .mt(14)
-            .p(10)
-            .gap(10)
-            .items_start()
-            .rounded(RADIUS.menu)
-            .bg(tint(alert, 0.09))
-            .border_1()
-            .border_color(tint(alert, 0.28))
-            .child(icon("x", { size: ICON.lg, color: alert }))
-            .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .line_height("17px")
-                .child(div().font_semibold().child("Merge blocked"))
-                .children(pr.blockers.map((b) => div().mt(2).whitespace_normal().text_color(t.muted).child(b))),
-            ),
+          callout("pr-blocked", {
+            tone: pr.tone === "bad" ? "bad" : "warn",
+            title: "Merge blocked",
+            body: v_flex()
+              .gap(2)
+              .children(pr.blockers.map((b) => div().whitespace_normal().child(b))),
+          }).mt(14),
         );
       }
       if (pr.threads) content.push(this.threadsSection(t, pr));
@@ -1108,7 +947,6 @@ export default withKit(
         this.section(t, "Checks", null, [
           build
             ? this.row(
-                t,
                 "pr-build",
                 mark(build.tone, build.icon),
                 "Build",
@@ -1117,7 +955,6 @@ export default withKit(
                 pr.build.url ? (_e, cx) => cx.open_url(pr.build.url) : null,
               )
             : this.row(
-                t,
                 "pr-build",
                 mark(null, "circle-dashed"),
                 "Build",
@@ -1125,9 +962,8 @@ export default withKit(
                 status(null, pr.buildUnknown ? "Unknown" : "—"),
               ),
           pr.mergeUnknown
-            ? this.row(t, "pr-merge", mark(null, "circle-dashed"), "Merge", "Couldn’t load merge status", status(null, "Unknown"))
+            ? this.row("pr-merge", mark(null, "circle-dashed"), "Merge", "Couldn’t load merge status", status(null, "Unknown"))
             : this.row(
-                t,
                 "pr-merge",
                 mark(pr.conflicted ? "bad" : pr.vetoed ? "warn" : "ok", pr.conflicted || pr.vetoed ? "x" : "check"),
                 "Merge",
@@ -1145,7 +981,7 @@ export default withKit(
             `${approved} of ${pr.reviewers.length} approved`,
             pr.reviewers.map((r, i) => {
               const review = REVIEW[r.status] ?? { label: r.status, tone: null };
-              return this.row(t, `pr-reviewer-${i}`, avatar(t, r.name, review.tone, tones), r.name, null, status(review.tone, review.label));
+              return this.row(`pr-reviewer-${i}`, reviewer(r.name, review.tone), r.name, null, status(review.tone, review.label));
             }),
           ),
         );
@@ -1198,7 +1034,6 @@ export default withKit(
         );
       const rows = [
         this.row(
-          t,
           "pr-bot",
           mark(e.error ? "bad" : s?.tone, e.error ? "x" : (s?.icon ?? "loader-circle")),
           "AI review",
@@ -1210,54 +1045,29 @@ export default withKit(
       if (e.confirm) {
         const red = pr.build?.state !== "SUCCESSFUL";
         rows.push(
-          v_flex()
-            .mt(4)
-            .p(10)
-            .gap(9)
-            .rounded(RADIUS.menu)
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.input)
-            .child(
-              div()
-                .whitespace_normal()
-                .line_height("17px")
-                .child(`The bot will comment in PR #${pr.id}, everyone sees it. If it rejects the changes, ${e.key} moves to Reopened.`),
-            )
-            .when(red, (el) => el.child(div().whitespace_normal().text_color(t.ansi3).child("The build hasn’t passed yet.")))
-            .child(
-              h_flex()
-                .gap(8)
-                .justify_end()
-                .child(
-                  small("pr-bot-cancel", "Cancel", (cx) => {
-                    e.confirm = false;
-                    cx.notify();
-                  }),
-                )
-                .child(small("pr-bot-go", "Run AI review", (cx) => this.bot.run(e, cx), true)),
-            ),
+          callout("pr-bot-confirm", {
+            tone: red ? "warn" : "info",
+            title: "Run the AI review?",
+            body: v_flex()
+              .gap(8)
+              .child(`The bot will comment in PR #${pr.id}, everyone sees it. If it rejects the changes, ${e.key} moves to Reopened.`)
+              .when(red, (el) => el.child(div().text_color(tone("working")).child("The build hasn’t passed yet.")))
+              .child(
+                h_flex()
+                  .gap(8)
+                  .justify_end()
+                  .child(
+                    small("pr-bot-cancel", "Cancel", (cx) => {
+                      e.confirm = false;
+                      cx.notify();
+                    }),
+                  )
+                  .child(small("pr-bot-go", "Run AI review", (cx) => this.bot.run(e, cx), true)),
+              ),
+          }).mt(4),
         );
       }
       return rows;
-    }
-
-    taskLink(t, key) {
-      return h_flex()
-        .id("pr-task")
-        .mt(10)
-        .gap(6)
-        .items_center()
-        .self_start()
-        .cursor_pointer()
-        .text_size(TEXT.body)
-        .text_color(t.accent)
-        .hover((s) => s.text_color(t.foreground))
-        .tooltip(`Open ${key} in Jira`)
-        .on_click((_e, cx) => cx.open_url(jiraUrl(key)))
-        .child(div().text_color(t.muted).child("Jira"))
-        .child(key)
-        .child(icon("external-link", { size: ICON.sm }));
     }
 
     threadsSection(t, pr) {
@@ -1266,45 +1076,25 @@ export default withKit(
       const shown = open.slice(0, 5);
       const where = (th) => (th.path ? `${th.path.split("/").slice(-2).join("/")}${th.line ? `:${th.line}` : ""}` : "General");
       const rows = shown.map((th) =>
-        h_flex()
-          .id(`pr-thread-${th.id}`)
-          .gap(9)
-          .py(6)
-          .px(8)
-          .mx(-8)
-          .items_start()
-          .rounded(RADIUS.control)
-          .cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .on_click(() => openReview(pr, th))
-          .child(avatar(t, th.author, null, this.ui.tones, 20))
-          .child(
-            v_flex()
-              .flex_1()
-              .min_w(0)
-              .child(div().truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).child(where(th)))
-              .child(div().truncate().child(th.text.split("\n")[0])),
-          )
-          .when(th.replies.length > 0, (el) =>
-            el.child(
-              div()
-                .text_size(TEXT.meta)
-                .text_color(t.dim)
-                .child(`${th.replies.length} repl${th.replies.length === 1 ? "y" : "ies"}`),
-            ),
-          ),
+        row2(`pr-thread-${th.id}`, {
+          lead: avatar(th.author),
+          title: th.text.split("\n")[0],
+          subtitle: div().font_family(mono()).child(where(th)),
+          trailing:
+            th.replies.length > 0
+              ? div()
+                  .text_size(TEXT.meta)
+                  .text_color(t.dim)
+                  .child(`${th.replies.length} repl${th.replies.length === 1 ? "y" : "ies"}`)
+              : null,
+          onClick: () => openReview(pr, th),
+        }).mx(-8),
       );
       if (open.length > shown.length) {
         rows.push(
           div()
-            .id("pr-thread-more")
-            .pl(29)
-            .py(4)
-            .cursor_pointer()
-            .text_color(t.muted)
-            .hover((s) => s.text_color(t.foreground))
-            .on_click(() => openReview(pr, null))
-            .child(`+${open.length - shown.length} more`),
+            .self_start()
+            .child(button("pr-thread-more", `+${open.length - shown.length} more`, () => openReview(pr, null), { kind: "ghost", size: "sm" })),
         );
       }
       if (!open.length)
@@ -1315,23 +1105,12 @@ export default withKit(
         );
       if (pr.drafts) {
         rows.push(
-          h_flex()
-            .id("pr-drafts")
-            .mt(6)
-            .px(10)
-            .py(7)
-            .gap(8)
-            .items_center()
-            .rounded(RADIUS.control)
-            .cursor_pointer()
-            .bg(tint(t.ansi3, 0.09))
-            .text_color(t.ansi3)
-            .hover((s) => s.bg(tint(t.ansi3, 0.16)))
-            .on_click(() => openReview(pr, null))
-            .child(icon("pencil", { size: ICON.sm }))
-            .child(`${pr.drafts} pending in your review`)
-            .child(div().flex_1())
-            .child(div().text_color(t.muted).child("Continue →")),
+          callout("pr-drafts", {
+            tone: "warn",
+            icon: "pencil",
+            title: `${pr.drafts} pending in your review`,
+            action: { label: "Continue", onClick: () => openReview(pr, null) },
+          }).mt(6),
         );
       }
       return this.section(t, "Threads", open.length ? `${open.length} unresolved` : null, rows);
@@ -1384,22 +1163,21 @@ export default withKit(
         );
     }
 
-    skeleton(t) {
-      const bar = (w, h = 12, mt = 8) => div().w(w).h(h).mt(mt).rounded(6).bg(t.raised);
+    skeleton() {
       return v_flex()
         .flex_1()
         .px(16)
         .pt(14)
-        .child(bar(140))
-        .child(bar(300, 16, 14))
-        .child(bar(200, 16))
-        .child(bar(160))
-        .child(bar(336, 32, 22))
-        .child(bar(336, 32));
+        .gap(8)
+        .child(skeleton({ width: "40%" }))
+        .child(skeleton({ width: "85%", height: TEXT.prose }))
+        .child(skeleton({ width: "60%", height: TEXT.prose }))
+        .child(skeleton({ width: "45%" }))
+        .child(skeleton({ height: HEIGHT.md }).mt(14))
+        .child(skeleton({ height: HEIGHT.md }));
     }
 
     settings(t) {
-      const { tones } = this.ui;
       const { interval } = config();
       const label = (text) => section(`pr-label-${text}`, text).mt(12).mb(2);
       const input = (id, state, monospace) => field(id, Input.new(state).w_full().text_color(t.foreground), { monospace });
@@ -1429,22 +1207,7 @@ export default withKit(
       ];
       if (note) {
         content.push(
-          h_flex()
-            .mt(14)
-            .px(10)
-            .py(7)
-            .gap(10)
-            .items_center()
-            .rounded(RADIUS.control)
-            .bg(note.tone ? tint(tones[note.tone], 0.08) : t.surface)
-            .when(Boolean(note.tone), (el) => el.child(icon(note.tone === "ok" ? "check" : "x", { size: ICON.lg, color: tones[note.tone] })))
-            .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .child(div().whitespace_normal().child(note.text))
-                .when(Boolean(note.detail), (el) => el.child(div().text_size(TEXT.meta).text_color(t.muted).whitespace_normal().child(note.detail))),
-            ),
+          callout("pr-note", { tone: note.tone === "ok" ? "good" : note.tone === "bad" ? "bad" : "info", title: note.text, body: note.detail }).mt(14),
         );
       }
       content.push(
@@ -1486,7 +1249,7 @@ export default withKit(
         );
       }
       return [
-        this.header(t, "Bitbucket settings", [], (_e, cx) => {
+        this.header("Bitbucket settings", [], (_e, cx) => {
           this.screen = "pr";
           cx.notify();
         }),

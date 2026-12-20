@@ -1,16 +1,36 @@
 import { div } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { notify, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { activeSpace, config, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
 import { openDialog } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
-import { RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
-import { button, count, empty, fact, failure, field, iconButton, loading, row, section, segments, tabs, tag } from "./lib/ui/controls.js";
+import {
+  button,
+  callout,
+  count,
+  dot,
+  empty,
+  fact,
+  failure,
+  field,
+  iconButton,
+  loading,
+  radio,
+  row,
+  row2,
+  section,
+  tabs,
+  tag,
+  textarea,
+  textareaState,
+} from "./lib/ui/controls.js";
 
 /** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
 import { methodOf, fill } from "./lib/config/workbench-config.js";
+import { publish } from "./lib/config/workbench.js";
 import { readJson, updateJson } from "./lib/config/store.js";
 import { prefsOf, providerOf } from "./lib/agents/providers.js";
 import { worktreesOf } from "./lib/worktrees/worktrees-git.js";
@@ -32,8 +52,11 @@ const say = (text, color) =>
     .text_size(TEXT.meta)
     .text_color(color ?? colors().dim)
     .child(text);
-const dot = (color, size = 7) => div().size(size).flex_none().rounded_full().bg(color);
-const square = (color) => div().size(8).flex_none().rounded(2).bg(color);
+// A task's type: the kit's dot, squared, in the type's color.
+const square = (color) =>
+  dot("idle")
+    .rounded(RADIUS.badge / 2)
+    .bg(color);
 const keyText = (text) => div().font_family(mono()).text_size(TEXT.meta).text_color(colors().muted).child(text);
 const branchText = (text) =>
   h_flex()
@@ -42,7 +65,7 @@ const branchText = (text) =>
     .min_w(0)
     .text_size(TEXT.meta)
     .text_color(colors().dim)
-    .child(icon("git-branch", { size: 11 }))
+    .child(icon("git-branch", { size: ICON.sm }))
     .child(div().min_w(0).truncate().child(text));
 
 // What any Jira can show; the person's own views and boards are in board.json. The first message of a session is
@@ -117,7 +140,7 @@ export class BoardView {
     this.hitScroll = ScrollHandle.new();
     this.board = DEFAULT_BOARD;
     this.boardText = null;
-    const saved = shared(STATE) ?? {};
+    const saved = shared(STATE) ?? { selected: null, folded: [] };
     this.viewId = null; // the one picked since the start; else the default
     this.selected = saved.selected ?? null;
     this.folded = new Set(saved.folded ?? []); // names of the statuses folded in the narrow list
@@ -414,7 +437,7 @@ export class BoardView {
       div()
         .w_full()
         .flex_shrink_0()
-        .rounded(RADIUS.menu)
+        .rounded(RADIUS.control)
         .border_1()
         .border_color(n === f.at ? t.input : tint(t.input, 0))
         .child(this.card(t, c, c.status));
@@ -481,9 +504,7 @@ export class BoardView {
     this.showDialog(d, (t, d) => this.settingsDialog(t, d), {
       height: 640,
       setup: () => {
-        const message = TextareaState.new({ value: this.firstMessage() });
-        message.set_auto_grow(2, 6);
-        return { message, add: this.boardPicker() };
+        return { message: textareaState({ value: this.firstMessage(), maxRows: 6 }), add: this.boardPicker() };
       },
     });
   }
@@ -589,7 +610,7 @@ export class BoardView {
             .id(`${id}-list`)
             .mt(4)
             .p(4)
-            .max_h(190)
+            .max_h(HEIGHT.md * 6)
             .overflow_y_scroll()
             .rounded(RADIUS.menu)
             .border_1()
@@ -630,7 +651,7 @@ export class BoardView {
       const on = b.defaultView === v.id;
       return row(`bd-s-${v.id}`, {
         icon: div()
-          .size(13)
+          .size(ICON.sm)
           .flex_none()
           .rounded_full()
           .border_color(on ? t.accent : t.dim)
@@ -710,7 +731,7 @@ export class BoardView {
         ),
       v_flex()
         .child(this.label(t, "First message of a new session"))
-        .child(this.area(t, "bd-s-msg", Textarea.new(d.message).w_full().text_size(TEXT.body).text_color(t.foreground)))
+        .child(textarea("bd-s-msg", d.message))
         .child(div().mt(4).child(say("{key}, {url} and {pr} are filled in"))),
     ];
     return this.dialogFrame(t, "bd-settings", div().text_size(TEXT.title).font_semibold().child("Tasks settings"), body, [
@@ -770,8 +791,7 @@ export class BoardView {
     this.selected = key;
     if (!this.from) this.save();
     this.issue?.comment?.release();
-    const comment = TextareaState.new({ placeholder: "Comment… (Jira markup)" });
-    comment.set_auto_grow(2, 8);
+    const comment = textareaState({ placeholder: "Comment… (Jira markup)" });
     this.issue = { key, loading: true, tab: "description", comment };
     cx.notify();
     cx.spawn(async (cx) => {
@@ -879,7 +899,7 @@ export class BoardView {
         this.tokenInput.set_value("");
         this.start(cx);
       } catch (e) {
-        this.error = e?.status === 401 ? "Jira rejected the token (401)" : `Can’t reach Jira: ${this.describe(e)}`;
+        this.error = /** @type {any} */ (e)?.status === 401 ? "Jira rejected the token (401)" : `Can’t reach Jira: ${this.describe(e)}`;
       }
       this.busy = null;
       cx.notify();
@@ -934,8 +954,7 @@ export class BoardView {
     this.showDialog(d, (t, d) => this.startDialog(t, d), {
       height: 620,
       setup: () => {
-        const message = TextareaState.new({ value: text });
-        message.set_auto_grow(3, 8);
+        const message = textareaState({ value: text, minRows: 3 });
         return { message, branchInput: InputState.new({ value: branch }) };
       },
     });
@@ -957,7 +976,7 @@ export class BoardView {
     cx.spawn(async (cx) => {
       try {
         const bench = await updateJson("workbench.json", (w) => ({ ...w, board: { ...(w.board ?? {}), firstMessage: text } }));
-        setShared("workbench.config", { ...workbench(), board: bench.board });
+        publish(bench);
       } catch (e) {
         this.error = `Couldn’t save workbench.json: ${this.describe(e)}`;
       }
@@ -1080,8 +1099,7 @@ export class BoardView {
     this.showDialog(d, (t, d) => this.viewDialog(t, d), {
       height: 640,
       setup: () => {
-        const jql = TextareaState.new({ value: v.jql ?? "" });
-        jql.set_auto_grow(2, 6);
+        const jql = textareaState({ value: v.jql ?? "", maxRows: 6 });
         return { name: InputState.new({ value: v.name }), jql };
       },
     });
@@ -1108,7 +1126,7 @@ export class BoardView {
       try {
         d.check = { count: await (await this.api()).count(jql) };
       } catch (e) {
-        d.check = { error: e?.detail ?? this.describe(e) };
+        d.check = { error: /** @type {any} */ (e)?.detail ?? this.describe(e) };
       }
       cx.notify();
     });
@@ -1176,12 +1194,14 @@ export class BoardView {
     return t.ansi4;
   }
 
-  agentColor(t, status) {
-    return { blocked: t.blocked, working: t.working, done: t.done, idle: t.idle }[status] ?? t.dim;
+  // An agent's status as the kit's tone; no agent or an unknown status is idle.
+  agentTone(status) {
+    return ["blocked", "working", "done"].includes(status) ? status : "idle";
   }
 
-  prColor(t, pr) {
-    return pr.conflicted || pr.needsWork ? t.ansi1 : pr.approved ? t.ansi2 : t.ansi3;
+  /** @returns {import("./lib/ui/tokens.js").Tone} */
+  prTone(pr) {
+    return pr.conflicted || pr.needsWork ? "blocked" : pr.approved ? "done" : "working";
   }
 
   cardMenu(card, menu) {
@@ -1263,11 +1283,12 @@ export class BoardView {
       .text_size(TEXT.body)
       .relative()
       .on_size_change((size, cx) => {
-        const width = size.width / (settings().zoom ?? 1),
+        const zoom = Number(settings().zoom ?? 1),
+          width = size.width / zoom,
           kind = (w) => [w < 1160, w < 940, w < 760].join();
         const changed = kind(width) !== kind(this.width);
         this.width = width;
-        this.height = size.height / (settings().zoom ?? 1);
+        this.height = size.height / zoom;
         if (changed) cx.notify();
       })
       .track_focus(this.handle)
@@ -1288,19 +1309,23 @@ export class BoardView {
       .child(this.topBar(t))
       .when(Boolean(this.error), (el) =>
         el.child(
-          h_flex()
+          div()
             .px(14)
             .py(6)
-            .gap(8)
-            .items_center()
-            .bg(tint(t.ansi1, 0.09))
             .border_b(1)
             .border_color(t.border)
-            .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.ansi1).child(this.error))
             .child(
-              iconButton("bd-err", "x", "Dismiss", (_e, cx) => {
-                this.error = null;
-                cx.notify();
+              callout("bd-err", {
+                tone: "bad",
+                title: "Something went wrong",
+                body: this.error,
+                action: {
+                  label: "Dismiss",
+                  onClick: (_e, cx) => {
+                    this.error = null;
+                    cx.notify();
+                  },
+                },
               }),
             ),
         ),
@@ -1333,7 +1358,7 @@ export class BoardView {
       entry = this.data.get(view.id);
     if (this.solo)
       return h_flex()
-        .h(40)
+        .h(HEIGHT.header)
         .flex_none()
         .px(8)
         .items_center()
@@ -1346,7 +1371,7 @@ export class BoardView {
           }),
         );
     return h_flex()
-      .h(44)
+      .h(HEIGHT.header)
       .flex_none()
       .pl(10)
       .pr(8)
@@ -1394,7 +1419,7 @@ export class BoardView {
         : h_flex()
             .gap(6)
             .items_center()
-            .when(this.board.defaultView === v.id, (el) => el.child(icon("star", { size: 11, color: t.dim })))
+            .when(this.board.defaultView === v.id, (el) => el.child(icon("star", { size: ICON.sm, color: t.dim })))
             .when(n != null, (el) => el.child(count(n)));
       return row(`bd-view-${v.id}`, {
         title: v.name,
@@ -1443,35 +1468,30 @@ export class BoardView {
       );
   }
 
-  // A status as a band: its color says how far it is (Jira's category: to do, in progress, done). In the list it folds.
+  // A status as a section heading, as in Task: a dot in its category's tone (to do, in progress, done). In the list it folds.
   statusHeader(t, c, folds) {
-    const category = c.cards.find((x) => x.category)?.category,
-      tone = { new: t.muted, indeterminate: t.ansi3, done: t.ansi2 }[category] ?? t.ansi4;
+    const category = c.cards.find((x) => x.category)?.category;
+    /** @type {import("./lib/ui/tokens.js").Tone} */
+    const tone = { new: "idle", indeterminate: "working", done: "done" }[category] ?? "accent";
     return h_flex()
-      .id(`bd-status-${c.name}`)
-      .h(30)
       .flex_none()
-      .px(9)
-      .gap(8)
+      .gap(6)
       .items_center()
-      .rounded(RADIUS.control)
-      .bg(t.raised)
-      .when(folds, (el) =>
-        el
-          .cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => {
-            if (this.folded.has(c.name)) this.folded.delete(c.name);
-            else this.folded.add(c.name);
-            this.save();
-            cx.notify();
-          }),
-      )
-      .child(div().w(3).h(14).flex_none().rounded(2).bg(tone))
-      .child(div().min_w(0).truncate().text_size(TEXT.body).font_semibold().text_color(t.foreground).child(c.name))
-      .child(count(c.cards.length))
-      .child(div().flex_1())
-      .when(folds, (el) => el.child(icon(this.folded.has(c.name) ? "chevron-right" : "chevron-down", { size: 12, color: t.dim })));
+      .child(dot(tone))
+      .child(
+        section(`bd-status-${c.name}`, c.name, {
+          count: c.cards.length,
+          folded: folds ? this.folded.has(c.name) : undefined,
+          onFold: folds
+            ? (_e, cx) => {
+                if (this.folded.has(c.name)) this.folded.delete(c.name);
+                else this.folded.add(c.name);
+                this.save();
+                cx.notify();
+              }
+            : undefined,
+        }).flex_1(),
+      );
   }
 
   columnsView(t) {
@@ -1585,7 +1605,7 @@ export class BoardView {
           .gap(4)
           .items_center()
           .flex_none()
-          .child(dot(this.prColor(t, thePr), 6))
+          .child(dot(this.prTone(thePr)))
           .child(say(`#${thePr.id}${thePr.comments ? ` · ${thePr.comments}` : ""}`)),
       );
     return (
@@ -1595,7 +1615,7 @@ export class BoardView {
         .px(11)
         .py(9)
         .gap(5)
-        .rounded(RADIUS.menu)
+        .rounded(RADIUS.control)
         .cursor_pointer()
         .relative()
         .when(selected, (el) => el.bg(t.selected))
@@ -1624,7 +1644,7 @@ export class BoardView {
               ),
             )
             .when(Boolean(role), (el) => el.child(tag(role).when(hovered, (x) => x.opacity(0))))
-            .when(Boolean(agent), (el) => el.child(dot(this.agentColor(t, agent.status)).when(hovered, (x) => x.opacity(0)))),
+            .when(Boolean(agent), (el) => el.child(dot(this.agentTone(agent.status)).when(hovered, (x) => x.opacity(0)))),
         )
         // Hover actions float over the card's corner so the card's layout never changes under the pointer.
         .when(hovered, (el) =>
@@ -1684,28 +1704,12 @@ export class BoardView {
     else if (issue.tab === "links")
       body = d.links.length
         ? d.links.map((l, n) =>
-            h_flex()
-              .id(`bd-link-${n}`)
-              .px(16)
-              .h(32)
-              .gap(8)
-              .items_center()
-              .cursor_pointer()
-              .flex_shrink_0()
-              .hover((s) => s.bg(t.hover))
-              .on_click((_e, cx) => this.openIssue(l.key, cx))
-              .child(
-                div()
-                  .w(110)
-                  .flex_none()
-                  .truncate()
-                  .text_size(TEXT.meta)
-                  .text_color(t.dim)
-                  .child(l.kind ?? ""),
-              )
-              .child(keyText(l.key))
-              .child(div().flex_1().min_w(0).truncate().child(l.summary))
-              .child(say(l.status)),
+            row2(`bd-link-${n}`, {
+              lead: keyText(l.key),
+              title: l.summary,
+              subtitle: [l.kind, l.status].filter(Boolean).join(" · "),
+              onClick: (_e, cx) => this.openIssue(l.key, cx),
+            }).mx(8),
           )
         : [empty({ icon: "list", title: "No links" })];
     else
@@ -1769,9 +1773,11 @@ export class BoardView {
                       : button("bd-session", "Start session", (_e, cx) => this.openStart(card, cx), { kind: "primary", icon: "play" }),
                   )
                   .child(
-                    button("bd-status", `${d.status}`, (_e, cx) => this.openTransitions(cx), { popover: "bd-status", disabled: this.busy === "move" }).child(
-                      this.busy === "transitions" ? icon("loader-circle", { size: 12 }).spin(900) : icon("chevron-down", { size: 12 }),
-                    ),
+                    button("bd-status", `${d.status}`, (_e, cx) => this.openTransitions(cx), {
+                      popover: "bd-status",
+                      disabled: this.busy === "move",
+                      busy: this.busy === "transitions",
+                    }).child(icon("chevron-down", { size: ICON.sm })),
                   ),
               )
               .child(
@@ -1789,7 +1795,7 @@ export class BoardView {
                           .gap(6)
                           .items_center()
                           .min_w(0)
-                          .child(dot(this.prColor(t, pr)))
+                          .child(dot(this.prTone(pr)))
                           .child(
                             div()
                               .min_w(0)
@@ -1806,7 +1812,7 @@ export class BoardView {
                           .gap(6)
                           .items_center()
                           .min_w(0)
-                          .child(dot(this.agentColor(t, agent?.status)))
+                          .child(dot(this.agentTone(agent?.status)))
                           .child(
                             div()
                               .min_w(0)
@@ -1868,7 +1874,7 @@ export class BoardView {
             .gap(8)
             .border_t(1)
             .border_color(t.border)
-            .child(this.area(t, "bd-comment", Textarea.new(issue.comment).w_full().text_size(TEXT.body).text_color(t.foreground)))
+            .child(textarea("bd-comment", issue.comment))
             .child(
               h_flex()
                 .justify_end()
@@ -1882,38 +1888,22 @@ export class BoardView {
       );
   }
 
+  // One of a few, side by side. The kit's radio takes strings: a null choice ("None") travels as "".
   options(id, list, current, onPick) {
-    return segments(
+    return radio(
       id,
-      list.map((o) => ({ value: o.id, label: o.label })),
-      current,
+      list.map((o) => ({ value: o.id ?? "", label: o.label })),
+      current ?? "",
       (value, cx) => {
-        onPick(value);
+        onPick(value === "" && list.some((o) => o.id == null) ? null : value);
         cx.notify();
       },
+      { row: true },
     ).flex_wrap();
   }
 
   label(t, text) {
     return div().mb(6).text_size(TEXT.meta).text_color(t.dim).child(text);
-  }
-
-  // A frame for a Textarea (the kit's field is one line high).
-  area(t, id, el, monospace) {
-    return div()
-      .id(id)
-      .min_h(34)
-      .px(10)
-      .py(7)
-      .flex()
-      .items_center()
-      .rounded(RADIUS.control)
-      .border_1()
-      .border_color(t.input)
-      .bg(t.surface)
-      .cursor_text()
-      .when(Boolean(monospace), (x) => x.font_family(mono()).text_size(TEXT.body))
-      .child(el);
   }
 
   startDialog(t, d) {
@@ -1985,9 +1975,7 @@ export class BoardView {
               d.agent = id;
             }),
           ),
-        v_flex()
-          .child(this.label(t, "First message"))
-          .child(this.area(t, "bd-msg", Textarea.new(d.message).w_full().text_size(TEXT.body).text_color(t.foreground))),
+        v_flex().child(this.label(t, "First message")).child(textarea("bd-msg", d.message)),
       ],
       [
         button("bd-start-cancel", "Cancel", () => d.close(), { kind: "ghost" }),
@@ -2061,7 +2049,7 @@ export class BoardView {
           ? [
               v_flex()
                 .child(this.label(t, "JQL"))
-                .child(this.area(t, "bd-v-jql", Textarea.new(d.jql).w_full().font_family(mono()).text_size(TEXT.body).text_color(t.foreground), true))
+                .child(textarea("bd-v-jql", d.jql, { monospace: true }))
                 .child(
                   h_flex()
                     .mt(6)
@@ -2070,7 +2058,7 @@ export class BoardView {
                     .child(button("bd-v-check", "Check", (_e, cx) => this.checkJql(d, cx), { kind: "ghost", size: "sm", icon: "check" }))
                     .when(Boolean(d.check), (el) =>
                       el.child(
-                        say(d.check.loading ? "Checking…" : d.check.error ? d.check.error : `${d.check.count} issues`, d.check.error ? t.ansi1 : t.muted),
+                        say(d.check.loading ? "Checking…" : d.check.error ? d.check.error : `${d.check.count} issues`, d.check.error ? t.blocked : t.muted),
                       ),
                     ),
                 ),

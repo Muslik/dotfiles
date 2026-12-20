@@ -4,10 +4,10 @@ import { window, exec, notify } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { LOOP_LINKS } from "./loop-watch.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
-import { menuHeight, menuState, menuView } from "./lib/ui/menu.js";
-import { ICON, MENU, RADIUS, TEXT, tint } from "./lib/ui/tokens.js";
+import { menuHeight, menuState, menuView, openMenu } from "./lib/ui/menu.js";
+import { HEIGHT, ICON, MENU, RADIUS, TEXT } from "./lib/ui/tokens.js";
 import { brand, icon } from "./lib/ui/icons.js";
-import { button, checkbox, field, iconButton, row, tag } from "./lib/ui/controls.js";
+import { button, callout, checkbox, copyButton, fact as factRow, field, iconButton, row2, skeleton, tag } from "./lib/ui/controls.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
@@ -78,9 +78,8 @@ export class TaskBlock {
     this.linkInput = InputState.new({ placeholder: "Paste a Confluence, Figma or Loop link" });
     this.linkInput.on("submit", (_e, cx) => this.addLink(cx));
     this.entries = new Map(); // key -> { key, data, error, at, loading, returned, askedWhy, moveError, open, moves, busy }
+    this.openDocs = new Set(); // the Figma files whose frames are unfolded
     this.all = null; // every field of this Jira, for the settings
-    this.search = InputState.new({ placeholder: "Add a field: type its name" });
-    this.search.on("change", (_e, cx) => changed(cx));
     this.choose = chooser(cx);
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
@@ -276,14 +275,14 @@ export class TaskBlock {
     return (e?.chain ?? []).map((a, i) =>
       h_flex()
         .id(`pt-chain-${a.key}`)
-        .min_h(28)
+        .min_h(HEIGHT.md)
         .px(8)
         .mx(-8)
         .gap(8)
         .items_center()
         .rounded(RADIUS.control)
         .cursor_pointer()
-        .when(i > 0, (el) => el.pl(26))
+        .when(i > 0, (el) => el.pl(8 + ICON.sm + 8))
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.openCard(a.key))
         .child(icon(a.rel === "epic" ? "star" : "chevron-up", { size: ICON.sm, color: t.dim }))
@@ -320,7 +319,7 @@ export class TaskBlock {
         const e = this.entries.get(key);
         if (e) e.at = 0;
       } catch (err) {
-        this.linkError = String(err?.message ?? err);
+        this.linkError = String(/** @type {Error} */ (err)?.message ?? err);
       }
       this.changed(cx);
     });
@@ -345,7 +344,7 @@ export class TaskBlock {
         const how = await sendToAgent(e.root, text, cx);
         notify({ ...sentNote(how, `${d.key}’s context`), ...(how === "sent" ? { body: `${docs.length} links` } : {}) });
       } catch (err) {
-        notify({ title: "Couldn’t send to the agent", body: String(err?.message ?? err), level: "error" });
+        notify({ title: "Couldn’t send to the agent", body: String(/** @type {Error} */ (err)?.message ?? err), level: "error" });
       }
     });
   }
@@ -354,37 +353,20 @@ export class TaskBlock {
   docsRows(t, key) {
     const e = this.entries.get(key);
     if (!e?.data) return [];
-    this.openDocs ??= new Set();
     const rel = new Map((e.chain ?? []).map((a) => [a.key, a.rel]));
     const from = (l) => (l.from === "jira" ? `from ${rel.get(l.of) === "epic" ? "epic " : ""}${l.of}` : l.from === "notes" ? "from notes" : "added");
     const docs = this.docs(e);
     const kind = { confluence: "Confluence", figma: "Figma", loop: "Loop" };
-    const glyph = (kind) => (kind === "figma" ? brand("figma") : icon(kind === "loop" ? "message-square" : "info", { color: t.muted }));
-    // Two lines (the page, then where it comes from): taller than the kit's one-line row.
+    const glyph = (kind) => (kind === "figma" ? brand("figma") : icon(kind === "loop" ? "message-square" : "file-text", { color: t.muted }));
+    /** @param {string} id @param {any} l @param {any} title @param {string | null} sub @param {{ indent?: boolean, onClick?: (ev: any, cx: any) => void }} [options] */
     const row = (id, l, title, sub, { indent = false, onClick } = {}) =>
-      h_flex()
-        .id(id)
-        .min_h(34)
-        .px(8)
-        .mx(-8)
-        .gap(10)
-        .items_center()
-        .rounded(RADIUS.control)
-        .cursor_pointer()
-        .when(indent, (el) => el.pl(36))
-        .hover((s) => s.bg(t.hover))
-        .on_click(onClick ?? ((ev, cx) => (ev?.modifiers?.platform ? cx.write_to_clipboard(l.url) : cx.open_url(l.url))))
-        .child(indent ? div().w(0) : glyph(l.kind))
-        .child(
-          v_flex()
-            .flex_1()
-            .min_w(0)
-            .child(div().truncate().child(title))
-            .when(Boolean(sub), (el) => el.child(div().truncate().text_size(TEXT.meta).text_color(t.dim).child(sub))),
-        )
-        .when(Boolean(l?.url) && !onClick, (el) =>
-          el.child(iconButton(`${id}-copy`, "copy", "Copy link", (_ev, cx) => cx.write_to_clipboard(l.url), { size: "sm" })),
-        );
+      row2(id, {
+        lead: indent ? div().w(ICON.md) : glyph(l.kind),
+        title,
+        subtitle: sub ?? undefined,
+        onClick: onClick ?? ((ev, cx) => (ev?.modifiers?.platform ? cx.write_to_clipboard(l.url) : cx.open_url(l.url))),
+        trailing: l?.url && !onClick ? copyButton(`${id}-copy`, l.url, { tip: "Copy link" }) : null,
+      }).mx(-8);
     const rows = [],
       files = new Map();
     for (const l of docs) {
@@ -499,7 +481,6 @@ export class TaskBlock {
   head(t, tones, key) {
     const e = this.entries.get(key) ?? { key, open: new Set() },
       d = e.data;
-    const bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
     const top = h_flex().gap(8).items_center().child(div().flex_none().font_semibold().text_color(t.accent).child(key));
     if (!d)
       return v_flex()
@@ -507,12 +488,19 @@ export class TaskBlock {
         .child(
           top
             .child(div().flex_1())
-            .when(!e.error, (el) => el.child(bar(90)))
+            .when(!e.error, (el) => el.child(skeleton({ width: "25%" })))
             .child(iconButton("pt-jira", "external-link", `Open ${key} in Jira`, (_e, cx) => cx.open_url(this.url(key)))),
         )
-        .child(e.error ? div().whitespace_normal().text_size(TEXT.meta).text_color(t.dim).child(e.error) : h_flex().h(17).items_center().child(bar(320)));
-    const status = button("pt-status", d.status, (_e, cx) => this.openMoves(e, cx), { size: "sm", popover: "pt-status" })
-      .child(e.busy ? icon("loader-circle", { size: ICON.sm }).spin(900) : icon("chevron-down", { size: ICON.sm }))
+        .child(
+          e.error
+            ? div().whitespace_normal().text_size(TEXT.meta).text_color(t.dim).child(e.error)
+            : h_flex()
+                .h(HEIGHT.badge)
+                .items_center()
+                .child(skeleton({ width: "80%" })),
+        );
+    const status = button("pt-status", d.status, (_e, cx) => this.openMoves(e, cx), { size: "sm", popover: "pt-status", busy: e.busy })
+      .child(icon("chevron-down", { size: ICON.sm }))
       .when(Boolean(e.returned), (el) => el.text_color(tones.bad));
     return v_flex()
       .gap(3)
@@ -532,66 +520,37 @@ export class TaskBlock {
     const e = this.entries.get(key) ?? { key, open: new Set() },
       d = e.data,
       stop = (_e, cx) => cx.stop_propagation();
-    const bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
-    const fact = (label, value) =>
-      h_flex()
-        .min_h(26)
-        .gap(10)
-        .items_start()
-        .py(4)
-        .child(div().id(`pt-fact-${label}`).w(132).flex_none().truncate().tooltip(label).text_color(t.muted).child(label))
-        .child(div().flex_1().min_w(0).child(value));
-    if (!d) return e.error ? [] : ["Assignee", ...this.fields().map((f) => f.name)].map((name) => fact(name, bar(130)));
-    const note = (tone, body) =>
-      v_flex()
-        .mb(6)
-        .px(10)
-        .py(8)
-        .gap(2)
-        .rounded(RADIUS.menu)
-        .bg(tint(tones[tone], 0.09))
-        .border_1()
-        .border_color(tint(tones[tone], 0.28))
-        .line_height("17px")
-        .children(body);
+    // A field's value may run over lines: its row grows with it.
+    const fact = (label, value, id = label) => factRow(`pt-fact-${id}`, label, value).h_auto().min_h(HEIGHT.md);
+    if (!d) return e.error ? [] : ["Assignee", ...this.fields().map((f) => f.name)].map((name) => fact(name, skeleton({ width: "50%" })));
     const back = e.returned;
     return [
       ...(back
         ? [
-            note("bad", [
-              h_flex()
-                .gap(6)
-                .flex_wrap()
-                .child(div().font_semibold().child(`${back.from} → ${back.to}`))
-                .child(
-                  div()
-                    .text_color(t.muted)
-                    .child(`${this.ago(back.at)} · ${back.by}`),
+            callout("pt-returned", {
+              tone: "bad",
+              title: `${back.from} → ${back.to}`,
+              body: v_flex()
+                .gap(2)
+                .child(`${this.ago(back.at)} · ${back.by}`)
+                .children(
+                  back.reasons.slice(0, 2).map((r, i) =>
+                    h_flex()
+                      .id(`pt-why-${i}`)
+                      .gap(6)
+                      .items_start()
+                      .cursor_pointer()
+                      .hover((s) => s.text_color(t.foreground))
+                      .tooltip(`Open ${r.job}`)
+                      .on_click((_e, cx) => cx.open_url(r.url))
+                      .child(div().flex_1().min_w(0).whitespace_normal().child(r.text))
+                      .child(icon("external-link", { size: ICON.sm })),
+                  ),
                 ),
-              ...back.reasons.slice(0, 2).map((r, i) =>
-                h_flex()
-                  .id(`pt-why-${i}`)
-                  .gap(6)
-                  .items_start()
-                  .cursor_pointer()
-                  .text_color(t.muted)
-                  .hover((s) => s.text_color(t.foreground))
-                  .tooltip(`Open ${r.job}`)
-                  .on_click((_e, cx) => cx.open_url(r.url))
-                  .child(div().flex_1().min_w(0).whitespace_normal().child(r.text))
-                  .child(icon("external-link", { size: ICON.sm }).mt(3)),
-              ),
-            ]),
+            }).mb(6),
           ]
         : []),
-      ...(e.moveError
-        ? [
-            note("warn", [
-              div().font_semibold().child(`Jira didn’t move it to ${e.moveError.to}`),
-              div().whitespace_normal().text_color(t.muted).child(e.moveError.text),
-            ]),
-          ]
-        : []),
+      ...(e.moveError ? [callout("pt-move-error", { tone: "warn", title: `Jira didn’t move it to ${e.moveError.to}`, body: e.moveError.text }).mb(6)] : []),
       ...d.blockers.map((b) =>
         fact(
           "Blocked by",
@@ -603,6 +562,7 @@ export class TaskBlock {
             .on_click(() => this.openCard(b.key))
             .child(div().text_color(t.accent).child(b.key))
             .child(div().text_color(tones.warn).child(b.status)),
+          b.key,
         ),
       ),
       fact("Assignee", d.assignee ?? div().text_color(t.dim).child("nobody")),
@@ -671,7 +631,7 @@ export class TaskBlock {
       );
     const rows = fields.map((f, i) =>
       h_flex()
-        .h(34)
+        .h(HEIGHT.field)
         .pl(10)
         .pr(6)
         .gap(4)
@@ -684,7 +644,7 @@ export class TaskBlock {
             .gap(4)
             .items_center()
             .pr(6)
-            .h(24)
+            .h(HEIGHT.sm)
             .rounded(RADIUS.control)
             .cursor_pointer()
             .text_size(TEXT.meta)
@@ -706,54 +666,35 @@ export class TaskBlock {
           ),
         ),
     );
-    const q = this.search.value().trim().toLowerCase(),
-      used = new Set(fields.map((f) => f.id));
-    const found = q
-      ? (this.all ?? [])
-          .filter((f) => f.name.toLowerCase().includes(q))
-          .sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name))
-          .slice(0, 8)
-      : [];
+    const used = new Set(fields.map((f) => f.id));
     const say = (text) => div().px(10).py(6).whitespace_normal().text_color(t.dim).child(text);
+    const add = () =>
+      openMenu(
+        "pf-add",
+        [...(this.all ?? [])]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((f) => ({
+            label: f.name,
+            hint: used.has(f.id) ? "already shown" : f.type,
+            disabled: used.has(f.id),
+            onSelect: this.choose((cx) => put([...this.fields(), { id: f.id, name: f.name, long: f.long, warn: false }], cx)),
+          })),
+        { filter: "Type a field’s name", placement: "below-start" },
+      );
     return [
       v_flex()
         .rounded(RADIUS.menu)
         .border_1()
         .border_color(t.border)
         .children(rows.length ? rows : [say("Only the status, the assignee and what blocks the task")]),
-      field("pf-search", Input.new(this.search).w_full().text_color(t.foreground), { icon: "search" }).mt(8),
-      ...(!q
-        ? []
-        : [
-            v_flex()
-              .mt(4)
-              .p(4)
-              .rounded(RADIUS.menu)
-              .border_1()
-              .border_color(t.input)
-              .bg(t.popover)
-              .children(
-                !this.all
-                  ? [say("Asking Jira for its fields…")]
-                  : this.allError
-                    ? [say(this.allError)]
-                    : !found.length
-                      ? [say("No such field in this Jira")]
-                      : found.map((f) =>
-                          row(`pf-add-${f.id}`, {
-                            title: f.name,
-                            meta: used.has(f.id) ? "already shown" : f.type,
-                            dim: used.has(f.id),
-                            onClick: used.has(f.id)
-                              ? undefined
-                              : (_e, cx) => {
-                                  put([...fields, { id: f.id, name: f.name, long: f.long, warn: false }], cx);
-                                  this.search.set_value("");
-                                },
-                          }),
-                        ),
-              ),
-          ]),
+      h_flex()
+        .mt(8)
+        .gap(8)
+        .items_center()
+        .child(button("pf-add", this.all ? "Add a field" : "Asking Jira for its fields…", add, { icon: "plus", popover: "pf-add", busy: !this.all }))
+        .when(Boolean(this.allError), (el) =>
+          el.child(div().flex_1().min_w(0).whitespace_normal().text_size(TEXT.meta).text_color(t.dim).child(this.allError)),
+        ),
     ];
   }
 }

@@ -35,7 +35,10 @@ export function botState({ data, started }, now) {
 export class ReviewBot {
   // script() is the path in the settings, current() the PR on screen or null; changed(cx) redraws, done() follows a verdict.
   constructor(cx, { script, current, changed, done }) {
-    Object.assign(this, { script, current, changed, done });
+    this.script = script;
+    this.current = current;
+    this.changed = changed;
+    this.done = done;
     this.entries = new Map(); // "KEY|pr url" -> { key, url, data, at, started, error, loading, sending, confirm }
     this.found = new Map(); // script path -> it is there
     cx.timer.every(3000, (cx) => this.tick(cx));
@@ -96,7 +99,7 @@ export class ReviewBot {
           this.done();
         }
       } catch (err) {
-        e.error = String(err?.message ?? err);
+        e.error = String(/** @type {Error} */ (err)?.message ?? err);
       }
       e.at = Date.now();
       e.loading = false;
@@ -117,7 +120,7 @@ export class ReviewBot {
         e.at = Date.now() - BUSY / 2;
         e.error = null;
       } catch (err) {
-        e.error = `Couldn’t start it: ${String(err?.message ?? err)}`;
+        e.error = `Couldn’t start it: ${String(/** @type {Error} */ (err)?.message ?? err)}`;
       }
       e.sending = false;
       this.changed(cx);
