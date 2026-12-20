@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, window } from "herdr";
+import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, shared, window } from "herdr";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./space-icons.js";
 import { ui, icon } from "./ui.js";
 import { toggleOverlay, overlayClosed } from "./toggle.js";
@@ -319,8 +319,11 @@ export default class Workbench extends View {
 
   initUsage(cx) {
     this.usageMode = props()?.usage ? "bar" : "detail";
-    this.usage = null;
-    this.usagePrefs = {};
+    // The bar's last reading, so the popover shows it at once and only refreshes it (usage.py asks the CLIs: a second).
+    const kept = shared("workbench.usage");
+    this.usage = kept?.usage ?? null;
+    this.usagePrefs = kept?.prefs ?? {};
+    this.usageRead = Boolean(kept);
     if (checking()) return;
     const load = (cx) => cx.spawn(async (cx) => {
       const [r, b] = await Promise.all([
@@ -329,6 +332,8 @@ export default class Workbench extends View {
       ]);
       try { this.usage = JSON.parse(r?.stdout ?? "null"); } catch { this.usage = null; }
       this.usagePrefs = b.data.usage ?? {};
+      this.usageRead = true;
+      if (this.usage) setShared("workbench.usage", { usage: this.usage, prefs: this.usagePrefs });
       cx.notify();
     });
     load(cx);
@@ -387,7 +392,7 @@ export default class Workbench extends View {
             .child(k.text("meta", `as of ${ago(u.at)} ago`, 11)))
           .child(h_flex().gap(14).children(ws.map((w) => h_flex().gap(6).items_center().text_size(11.5)
             .child(div().text_color(t.dim).child(w.label)).child(this.bar(t, w.left, 70)).child(div().child(`${w.left}% left`)))));
-      }) : [k.text("meta", "No usage yet: Claude reports it while a session runs; Codex in its session files.", 12)]);
+      }) : [k.text("meta", this.usageRead ? "No usage yet: Claude reports it while a session runs; Codex in its session files." : "Loading…", 12)]);
   }
 
   usageSettings(t) {
