@@ -5,9 +5,11 @@ DOTFILES="$HOME/dotfiles"
 
 # COMMON SYMLINKS
 mkdir -p ~/.config
-rm -rf ~/.zshrc ~/.gitconfig ~/.tmux.conf ~/.config/{gitui,nvim,wezterm,yazi}
+rm -rf ~/.zshrc ~/.zshenv ~/.zprofile ~/.gitconfig ~/.tmux.conf ~/.config/{gitui,nvim,wezterm,yazi}
 
 ln -s "$DOTFILES/zsh/zshrc" ~/.zshrc
+ln -s "$DOTFILES/zsh/zshenv" ~/.zshenv
+ln -s "$DOTFILES/zsh/zprofile" ~/.zprofile
 ln -s "$DOTFILES/gitconfig" ~/.gitconfig
 ln -s "$DOTFILES/tmux.conf" ~/.tmux.conf
 ln -s "$DOTFILES/nvim" ~/.config/nvim
@@ -33,16 +35,14 @@ ln -sfn "$DOTFILES/herdr-app" ~/.config/herdr-app
 mkdir -p ~/.config/worktrunk/pre-start.d
 ln -sfn "$DOTFILES/worktrunk/config.toml" ~/.config/worktrunk/config.toml
 
-git config --global core.excludesfile ~/.global_ignore
-touch ~/.global_ignore
+mkdir -p ~/.config/git
+ln -sfn "$DOTFILES/git/ignore" ~/.config/git/ignore
 touch ~/.hushlogin
 
 if [[ "$OS" == "Darwin" ]]; then
     # macOS
     command -v brew >/dev/null || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     brew bundle --file "$DOTFILES/Brewfile"
-
-    git config --global credential.helper osxkeychain
 
     rm -rf ~/.config/{yabai,skhd}
     ln -s "$DOTFILES/yabai" ~/.config/yabai
@@ -52,7 +52,6 @@ if [[ "$OS" == "Darwin" ]]; then
     skhd --start-service
     echo "$(whoami) ALL=(root) NOPASSWD: sha256:$(shasum -a 256 $(which yabai) | cut -d " " -f 1) $(which yabai) --load-sa" | sudo tee /private/etc/sudoers.d/yabai
     sudo yabai --load-sa
-    [[ -f ~/.ssh/id_rsa ]] && ssh-add ~/.ssh/id_rsa
 
 elif [[ "$OS" == "Linux" ]]; then
     # Linux — install packages from Pacfile

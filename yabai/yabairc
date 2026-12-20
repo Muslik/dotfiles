@@ -14,16 +14,11 @@
 yabai -m signal --add event=dock_did_restart action="sudo yabai --load-sa"
 sudo yabai --load-sa
 
-#!/usr/bin/env sh
-
-SPACEBAR_HEIGHT=0
-
 # global settings
 yabai -m config mouse_follows_focus          off
 yabai -m config focus_follows_mouse          autofocus
 
 yabai -m config window_placement             second_child
-yabai -m config window_topmost               off
 
 yabai -m config window_opacity               off
 yabai -m config window_opacity_duration      0.0
@@ -40,7 +35,6 @@ yabai -m config mouse_action1                move
 yabai -m config mouse_action2                resize
 
 # general space settings
-yabai -m config external_bar all:$SPACEBAR_HEIGHT:0
 yabai -m config layout                       bsp
 yabai -m config top_padding                  24
 yabai -m config bottom_padding               20
@@ -73,4 +67,3 @@ yabai -m rule --add app="^Discord$" space=4
 yabai -m rule --add app="^Spotify$" space=3
 
 echo "yabai configuration loaded.."
-

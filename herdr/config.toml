@@ -89,14 +89,13 @@ open_notification_target = "prefix+shift+o"  # moved: prefix+o cycles panes
 #   prefix+? help stays on herdr's built-in binding
 
 # prefix+, renames one tab by hand; prefix+< names every tab after its worktree.
-# ~/dotfiles/bin is not on PATH, and it is unclear whether herdr runs this string
-# through a shell, so go through sh explicitly — correct either way.
+# bin/* is linked into ~/.local/bin by init.sh.
 # Must stay last: [[keys.command]] ends the [keys] table, and TOML will not let
 # it be reopened afterwards.
 [[keys.command]]
 key = "prefix+shift+comma"
 type = "shell"
-command = '/bin/sh -c "$HOME/dotfiles/bin/herdr-tab-names --all"'
+command = 'herdr-tab-names --all'
 
 [ui]
 sidebar_collapsed_mode = "compact"

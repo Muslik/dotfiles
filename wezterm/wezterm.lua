@@ -44,7 +44,6 @@ local config = {
   term = 'xterm-256color',
   debug_key_events = false,
   window_background_opacity = 1,
-  macos_window_background_blur = 20,
   window_padding = {
     left = 20,
     right = 20,
@@ -59,7 +58,7 @@ local config = {
       mods = 'CTRL|SHIFT',
       action = wezterm.action_callback(function(window, pane)
         local overrides = window:get_config_overrides() or {}
-        if overrides.window_background_opacity == 1.0 then
+        if (overrides.window_background_opacity or 1.0) == 1.0 then
           overrides.window_background_opacity = 0.9
           overrides.macos_window_background_blur = 20
         else

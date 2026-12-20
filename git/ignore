@@ -1,0 +1,8 @@
+.worktrees
+node_modules
+.omx
+.omc
+
+**/.claude/settings.local.json
+
+**/.claude/.cc-writes/

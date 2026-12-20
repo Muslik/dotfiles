@@ -1,5 +1,4 @@
 tap "asmvik/formulae", "https://github.com/asmvik/homebrew-formulae.git", trusted: true
-tap "homebrew/services"
 tap "ngrok/ngrok"
 # Run your GitHub Actions locally
 brew "act"
@@ -9,20 +8,12 @@ brew "age"
 brew "agg"
 # Record and share terminal sessions
 brew "asciinema"
-# Automatic configure script builder
-brew "autoconf"
 # Tool for generating GNU Standards-compliant Makefiles
 brew "automake"
-# Cryptographic recipes and primitives for Python
-brew "cryptography"
-# Interpreted, interactive, object-oriented programming language
-brew "python@3.13"
 # Official Amazon AWS command-line interface
 brew "awscli"
 # Clone of cat(1) with syntax highlighting and Git integration
 brew "bat"
-# Next generation open source RPC library and framework
-brew "grpc"
 # Generate compilation database for clang tooling
 brew "bear"
 # C unit testing framework
@@ -33,8 +24,6 @@ brew "clang-format"
 brew "cloudflared"
 # Cross-platform make
 brew "cmake"
-# C++ libraries for cloud-based client-server communication
-brew "cpprestsdk"
 # Unit testing framework for C++
 brew "cppunit"
 # Lightweight DNS forwarder and DHCP server
@@ -43,10 +32,6 @@ brew "dnsmasq", link: false
 brew "docker"
 # Isolated development environments using Docker
 brew "docker-compose"
-# Generic library support script
-brew "libtool"
-# Programming language for highly scalable real-time systems
-brew "erlang"
 # Functional metaprogramming aware language built on Erlang VM
 brew "elixir"
 # Play, record, convert, and stream select audio and video codecs
@@ -91,8 +76,6 @@ brew "lazygit"
 brew "llvm"
 # Rainbows and unicorns in your console!
 brew "lolcat"
-# Powerful, lightweight programming language
-brew "lua"
 # Package manager for the Lua programming language
 brew "luarocks"
 # Simple tool to make locally trusted development certificates
@@ -117,8 +100,6 @@ brew "pkgconf"
 brew "poppler"
 # Object-relational database system
 brew "postgresql@16", restart_service: :changed
-# File browser
-brew "ranger"
 # Persistent key-value database, with built-in net interface
 brew "redis"
 # Search tool like grep and The Silver Searcher
@@ -167,5 +148,3 @@ brew "asmvik/formulae/skhd"
 brew "asmvik/formulae/yabai", args: ["HEAD"], trusted: true
 # Reverse proxy, secure introspectable tunnels to localhost
 cask "ngrok"
-# Keyboard-driven, vim-like browser based on PyQt5
-cask "qutebrowser"
