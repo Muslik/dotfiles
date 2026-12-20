@@ -67,3 +67,4 @@ layouts/my-main.json
 
 # Copies of lib/ that tools/sync.py puts into each mod
 mods/*/lib/
+__pycache__/
