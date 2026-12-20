@@ -1,8 +1,10 @@
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { settings, theme } from "herdr";
 import { highlightLines, tokenColor } from "../ui/highlight.js";
-import { legacyIcon } from "../ui/legacy-icons.js";
+import { iconButton } from "../ui/controls.js";
+import { icon as lucide } from "../ui/icons.js";
+import { ICON, RADIUS, TEXT, mono, tint } from "../ui/tokens.js";
 
 // The review window without its data source: file tree, diff rows with bat highlighting, the "+" gutter,
 // scroll areas and buttons. A source subclasses DiffReview and supplies:
@@ -13,10 +15,9 @@ import { legacyIcon } from "../ui/legacy-icons.js";
 //   describe(e)                                         an error as text
 //   onDiff(path, diff, cx)                              optional: after a diff arrives
 // Bitbucket PRs (review.js) and local git worktrees (mods/wt-review) are the two sources.
-// Copied into mods/wt-review by workbench/sync.py.
+// Copied into the mods that import it by tools/sync.py.
 
 export const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
-export const icon = (name) => legacyIcon("bitbucket-pr/icons", name);
 export const initials = (name) => name.split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 export const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
@@ -111,7 +112,7 @@ export function layoutRows(diff, tokens, showThread) {
     .filter((th) => !placed.has(th.id));
   const body = [];
   for (const [hi, h] of diff.hunks.entries()) {
-    body.push({ kind: "hunk", h: 22, key: `h${hi}`, text: `@@ −${h.sourceLine},${h.sourceSpan} +${h.destinationLine},${h.destinationSpan} @@` });
+    body.push({ kind: "hunk", h: 24, key: `h${hi}`, text: `@@ −${h.sourceLine},${h.sourceSpan} +${h.destinationLine},${h.destinationSpan} @@` });
     for (const [li, l] of h.lines.entries()) {
       body.push({ kind: "line", h: 20, key: `h${hi}l${li}`, line: l, tokens: tokens[hi][li] });
       for (const th of anchoredHere(l)) {
@@ -162,7 +163,7 @@ export class DiffReview {
   mount(cx) {
     const part = (draw) => cx.new(Part, { draw: (cx) => {
       this.t = theme();
-      this.mono = settings().font ?? "JetBrains Mono";
+      this.mono = mono();
       return draw(this.t, cx);
     } });
     this.parts = {
@@ -301,25 +302,6 @@ export class DiffReview {
     });
   }
 
-  iconButton(id, name, label, onClick, color) {
-    const t = this.t;
-    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-      .text_color(color ?? t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .tooltip(label).accessibility_label(label).on_click(onClick).child(svg(icon(name)).size(14));
-  }
-
-  textButton(id, label, name, onClick, { strong = false, disabled = false } = {}) {
-    const t = this.t;
-    return h_flex().id(id).h(26).px(10).gap(6).items_center().rounded(6).text_size(12)
-      .when(strong, (el) => el.bg(t.raised).border_1().border_color(t.input))
-      .text_color(disabled ? t.dim : strong ? t.foreground : t.muted)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick))
-      .when(Boolean(name), (el) => el.child(svg(icon(name)).size(13)))
-      .child(label);
-  }
-
   avatar(t, name) {
     const palette = [t.ansi6, t.ansi3, t.ansi5, t.ansi4, t.ansi2];
     return div().size(20).flex_none().rounded_full().flex().items_center().justify_center()
@@ -327,9 +309,9 @@ export class DiffReview {
   }
 
   errorBar(t) {
-    return h_flex().px(12).py(6).gap(8).items_center().bg(`${t.ansi1}17`).border_b(1).border_color(t.border)
+    return h_flex().px(12).py(6).gap(8).items_center().bg(tint(t.ansi1, 0.09)).border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.ansi1).child(this.error))
-      .child(this.iconButton("rv-error-close", "x", "Dismiss", (_e, cx) => { this.error = null; this.redraw(cx); }));
+      .child(iconButton("rv-error-close", "x", "Dismiss", (_e, cx) => { this.error = null; this.redraw(cx); }, { size: "sm" }));
   }
 
   // A scrolling column; its children keep their height (flex_shrink_0).
@@ -361,10 +343,10 @@ export class DiffReview {
   // A folder row, with a badge while folded.
   dirRow(t, r, b) {
     const open = !this.collapsed.has(r.path);
-    return h_flex().id(`rv-dir-${r.i}`).h(24).pl(4 + r.depth * 12).pr(8).gap(4).items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.muted)
+    return h_flex().id(`rv-dir-${r.i}`).h(24).pl(4 + r.depth * 12).pr(8).gap(4).items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.body).text_color(t.muted)
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { open ? this.collapsed.add(r.path) : this.collapsed.delete(r.path); this.redraw(cx); })
-      .child(svg(icon(open ? "down" : "right")).size(12).text_color(t.dim))
+      .child(lucide(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim }))
       .child(div().flex_1().min_w(0).truncate().child(r.label))
       .when(Boolean(b) && !open, (el) => el.child(b));
   }
@@ -374,8 +356,8 @@ export class DiffReview {
     const entry = this.images.get(path) ?? {};
     const type = (this.files ?? []).find((f) => f.path === path)?.type;
     const side = (label, rel, expected) => v_flex().flex_1().min_w(0).gap(6)
-      .child(div().text_size(11).text_color(t.dim).child(label.toUpperCase()))
-      .child(div().h(560).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).flex().items_center().justify_center().overflow_hidden()
+      .child(div().text_size(TEXT.meta).text_color(t.dim).child(label.toUpperCase()))
+      .child(div().h(560).w_full().rounded(RADIUS.menu).border_1().border_color(t.border).bg(t.surface).flex().items_center().justify_center().overflow_hidden()
         .child(rel ? image(rel).size_full() : div().text_color(t.dim).child(expected ? (entry.error ? "Unavailable" : "Loading…") : label === "Before" ? "Added here" : "Deleted here")));
     return v_flex().p(12).gap(8)
       .child(h_flex().gap(12)
@@ -385,7 +367,7 @@ export class DiffReview {
   }
 
   hunkRow(t, r) {
-    return h_flex().id(`hk-${r.key}`).on_hover((h, cx) => { if (h) this.hoverAt(null, cx); }).h(22).items_center().px(12).bg(`${t.accent}0f`).font_family(this.mono).text_size(11.5).text_color(t.dim).child(r.text);
+    return h_flex().id(`hk-${r.key}`).on_hover((h, cx) => { if (h) this.hoverAt(null, cx); }).h(24).items_center().px(12).bg(tint(t.accent, 0.06)).font_family(this.mono).text_size(TEXT.meta).text_color(t.dim).child(r.text);
   }
 
   lineRow(t, r) {
@@ -397,7 +379,7 @@ export class DiffReview {
       .child(div().w(104).flex_none().text_size(11.5).text_color(tone)
         .child(`${num(added ? null : l.source, 5)}${num(removed ? null : l.destination, 6)}  ${added ? "+" : removed ? "−" : " "}`))
       .children(this.runs(t, r.tokens).map(([text, c]) => div().flex_none().text_size(12.5).text_color(c).child(text)));
-    return added || removed ? row.bg(`${tone}1a`) : row.hover((s) => s.bg(`${t.accent}12`));
+    return added || removed ? row.bg(tint(tone, 0.1)) : row.hover((s) => s.bg(tint(t.accent, 0.07)));
   }
 
   // A line's text in as few pieces as its colors allow; very long lines are cut.
@@ -419,11 +401,11 @@ export class DiffReview {
   plus(t) {
     const key = this.hoverLine, at = key && this.tops.get(key);
     if (!at) return div();
-    return div().absolute().left(84).top(at.top + 1).id("ln-add").size(18).rounded(5).bg(t.accent)
+    return div().absolute().left(84).top(at.top + 1).id("ln-add").size(18).rounded(RADIUS.control).bg(t.accent)
       .text_color(t.accent_foreground ?? t.background).flex().items_center().justify_center().cursor_pointer().font_semibold()
       .tooltip("Comment on this line").on_click((_e, cx) => {
         const now = this.tops.get(key);
         if (now) this.openComposer(key, now.line, cx);
-      }).child("+");
+      }).child(lucide("plus", { size: ICON.sm }));
   }
 }

@@ -1,8 +1,7 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
-import { button, checkbox, glyph, longList, plural, section } from "./widgets.js";
-import { anchor } from "../ui/popover.js";
-import { icon } from "../ui/icons.js";
+import { longList, plural } from "./widgets.js";
+import { button, checkbox, empty, section } from "../ui/controls.js";
 
 const MARK = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], MODIFY: ["M", "ansi3"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"], CONFLICT: ["!", "ansi1"] };
 const when = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -13,7 +12,7 @@ function fileRow(p, t, f, indent, label) {
     .when(p.selected === f.path, (el) => el.bg(t.selected)).when(p.selected !== f.path, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click((_e, cx) => { p.area = "files"; p.handle.focus(); p.pick(f.path, cx); })
     .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); p.fileMenu(f, e); })
-    .when(wip && !f.conflict && !solved, (el) => el.child(checkbox(t, `c-${f.path}`, f.check, (cx) => p.toggleStage([f], cx), f.check === 1 ? "Unstage" : "Stage")))
+    .when(wip && !f.conflict && !solved, (el) => el.child(checkbox(`c-${f.path}`, f.check, (_e, cx) => p.toggleStage([f], cx), { tip: f.check === 1 ? "Unstage" : "Stage" })))
     .child(div().w(11).flex_none().text_size(11).font_semibold().text_color(solved ? t.ansi2 : t[tone]).child(solved ? "✓" : letter))
     .child(div().flex_1().min_w(0).truncate().when(Boolean(f.from), (el) => el.tooltip(`Was ${f.from}`)).child(label ?? f.path.split("/").at(-1)))
     .when(Boolean(f.conflict), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(f.why)))
@@ -31,23 +30,23 @@ export function filesView(p, t) {
   const files = p.files ?? [], rows = [];
   if (p.sel.kind === "wip" && p.conflictMode()) {
     const met = files.filter((f) => p.met.has(f.path)), rest = files.filter((f) => !p.met.has(f.path));
-    if (met.length) rows.push({ key: "s:met", h: 26, el: () => section(t, `CONFLICTS · ${met.length}`) }, ...met.map((f) => ({ key: `f:${f.path}`, h: 26, path: f.path, el: () => fileRow(p, t, f, 8) })));
-    if (rest.length) rows.push({ key: "s:rest", h: 26, el: () => section(t, `OTHER CHANGES · ${rest.length}`) }, ...treeItems(p, t, new Set(rest.map((f) => f.path))));
+    if (met.length) rows.push({ key: "s:met", h: 24, el: () => section("gf-s-met", "Conflicts", { count: met.length }).px(8) }, ...met.map((f) => ({ key: `f:${f.path}`, h: 26, path: f.path, el: () => fileRow(p, t, f, 8) })));
+    if (rest.length) rows.push({ key: "s:rest", h: 24, el: () => section("gf-s-rest", "Other changes", { count: rest.length }).px(8) }, ...treeItems(p, t, new Set(rest.map((f) => f.path))));
   } else rows.push(...treeItems(p, t, new Set(files.map((f) => f.path))));
   p.fileOrder = rows.filter((r) => r.path).map((r) => r.path);
   return v_flex().size_full().min_h(0)
     .child(p.sel.kind === "wip" ? stageHeader(p, t, files) : detail(p, t, files))
     .child(longList(p, "gf-list", p.treeScroll, "files", rows))
-    .when(Boolean(p.files) && !files.length, (el) => el.child(div().absolute().top(44).px(14).text_color(t.dim).child(p.sel.kind === "wip" ? "No uncommitted changes" : "No files changed")));
+    .when(Boolean(p.files) && !files.length, (el) => el.child(div().absolute().top(44).left(0).right(0).child(empty({ icon: p.sel.kind === "wip" ? "circle-check" : "files", title: p.sel.kind === "wip" ? "No uncommitted changes" : "No files changed" }))));
 }
 
 function stageHeader(p, t, files) {
   if (p.conflictMode()) return div();
   const full = files.filter((f) => f.check === 1).length, staged = p.staged();
   return h_flex().h(34).pl(14).pr(8).gap(7).items_center().flex_none().text_size(11.5).text_color(t.dim)
-    .when(files.length > 0, (el) => el.child(checkbox(t, "gf-all", full === files.length ? 1 : staged ? 2 : 0, (cx) => p.toggleStage(files, cx), full === files.length ? "Unstage all" : "Stage all"))
+    .when(files.length > 0, (el) => el.child(checkbox("gf-all", full === files.length ? 1 : staged ? 2 : 0, (_e, cx) => p.toggleStage(files, cx), { tip: full === files.length ? "Unstage all" : "Stage all" }))
       .child(div().flex_1().child(`${staged} of ${files.length} staged`))
-      .child(button(t, "gf-revert", "Revert all…", (_e, cx) => p.askRevert(files, cx))));
+      .child(button("gf-revert", "Revert all…", (_e, cx) => p.askRevert(files, cx), { kind: "ghost", size: "sm" })));
 }
 
 function detail(p, t, files) {
@@ -67,8 +66,8 @@ function detail(p, t, files) {
       .child(div().id("gc-hash").cursor_pointer().font_family(p.mono).tooltip("Copy the full hash").hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => cx.write_to_clipboard(c.sha)).child(c.sha.slice(0, 10)))
       .when(c.parents.length > 1, (el) => el.child("· merge, shown against its first parent")))
     .child(h_flex().gap(6).items_center()
-      .when(Boolean(c.url), (el) => el.child(button(t, "gc-web", "Open on remote", (_e, cx) => cx.open_url(c.url), { kind: "strong" })))
-      .child(anchor(button(t, "gc-more", h_flex().gap(4).items_center().child("Actions").child(icon("chevron-down", { size: 12 })), () => p.commitMenu({ ...c, subject }, `commit-${p.id}`), { kind: "strong" }), `commit-${p.id}`)))
+      .when(Boolean(c.url), (el) => el.child(button("gc-web", "Open on remote", (_e, cx) => cx.open_url(c.url))))
+      .child(button("gc-more", "Actions", () => p.commitMenu({ ...c, subject }, `commit-${p.id}`), { icon: "chevron-down", popover: `commit-${p.id}` })))
     .child(h_flex().gap(8).text_size(11.5).text_color(t.dim).child(div().flex_1().child(p.files ? plural(files.length, "file") : "Loading…"))
       .child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`)));
 }
@@ -77,7 +76,7 @@ export function formView(p, t) {
   const box = v_flex().w_full().flex_none().border_t(1).border_color(t.border).p(8).gap(7), busy = p.workers().find((a) => a.status === "working");
   if (p.conflictMode()) {
     const left = (p.status?.files ?? []).some((f) => f.conflict);
-    return left ? box.child(button(t, "gm-agent", "Ask an agent to resolve", (_e, cx) => p.askAgent(cx), { kind: "strong", disabled: !p.workers().length, tip: p.workers().length ? "Sends the list of files; you continue yourself" : "No agent works in this folder" })) : div();
+    return left ? box.child(button("gm-agent", "Ask an agent to resolve", (_e, cx) => p.askAgent(cx), { disabled: !p.workers().length, tip: p.workers().length ? "Sends the list of files; you continue yourself" : "No agent works in this folder" })) : div();
   }
   const n = p.staged(), can = p.canCommit(), pushed = p.amend && p.status?.own && !p.status.ahead;
   return box
@@ -89,9 +88,8 @@ export function formView(p, t) {
     .child(h_flex().gap(5).items_center()
       .child(h_flex().id("gm-amend").gap(3).px(2).items_center().cursor_pointer().text_size(12).text_color(p.amend ? t.foreground : t.muted).tooltip("Replace the last commit")
         .when(Boolean(p.status?.oid), (el) => el.on_click((_e, cx) => p.toggleAmend(cx)))
-        .child(div().size(13).rounded(3).border_1().border_color(p.amend ? t.accent : t.dim).flex().items_center().justify_center()
-          .when(Boolean(p.amend), (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background).child(svg(glyph("check")).size(10)))).child("Amend"))
+        .child(checkbox("gm-amend-box", Boolean(p.amend), (_e, cx) => { if (p.status?.oid) p.toggleAmend(cx); })).child("Amend"))
       .child(div().flex_1())
-      .child(button(t, "gm-push", "Commit & push", (_e, cx) => p.commitStaged(cx, true), { kind: "strong", disabled: !can, h: 28 }))
-      .child(button(t, "gm-commit", p.amend ? "Amend" : n ? `Commit ${n}` : "Commit", (_e, cx) => p.commitStaged(cx, false), { kind: "solid", disabled: !can, h: 28, tip: can ? "⌘↵" : n || p.amend ? "Write a message" : "Stage something first" })));
+      .child(button("gm-push", "Commit & push", (_e, cx) => p.commitStaged(cx, true), { disabled: !can }))
+      .child(button("gm-commit", p.amend ? "Amend" : n ? `Commit ${n}` : "Commit", (_e, cx) => p.commitStaged(cx, false), { kind: "primary", disabled: !can, tip: can ? "⌘↵" : n || p.amend ? "Write a message" : "Stage something first" })));
 }

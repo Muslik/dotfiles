@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { theme, settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
-import { DiffReview, fileTree, icon, hash, IMAGE } from "./lib/review/review-core.js";
+import { DiffReview, fileTree, hash, IMAGE } from "./lib/review/review-core.js";
 import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
 import { readJson, updateJson } from "./lib/config/workbench-config.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
@@ -9,11 +9,13 @@ import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fil
 import { gateFor, answer } from "./plannotator.js";
 import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
 import { revertHunk, stagedCount } from "./lib/git-ui/git.js";
-import { checkbox, plural } from "./lib/git-ui/widgets.js";
-import { anchor, popoverOpen, togglePopover } from "./lib/ui/popover.js";
+import { plural } from "./lib/git-ui/widgets.js";
+import { button, checkbox, count, empty, iconButton, loading, pill, section, segments, tag } from "./lib/ui/controls.js";
+import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
-import { icon as kitIcon } from "./lib/ui/icons.js";
+import { icon } from "./lib/ui/icons.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
 // pile up as drafts and go to the agent in one message; its REVIEW: line comes back under each comment.
@@ -25,7 +27,8 @@ const GENERAL = "\u0000general";
 const ELSEWHERE = "\u0000elsewhere";
 const isPseudo = (key) => key === GENERAL || key === ELSEWHERE;
 const STATUS = { MODIFY: ["M", "ansi3"], ADD: ["A", "ansi6"], DELETE: ["D", "ansi1"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"] };
-const SEVERITY = { blocker: "ansi1", major: "ansi3", minor: "ansi4", nit: "dim" };
+/** @type {Record<string, "blocked" | "working" | "accent" | "idle">} */
+const SEVERITY = { blocker: "blocked", major: "working", minor: "accent", nit: "idle" };
 const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const stateFile = (root) => `data/reviews/${hash(root).toString(16)}-${root.split("/").at(-1).replace(/[^\w.-]+/g, "_")}.json`;
 const firstLine = (text) => (text ?? "").trim().split("\n")[0];
@@ -514,14 +517,11 @@ export class LocalReview extends DiffReview {
 
   gateBar(t, gate) {
     const drafts = this.drafts().length;
-    return h_flex().px(12).py(6).gap(8).items_center().bg(`${t.accent}17`).border_b(1).border_color(t.border)
-      .child(svg(icon("comment")).size(14).flex_none().text_color(t.accent))
+    return h_flex().px(12).py(6).gap(8).items_center().bg(tint(t.accent, 0.09)).border_b(1).border_color(t.border)
+      .child(icon("message-square", { color: t.accent }))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.foreground)
         .child(drafts ? `The agent waits for this review in Plannotator: Send gives it your ${drafts} comment${drafts > 1 ? "s" : ""}.` : "The agent waits for this review in Plannotator."))
-      .child(div().id("wr-gate-approve").h(24).px(10).flex().flex_none().items_center().rounded(6).text_size(12).font_medium()
-        .bg(t.solid).text_color(t.solid_foreground).cursor_pointer().hover((s) => s.opacity(0.85))
-        .when(this.sending, (el) => el.opacity(0.5))
-        .on_click((_e, cx) => this.approveGate(gate, cx)).child(this.sending ? "Sending…" : "Looks good"));
+      .child(button("wr-gate-approve", this.sending ? "Sending…" : "Looks good", (_e, cx) => this.approveGate(gate, cx), { kind: "primary", size: "sm", disabled: Boolean(this.sending) }));
   }
 
   // Numbers the comments, refreshes the lines of resent ones, hands them over and marks them sent.
@@ -810,7 +810,7 @@ export class LocalReview extends DiffReview {
   render(cx) {
     const t = theme();
     this.t = t;
-    this.mono = settings().font ?? "JetBrains Mono";
+    this.mono = mono();
     if (this.state) this.ensureDiff(this.selected, cx);
     const stop = (_e, cx) => cx.stop_propagation(), gate = this.root ? gateFor(this.root) : null, g = this.git;
     if (g) Object.assign(g, { t, mono: this.mono });
@@ -838,7 +838,7 @@ export class LocalReview extends DiffReview {
       .when(Boolean(gate), (el) => el.child(this.gateBar(t, gate)))
       .when(Boolean(this.error), (el) => el.child(this.errorBar(t)))
       .child(!this.state
-        ? div().p(16).text_color(t.dim).child(this.loading ? "Loading…" : this.cwd ? "" : "No folder to review")
+        ? (this.loading ? loading("Loading…") : div().p(16).text_color(t.dim).child(this.cwd ? "" : "No folder to review"))
         : h_flex().id("wr-body").flex_1().min_h(0).on_mouse_down("left", stop)
           .when(Boolean(this.narrow), (el) => el.child(v_flex().size_full().min_w(0)
             .child(h_flex().w_full().h(g ? "50%" : "32%").flex_none().overflow_hidden().child(left.w_full()))
@@ -850,8 +850,7 @@ export class LocalReview extends DiffReview {
       .when(Boolean(g?.job), (el) => el.child(g.jobBar(t).border_t(1)))
       .when(Boolean(g?.error), (el) => el.child(gitError(g, t)))
       .when(Boolean(this.state && g?.parts && g.composing), (el) => el.child(composeArea(this, g, t)))
-      .when(Boolean(this.state && g?.parts), (el) => el.child(gitBar(this, g, t)))
-      .when(Boolean(g?.dialog), (el) => el.child(g.dialogView(t)));
+      .when(Boolean(this.state && g?.parts), (el) => el.child(gitBar(this, g, t)));
   }
 
   // The files, and in the pane the History under them.
@@ -871,85 +870,64 @@ export class LocalReview extends DiffReview {
     return conflictSide(this, g, t, g.openConflict()?.path === this.selected ? diffBox(this, g) : own);
   }
 
-  tag(t, text, color, tint) {
-    return div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5)
-      .when(Boolean(tint), (el) => el.bg(`${tint}24`)).when(!tint, (el) => el.border_1().border_color(t.input))
-      .text_color(color ?? t.muted).child(text);
-  }
-
   sendButton(t) {
     const agent = this.agent(), list = this.agentList(), drafts = this.drafts().length;
     const who = agent ? `${appName(agent.app)}${keyOf(this.branch) ? ` · ${keyOf(this.branch)}` : ""}` : "";
-    const base = h_flex().id("wr-send").h(28).px(11).gap(6).items_center().rounded(7).text_size(12).flex_none()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
-    const mark = agent?.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(13) : image(agent.program.icon).size(13)) : null;
-    let button;
+    const mark = agent?.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(ICON.md) : image(agent.program.icon).size(ICON.md)) : null;
+    // The agent's own icon before the text: the kit button takes a Lucide name, so the label carries it.
+    const marked = (text) => /** @type {any} */ (mark ? h_flex().gap(6).items_center().child(mark).child(text) : text);
+    let el;
     const starting = !agent && Date.now() - (this.startedAt ?? 0) < 20000;
     if (!agent && !this.sending) {
-      button = starting ? base.bg(t.raised).text_color(t.muted).child("Starting the agent…")
-        : base.cursor_pointer().tooltip("No agent works in this worktree")
-          .map((el) => drafts ? el.bg(t.solid).text_color(t.solid_foreground).font_medium().hover((s) => s.opacity(0.9)) : el.bg(t.raised).border_1().border_color(t.input).hover((s) => s.bg(t.hover)))
-          .map((el) => anchor(el, this.keys.start)).on_click(() => this.toggleStart())
-          .child(svg(icon("play")).size(11)).child(drafts ? `Start agent with ${drafts} comment${drafts > 1 ? "s" : ""}` : "Start agent");
-    } else if (this.sending) button = base.bg(t.raised).text_color(t.muted).child("Sending…");
+      el = starting ? button("wr-send", "Starting the agent…", () => {}, { disabled: true })
+        : button("wr-send", drafts ? `Start agent with ${drafts} comment${drafts > 1 ? "s" : ""}` : "Start agent", () => this.toggleStart(),
+          { kind: drafts ? "primary" : "secondary", icon: "play", tip: "No agent works in this worktree", popover: this.keys.start });
+    } else if (this.sending) el = button("wr-send", "Sending…", () => {}, { disabled: true });
     else if (this.waiting) {
-      button = base.cursor_pointer().bg(t.raised).border_1().border_color(t.input).text_color(t.muted)
-        .tooltip(agent.status === "blocked" ? "The agent asks you something in its terminal: sends once you answer. Click to cancel." : "Sends when the agent is free. Click to cancel.")
-        .on_click((_e, cx) => { this.waiting = null; this.redraw(cx); })
-        .child(kitIcon("loader-circle", { size: 12 }).spin(900)).child(agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`);
-    } else if (!drafts) button = base.bg(t.raised).border_1().border_color(t.input).text_color(t.dim).when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who}`);
+      el = button("wr-send", agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`,
+        (_e, cx) => { this.waiting = null; this.redraw(cx); },
+        { icon: "clock", tip: agent.status === "blocked" ? "The agent asks you something in its terminal: sends once you answer. Click to cancel." : "Sends when the agent is free. Click to cancel." });
+    } else if (!drafts) el = button("wr-send", marked(`Send to ${who}`), () => {}, { disabled: true });
     else {
-      button = base.cursor_pointer().bg(`${t.accent}1f`).border_1().border_color(t.accent).text_color(t.accent).font_medium().hover((s) => s.bg(`${t.accent}33`))
-        .tooltip(!takesMessage(agent) ? "Sends when the agent is free" : agent.status === "working" ? "One message with every draft. The agent works now and takes it as its next message" : "One message with every draft")
-        .on_click((_e, cx) => this.sendComments(this.drafts(), cx))
-        .when(Boolean(mark), (el) => el.child(mark)).child(`Send to ${who} · ${drafts}`);
+      el = button("wr-send", marked(`Send to ${who} · ${drafts}`), (_e, cx) => this.sendComments(this.drafts(), cx), {
+        kind: "primary",
+        tip: !takesMessage(agent) ? "Sends when the agent is free" : agent.status === "working" ? "One message with every draft. The agent works now and takes it as its next message" : "One message with every draft",
+      });
     }
-    return h_flex().gap(2).items_center().child(button)
-      .when(list.length > 1, (el) => el.child(this.agentChooser(t)));
+    return h_flex().gap(2).items_center().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(el)
+      .when(list.length > 1, (el) => el.child(this.agentChooser()));
   }
 
   // The agent the comments go to: a menu hanging under its chevron, right edges aligned.
-  agentChooser(t) {
-    const key = this.keys.agents, open = popoverOpen(key);
-    return anchor(div().id("wr-agents-button").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-      .text_color(open ? t.foreground : t.muted).when(open, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .tooltip("Choose the agent").accessibility_label("Choose the agent").child(svg(icon("down")).size(14)), key)
-      .on_click(() => openMenu(key, this.agentList().map((a) => ({
-        label: a.pane_name || a.title || appName(a.app), hint: `${a.address} · ${a.status}`, checked: this.agent()?.address === a.address,
-        onSelect: (cx) => { this.agentPick = a.address; this.redraw(cx); },
-      })), { width: 300 }));
+  agentChooser() {
+    const key = this.keys.agents;
+    return iconButton("wr-agents-button", "chevron-down", "Choose the agent", () => openMenu(key, this.agentList().map((a) => ({
+      label: a.pane_name || a.title || appName(a.app), hint: `${a.address} · ${a.status}`, checked: this.agent()?.address === a.address,
+      onSelect: (cx) => { this.agentPick = a.address; this.redraw(cx); },
+    })), { width: 300 }), { popover: key });
   }
 
   // Only the review, nothing here goes to git: what is looked at, the AI pre-review, the comments for the agent.
   topBar(t) {
     const scope = this.state?.scope;
     const label = { uncommitted: "Uncommitted", since: "Since review", branch: `vs ${(this.rev?.base ?? "base").replace(/^origin\//, "")}` };
-    const seg = (id) => {
-      const files = this.scopes[id]?.files;
-      const on = scope === id;
-      return h_flex().id(`wr-scope-${id}`).px(9).py(3).gap(6).rounded(5).text_size(12).flex_none()
-        .when(on, (el) => el.bg(t.raised).text_color(t.foreground))
-        .when(!on, (el) => el.text_color(files ? t.muted : t.dim))
-        .when(Boolean(files), (el) => el.cursor_pointer().on_click((_e, cx) => this.setScope(id, cx)))
-        .when(!files && id === "since", (el) => el.tooltip("Nothing sent to the agent yet"))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(label[id]).child(div().text_color(on ? t.muted : t.dim).child(files ? String(files.length) : "—"));
-    };
+    const scopes = ["uncommitted", "since", "branch"].map((id) => ({ value: id, label: label[id], count: this.scopes[id]?.files?.length }));
     const files = this.files ?? [];
     const viewed = this.state ? files.filter((f) => this.isViewed(f)).length : 0;
     const drafts = this.drafts().length;
     const ai = this.ai;
     return h_flex().min_h(42).px(10).py(5).gap(8).items_center().flex_wrap().flex_none().border_b(1).border_color(t.border)
-      .child(div().flex_none().text_size(10.5).text_color(t.dim).tooltip("Nothing here goes to git").child("REVIEW · LOCAL"))
-      .when(Boolean(this.state), (el) => el.child(h_flex().p(2).rounded(7).bg(t.surface).children(["uncommitted", "since", "branch"].map(seg)))
-        .child(div().text_size(11.5).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`)))
+      .child(div().flex_none().text_size(TEXT.meta - 0.5).text_color(t.dim).tooltip("Nothing here goes to git").child("REVIEW · LOCAL"))
+      .when(Boolean(this.state), (el) => el.child(div().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(segments("wr-scope", scopes, scope, (id, cx) => { if (this.scopes[id]?.files) this.setScope(id, cx); })))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`)))
       .child(div().flex_1())
-      .when(drafts > 0, (el) => el.child(this.tag(t, `${drafts} draft${drafts > 1 ? "s" : ""}`, t.ansi3, t.ansi3)))
-      .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
-        .child(svg(icon("sparkles")).size(13).loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
-      .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`AI: ${ai.note}`)))
-      .when(Boolean(this.state), (el) => el.child(anchor(this.textButton("wr-ai", "AI review", "sparkles", () => this.toggleAi(), { disabled: Boolean(ai?.running) }), this.keys.ai)))
-      .child(this.iconButton("wr-refresh", "refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx))))
+      .when(drafts > 0, (el) => el.child(pill(`${drafts} draft${drafts > 1 ? "s" : ""}`, "working")))
+      .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(TEXT.meta).text_color(t.muted)
+        .child(icon("sparkles").loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
+      .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`AI: ${ai.note}`)))
+      .when(Boolean(this.state), (el) => el.child(button("wr-ai", "AI review", () => this.toggleAi(), { kind: "ghost", icon: "sparkles", disabled: Boolean(ai?.running), popover: this.keys.ai })))
+      .child(iconButton("wr-refresh", "refresh-cw", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx))))
       .when(Boolean(this.state), (el) => el.child(this.sendButton(t)));
   }
 
@@ -959,28 +937,24 @@ export class LocalReview extends DiffReview {
     const counts = new Map();
     for (const c of this.comments()) if (c.path) counts.set(c.path, (counts.get(c.path) ?? 0) + 1);
     for (const s of this.state.suggestions) if (s.path) counts.set(s.path, (counts.get(s.path) ?? 0) + 1);
-    const badge = (n) => n ? h_flex().gap(3).items_center().flex_none().text_size(11).text_color(t.ansi3).child(svg(icon("comment")).size(12)).child(String(n)) : null;
+    const badge = (n) => n ? count(n) : null;
     const index = this.gitFiles(), g = this.gitHere();
     const row = (f, i, indent) => {
       const viewed = this.isViewed(f), b = badge(counts.get(f.path) ?? 0), at = index?.get(f.path), st = at?.conflict ? ["!", "ansi1"] : STATUS[f.type], gone = f.type === "DELETE";
-      return h_flex().id(`wr-file-${i}`).h(26).pl(indent).pr(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
+      return h_flex().id(`wr-file-${i}`).h(26).pl(indent).pr(8).gap(6).items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.body)
         .when(this.selected === f.path, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.pickFile(f.path, cx))
         .when(Boolean(index), (el) => el.child(at && !at.conflict && g.canToggle(at)
-          ? checkbox(t, `wr-stage-${i}`, at.check, (cx) => g.toggleStage([at], cx), at.check === 1 ? "Staged: uncheck to unstage" : "Stage for the commit")
+          ? checkbox(`wr-stage-${i}`, at.check, (_e, cx) => g.toggleStage([at], cx), { tip: at.check === 1 ? "Staged: uncheck to unstage" : "Stage for the commit" })
           : div().w(18).flex_none()))
-        .when(Boolean(st), (el) => el.child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[st[1]]).child(st[0])))
+        .when(Boolean(st), (el) => el.child(div().w(10).flex_none().text_size(TEXT.meta).font_semibold().text_color(t[st[1]]).child(st[0])))
         .child(div().flex_1().min_w(0).truncate().text_color(gone || viewed ? t.muted : t.foreground).when(gone, (el) => el.line_through()).child(f.path.split("/").pop()))
         .when(Boolean(b), (el) => el.child(b))
-        .child(h_flex().flex_none().gap(4).font_family(this.mono).text_size(11)
+        .child(h_flex().flex_none().gap(4).font_family(this.mono).text_size(TEXT.meta)
           .when(f.binary, (el) => el.child(div().text_color(t.dim).child("bin")))
           .when(f.added > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${f.added}`)))
           .when(f.removed > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${f.removed}`))))
-        .child(div().id(`wr-viewed-${i}`).size(16).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
-          .text_color(viewed ? t.accent : t.input).hover((s) => s.text_color(viewed ? t.accent : t.muted))
-          .tooltip(viewed ? "Viewed" : "Mark as viewed")
-          .on_click((_e, cx) => { cx.stop_propagation(); this.toggleViewed(f, cx); })
-          .child(svg(icon("check")).size(11)));
+        .child(iconButton(`wr-viewed-${i}`, "check", viewed ? "Viewed" : "Mark as viewed", (_e, cx) => this.toggleViewed(f, cx), { size: "sm", tone: viewed ? t.accent : t.input }));
     };
     const items = [...this.treeRows(new Set(files.map((f) => f.path)))];
     const draw = (r) => r.el ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12);
@@ -988,22 +962,22 @@ export class LocalReview extends DiffReview {
     const all = index && !g.conflictMode() ? [...index.values()].filter((f) => !f.conflict) : [];
     if (all.length) {
       const staged = stagedCount(all), full = all.filter((f) => f.check === 1).length;
-      items.unshift({ key: "x0", el: () => h_flex().h(28).pl(8).pr(8).gap(6).items_center().text_size(11.5).text_color(t.dim)
-        .child(checkbox(t, "wr-stage-all", full === all.length ? 1 : staged ? 2 : 0, (cx) => g.toggleStage(all, cx), full === all.length ? "Unstage all" : "Stage all"))
+      items.unshift({ key: "x0", el: () => h_flex().h(28).pl(8).pr(8).gap(6).items_center().text_size(TEXT.meta).text_color(t.dim)
+        .child(checkbox("wr-stage-all", full === all.length ? 1 : staged ? 2 : 0, (_e, cx) => g.toggleStage(all, cx), { tip: full === all.length ? "Unstage all" : "Stage all" }))
         .child(div().flex_1().child(`${staged} of ${plural(all.length, "file")} staged`)) });
     }
-    if (!files.length) items.push({ key: "x1", el: () => div().p(8).text_color(t.dim).whitespace_normal()
-      .child(this.loading ? "Loading…" : this.state.scope === "since" ? "Nothing changed since the last review" : "No changes") });
+    if (!files.length) items.push({ key: "x1", el: () => this.loading ? loading("Loading…")
+      : empty({ icon: "circle-check", title: this.state.scope === "since" ? "Nothing changed since the last review" : "No changes" }) });
     const general = this.generalComments().length, elsewhere = this.elsewhere().length;
     if (elsewhere) {
-      items.push({ key: "x2", el: () => div().px(8).pt(12).pb(4).text_size(10.5).text_color(t.dim).child("NOT IN THIS SCOPE") });
-      items.push({ key: "x3", el: () => h_flex().id("wr-elsewhere").h(26).px(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+      items.push({ key: "x2", el: () => div().px(8).pt(8).child(section("wr-s-elsewhere", "Not in this scope")) });
+      items.push({ key: "x3", el: () => h_flex().id("wr-elsewhere").h(26).px(8).gap(7).items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.body)
         .when(this.selected === ELSEWHERE, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.selected = ELSEWHERE; this.redraw(cx); })
         .child(div().flex_1().min_w(0).truncate().child("Comments on other files")).child(badge(elsewhere)) });
     }
-    items.push({ key: "x4", el: () => div().px(8).pt(12).pb(4).text_size(10.5).text_color(t.dim).child("GENERAL") });
-    items.push({ key: "x5", el: () => h_flex().id("wr-general").h(26).px(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+    items.push({ key: "x4", el: () => div().px(8).pt(8).child(section("wr-s-general", "General")) });
+    items.push({ key: "x5", el: () => h_flex().id("wr-general").h(26).px(8).gap(7).items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.body)
       .when(this.selected === GENERAL, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.selected = GENERAL; this.redraw(cx); })
       .child(div().flex_1().child("General comments")).when(general > 0, (el) => el.child(badge(general))) });
@@ -1017,12 +991,11 @@ export class LocalReview extends DiffReview {
     return h_flex().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.background)
       .child(div().font_medium().flex_none().child(name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(parts.join("/")))
-      .when(Boolean(file.from && file.from !== file.path), (el) => el.child(div().text_color(t.dim).text_size(11.5).truncate().child(`from ${file.from}`)))
-      .child(this.textButton("wr-viewed", this.isViewed(file) ? "Viewed" : "Mark viewed", this.isViewed(file) ? "check" : null, (_e, cx) => this.toggleViewed(file, cx)))
-      .when(confirm, (el) => el.child(this.textButton("wr-revert-no", "Cancel", null, (_e, cx) => { this.confirmRevert = null; this.redraw(cx); })))
-      .child(this.textButton("wr-revert", confirm ? `Revert to ${base}?` : "Revert file", "undo", (_e, cx) => this.revert(file, cx))
-        .when(confirm, (el) => el.text_color(t.ansi1)))
-      .when(file.type !== "DELETE", (el) => el.child(this.textButton("wr-open", "Open", "ext", () => this.openFile(file.path))));
+      .when(Boolean(file.from && file.from !== file.path), (el) => el.child(div().text_color(t.dim).text_size(TEXT.meta).truncate().child(`from ${file.from}`)))
+      .child(button("wr-viewed", this.isViewed(file) ? "Viewed" : "Mark viewed", (_e, cx) => this.toggleViewed(file, cx), { kind: "ghost", size: "sm", icon: this.isViewed(file) ? "check" : undefined }))
+      .when(confirm, (el) => el.child(button("wr-revert-no", "Cancel", (_e, cx) => { this.confirmRevert = null; this.redraw(cx); }, { kind: "ghost", size: "sm" })))
+      .child(button("wr-revert", confirm ? `Revert to ${base}?` : "Revert file", (_e, cx) => this.revert(file, cx), { kind: confirm ? "danger" : "ghost", size: "sm", icon: "undo-2" }))
+      .when(file.type !== "DELETE", (el) => el.child(button("wr-open", "Open", () => this.openFile(file.path), { kind: "ghost", size: "sm", icon: "external-link" })));
   }
 
   // In git's own editor, as a terminal below.
@@ -1037,10 +1010,9 @@ export class LocalReview extends DiffReview {
     if (this.state?.scope !== "uncommitted" || !h?.patch || (file?.from && file.from !== file.path)) return row;
     const confirm = this.confirmHunk === key;
     return row.child(div().flex_1())
-      .when(confirm, (el) => el.child(div().id(`wr-hunk-no-${hi}`).px(6).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => { this.confirmHunk = null; this.redrawDiff(cx); }).child("Cancel")))
-      .child(div().id(`wr-hunk-revert-${hi}`).px(6).rounded(4).cursor_pointer().text_color(confirm ? t.ansi1 : t.muted).hover((s) => s.bg(t.hover).text_color(confirm ? t.ansi1 : t.foreground))
-        .tooltip("Its changes are removed from the file").on_click((_e, cx) => this.revertHunk(h, key, cx)).child(confirm ? "Revert this hunk?" : "Revert hunk"));
+      .when(confirm, (el) => el.child(button(`wr-hunk-no-${hi}`, "Cancel", (_e, cx) => { this.confirmHunk = null; this.redrawDiff(cx); }, { kind: "ghost", size: "sm" })))
+      .child(button(`wr-hunk-revert-${hi}`, confirm ? "Revert this hunk?" : "Revert hunk", (_e, cx) => this.revertHunk(h, key, cx),
+        { kind: confirm ? "danger" : "ghost", size: "sm", tip: "Its changes are removed from the file" }));
   }
 
   diffView(t) {
@@ -1054,20 +1026,20 @@ export class LocalReview extends DiffReview {
       const composer = this.composer && !this.composer.anchor.path ? [this.composerCard(t)] : [];
       return box([h_flex().h(34).px(12).items_center().border_b(1).border_color(t.border).child(div().font_medium().child("General comments")),
         ...cards, ...composer,
-        ...(composer.length ? [] : [h_flex().mx(12).ml(116).my(8).child(this.textButton("wr-general-add", "General comment", "comment", (_e, cx) => this.openComposer("general", null, cx)))])]);
+        ...(composer.length ? [] : [h_flex().mx(12).ml(116).my(8).child(button("wr-general-add", "General comment", (_e, cx) => this.openComposer("general", null, cx), { kind: "ghost", size: "sm", icon: "message-square" }))])]);
     }
     if (this.selected === ELSEWHERE) {
-      const where = (x) => div().mx(12).ml(116).mt(10).font_family(this.mono).text_size(11.5).text_color(t.muted).child(`${x.path}${x.line ? `:${x.line}` : ""}`);
+      const where = (x) => div().mx(12).ml(116).mt(10).font_family(this.mono).text_size(TEXT.meta).text_color(t.muted).child(`${x.path}${x.line ? `:${x.line}` : ""}`);
       return box([h_flex().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border).child(div().font_medium().child("Comments on other files"))
         .child(div().text_color(t.dim).child("their files have no changes in this scope")),
         ...this.elsewhere().flatMap((x) => [where(x), x.suggestion ? this.suggestionCard(t, x.suggestion) : this.commentCard(t, x.comment)])]);
     }
-    if (!this.selected) return box([note(this.loading ? "Loading…" : "Pick a file")]);
+    if (!this.selected) return box([this.loading ? loading("Loading…") : empty({ icon: "file", title: "Pick a file" })]);
     const file = this.files.find((f) => f.path === this.selected);
-    if (!file) return box([note("Pick a file")]);
+    if (!file) return box([empty({ icon: "file", title: "Pick a file" })]);
     const header = this.fileHeader(t, file);
     const entry = this.diffs.get(this.selected) ?? { loading: true };
-    if (entry.loading) return box([header, note("Loading diff…")]);
+    if (entry.loading) return box([header, loading("Loading diff…")]);
     if (entry.error) return box([header, note(entry.error)]);
     const diff = { ...entry.diff, threads: this.threadsFor(this.selected) };
     const card = (th) => th.suggestion ? this.suggestionCard(t, th.suggestion) : this.commentCard(t, th.comment);
@@ -1095,28 +1067,28 @@ export class LocalReview extends DiffReview {
   }
 
   cardFrame(t, id, border) {
-    return v_flex().id(id).mx(12).ml(116).my(8).rounded(9).overflow_hidden().font_family(settings().ui_font ?? "Inter")
+    return v_flex().id(id).mx(12).ml(116).my(8).rounded(RADIUS.menu).overflow_hidden().font_family(settings().ui_font ?? "Inter")
       .bg(t.surface).border_1().border_color(border);
   }
 
   askCard(t, c) {
     const resolved = c.status === "resolved", focused = this.focusThread === c.id, field = this.followUps.get(c.id), busy = c.ai.some((q) => q.state === "asking");
-    const link = (id, label, onClick) => this.textButton(`wr-${id}-${c.id}`, label, null, onClick);
+    const link = (id, label, onClick) => button(`wr-${id}-${c.id}`, label, onClick, { kind: "ghost", size: "sm" });
     return this.cardFrame(t, `wr-card-${c.id}`, focused ? t.accent : t.input).when(resolved && !focused, (el) => el.opacity(0.7))
       .child(h_flex().px(12).pt(10).gap(6).items_center()
-        .child(svg(icon("sparkles")).size(13).text_color(t.accent))
+        .child(icon("sparkles", { color: t.accent }))
         .child(div().font_semibold().child("Ask"))
-        .child(div().text_size(11).text_color(t.dim).truncate().child(c.ai.at(-1)?.who ?? this.asker?.summary() ?? ""))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).truncate().child(c.ai.at(-1)?.who ?? this.asker?.summary() ?? ""))
         .child(div().flex_1())
         .child(link("tofix", "Make it a fix", (_e, cx) => this.turnIntoFix(c, cx)))
         .child(link("resolve", resolved ? "Reopen" : "Resolve", (_e, cx) => this.change(c, { status: resolved ? "asked" : "resolved" }, cx)))
         .child(link("del", "Delete", (_e, cx) => { this.followUps.get(c.id)?.release(); this.followUps.delete(c.id); this.remove(c, cx); })))
       .child(v_flex().px(12).py(8).gap(10).children(c.ai.map((q) => v_flex().gap(5)
         .child(div().whitespace_normal().font_medium().child(q.question))
-        .child(q.state === "asking" ? h_flex().gap(6).items_center().text_color(t.dim).child(svg(icon("sparkles")).size(12).loop("opacity", { from: 0.3, to: 1, period: 1200 })).child("Thinking…")
+        .child(q.state === "asking" ? h_flex().gap(6).items_center().text_color(t.dim).child(icon("sparkles", { size: ICON.sm }).loop("opacity", { from: 0.3, to: 1, period: 1200 })).child("Thinking…")
           : q.error ? div().p(8).rounded(8).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1).child(q.error)
           : TextView.markdown(`wr-ans-${q.id}`, q.answer ?? "").selectable(true)))))
-      .when(!resolved, (el) => el.child(div().id(`wr-follow-${c.id}`).mx(10).mb(10).px(8).py(6).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
+      .when(!resolved, (el) => el.child(div().id(`wr-follow-${c.id}`).mx(10).mb(10).px(8).py(6).rounded(RADIUS.control).border_1().border_color(t.input).bg(t.background).cursor_text()
         .when(busy, (x) => x.opacity(0.6))
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.followUpField(c, cx); })
         .child(field ? Textarea.new(field).w_full().text_size(12.5).text_color(t.foreground) : div().text_size(12.5).text_color(t.dim).child("Ask a follow-up…"))));
@@ -1128,7 +1100,7 @@ export class LocalReview extends DiffReview {
     const fate = sent ? this.fates.get(c.id) : null;
     const focused = this.focusThread === c.id;
     const editing = this.editing.get(c.id);
-    const link = (id, label, onClick) => this.textButton(`wr-${id}-${c.id}`, label, null, onClick);
+    const link = (id, label, onClick) => button(`wr-${id}-${c.id}`, label, onClick, { kind: "ghost", size: "sm" });
     const actions = [];
     if (draft) {
       actions.push(link("kind", c.kind === "ask" ? "Make it a fix" : "Make it a question", (_e, cx) => this.change(c, { kind: c.kind === "ask" ? "fix" : "ask" }, cx)));
@@ -1149,49 +1121,49 @@ export class LocalReview extends DiffReview {
       if (c.kind !== "ask") actions.push(link("again", "Send again", (_e, cx) => this.sendComments([c], cx)));
     } else actions.push(link("reopen", "Reopen", (_e, cx) => this.change(c, { status: c.sentAt ? "sent" : "draft" }, cx)));
     const reply = c.reply;
-    const verdict = reply && { fixed: ["fixed", t.ansi2], "not fixed": ["not fixed", t.ansi1], answer: ["answer", t.ansi4] }[reply.verdict];
-    return this.cardFrame(t, `wr-card-${c.id}`, focused ? t.accent : draft ? `${t.ansi3}73` : t.input).when(resolved && !focused, (el) => el.opacity(0.7))
+    const verdict = reply && /** @type {Record<string, [string, "done" | "blocked" | "accent"]>} */ ({ fixed: ["fixed", "done"], "not fixed": ["not fixed", "blocked"], answer: ["answer", "accent"] })[reply.verdict];
+    return this.cardFrame(t, `wr-card-${c.id}`, focused ? t.accent : draft ? tint(t.ansi3, 0.45) : t.input).when(resolved && !focused, (el) => el.opacity(0.7))
       .child(v_flex().px(12).py(10).gap(6)
         .child(h_flex().gap(6).items_center().flex_wrap()
           .child(div().font_semibold().child("you"))
-          .when(c.n != null, (el) => el.child(div().font_family(this.mono).text_size(11).text_color(t.dim).child(`#${c.n}`)))
-          .child(this.tag(t, c.kind === "ask" ? "ask" : "fix", c.kind === "ask" ? t.ansi4 : t.muted))
-          .when(draft, (el) => el.child(this.tag(t, this.waiting?.ids.includes(c.id) ? "waiting to send" : "draft", t.ansi3, t.ansi3)))
-          .when(sent || resolved, (el) => el.child(this.tag(t, resolved ? "resolved" : `sent ${ago(c.sentAt)}`, resolved ? t.ansi2 : t.muted)))
-          .when(Boolean(fate) && c.kind !== "ask", (el) => el.child(this.tag(t, fate.gone ? "file gone" : fate.changed ? "code changed since" : "unchanged", fate.changed ? t.ansi2 : t.ansi3)
+          .when(c.n != null, (el) => el.child(div().font_family(this.mono).text_size(TEXT.meta).text_color(t.dim).child(`#${c.n}`)))
+          .child(tag(c.kind === "ask" ? "ask" : "fix"))
+          .when(draft, (el) => el.child(pill(this.waiting?.ids.includes(c.id) ? "waiting to send" : "draft", "working")))
+          .when(sent || resolved, (el) => el.child(resolved ? pill("resolved", "done") : tag(`sent ${ago(c.sentAt)}`)))
+          .when(Boolean(fate) && c.kind !== "ask", (el) => el.child(pill(fate.gone ? "file gone" : fate.changed ? "code changed since" : "unchanged", fate.changed ? "done" : "working").id(`wr-fate-${c.id}`)
             .tooltip(fate.changed ? "Probably fixed: check it and resolve" : "Probably not fixed: send it again")))
-          .when(c.sends > 1, (el) => el.child(div().text_size(11).text_color(t.dim).child(`sent ${c.sends}×`)))
+          .when(c.sends > 1, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`sent ${c.sends}×`)))
           .child(div().flex_1())
           .when(!editing, (el) => el.children(actions)))
         .child(editing
           ? v_flex().gap(6)
-            .child(div().id(`wr-edit-${c.id}`).p(8).rounded(7).border_1().border_color(t.accent).bg(t.background).cursor_text()
+            .child(div().id(`wr-edit-${c.id}`).p(8).rounded(RADIUS.control).border_1().border_color(t.accent).bg(t.background).cursor_text()
               .child(Textarea.new(editing).w_full().text_size(12.5).text_color(t.foreground)))
             .child(h_flex().gap(6).justify_end()
               .child(link("edit-cancel", "Cancel", (_e, cx) => this.cancelEdit(c, cx)))
-              .child(this.textButton(`wr-edit-save-${c.id}`, "Save", "check", (_e, cx) => this.saveEdit(c, cx), { strong: true })))
+              .child(button(`wr-edit-save-${c.id}`, "Save", (_e, cx) => this.saveEdit(c, cx), { kind: "primary", size: "sm", icon: "check" })))
           : TextView.markdown(`wr-md-${c.id}`, c.text).selectable(true)))
-      .when(Boolean(reply), (el) => el.child(v_flex().px(12).py(8).gap(4).border_t(1).border_color(t.border).bg(`${t.background}80`)
+      .when(Boolean(reply), (el) => el.child(v_flex().px(12).py(8).gap(4).border_t(1).border_color(t.border).bg(tint(t.background, 0.5))
         .child(h_flex().gap(6).items_center()
-          .child(svg(icon("agent")).size(13).text_color(t.muted))
+          .child(icon("bot", { color: t.muted }))
           .child(div().font_semibold().text_color(t.muted).child("agent"))
-          .child(this.tag(t, verdict[0], verdict[1], verdict[1]))
-          .child(div().text_size(11).text_color(t.dim).child(ago(reply.at))))
+          .child(pill(verdict[0], verdict[1]))
+          .child(div().text_size(TEXT.meta).text_color(t.dim).child(ago(reply.at))))
         .when(Boolean(reply.text), (el) => el.child(TextView.markdown(`wr-reply-${c.id}`, reply.text).selectable(true)))))
-      .when(sent && this.awaits(c), (el) => el.child(div().px(12).pb(8).text_size(11).text_color(t.dim)
+      .when(sent && this.awaits(c), (el) => el.child(div().px(12).pb(8).text_size(TEXT.meta).text_color(t.dim)
         .child("Waiting for the agent's REVIEW: line…")));
   }
 
   suggestionCard(t, s) {
-    return this.cardFrame(t, `wr-sug-${s.id}`, `${t.accent}66`)
+    return this.cardFrame(t, `wr-sug-${s.id}`, tint(t.accent, 0.4))
       .child(v_flex().px(12).py(10).gap(6)
         .child(h_flex().gap(6).items_center()
-          .child(h_flex().gap(5).items_center().font_semibold().text_color(t.muted).child(svg(icon("sparkles")).size(13)).child("AI"))
-          .child(this.tag(t, s.severity, t[SEVERITY[s.severity]] ?? t.muted))
-          .child(this.tag(t, s.kind === "ask" ? "ask" : "fix", t.muted))
+          .child(h_flex().gap(5).items_center().font_semibold().text_color(t.muted).child(icon("sparkles")).child("AI"))
+          .child(pill(s.severity, SEVERITY[s.severity] ?? "idle"))
+          .child(tag(s.kind === "ask" ? "ask" : "fix"))
           .child(div().flex_1())
-          .child(this.textButton(`wr-dismiss-${s.id}`, "Dismiss", null, (_e, cx) => this.dismiss(s, cx)))
-          .child(this.textButton(`wr-accept-${s.id}`, "Accept", "check", (_e, cx) => this.accept(s, cx), { strong: true })))
+          .child(button(`wr-dismiss-${s.id}`, "Dismiss", (_e, cx) => this.dismiss(s, cx), { kind: "ghost", size: "sm" }))
+          .child(button(`wr-accept-${s.id}`, "Accept", (_e, cx) => this.accept(s, cx), { kind: "primary", size: "sm", icon: "check" })))
         .child(TextView.markdown(`wr-sug-md-${s.id}`, s.text).selectable(true)));
   }
 
@@ -1199,7 +1171,7 @@ export class LocalReview extends DiffReview {
     const c = this.composer, busy = this.sending;
     const where = c.anchor.path ? `${c.anchor.oldLine ? `removed line ${c.anchor.oldLine}` : `line ${c.anchor.line}`}` : "general";
     return this.cardFrame(t, "wr-composer", t.accent)
-      .child(div().id("wr-composer-input").m(10).p(8).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
+      .child(div().id("wr-composer-input").m(10).p(8).rounded(RADIUS.control).border_1().border_color(t.input).bg(t.background).cursor_text()
         .on_key_down((e, cx) => {
           if (e.key !== "enter" || !e.modifiers.alt || e.modifiers.platform || e.modifiers.control) return;
           cx.stop_propagation();
@@ -1207,13 +1179,13 @@ export class LocalReview extends DiffReview {
         })
         .child(Textarea.new(c.state).w_full().text_size(12.5).text_color(t.foreground)))
       .child(h_flex().px(10).pb(10).gap(6).items_center()
-        .child(div().text_size(11.5).text_color(t.dim).child(where))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).child(where))
         .child(div().flex_1())
-        .child(this.textButton("wr-composer-cancel", "Cancel", null, (_e, cx) => this.closeComposer(cx)))
-        .child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() || c.empty }))
-        .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true, disabled: c.empty }).tooltip("⌘↵"))
-        .child(this.textButton("wr-composer-ask", "Ask", "sparkles", (_e, cx) => this.submitComposer(false, cx, true), { disabled: c.empty })
-          .tooltip("Ask the AI reviewer now: the answer comes under the line  ⌥↵")));
+        .child(button("wr-composer-cancel", "Cancel", (_e, cx) => this.closeComposer(cx), { kind: "ghost", size: "sm" }))
+        .child(button("wr-composer-now", "Send now", (_e, cx) => this.submitComposer(true, cx), { kind: "ghost", size: "sm", disabled: busy || !this.agent() || c.empty }))
+        .child(button("wr-composer-draft", "Add draft", (_e, cx) => this.submitComposer(false, cx), { kind: "primary", size: "sm", icon: "message-square", disabled: c.empty, tip: "⌘↵" }))
+        .child(button("wr-composer-ask", "Ask", (_e, cx) => this.submitComposer(false, cx, true), { kind: "ghost", size: "sm", icon: "sparkles", disabled: c.empty,
+          tip: "Ask the AI reviewer now: the answer comes under the line  ⌥↵" })));
   }
 
   sidePanel(t) {
@@ -1221,30 +1193,30 @@ export class LocalReview extends DiffReview {
     const resolved = (this.state?.comments ?? []).length - list.length;
     const order = { draft: 0, asked: 1, sent: 1 };
     const items = [h_flex().px(4).pb(8).items_center().child(div().flex_1().font_semibold().child("Comments"))
-      .child(this.textButton("wr-side-general", "General", "comment", (_e, cx) => { this.selected = GENERAL; this.openComposer("general", null, cx); }))];
+      .child(button("wr-side-general", "General", (_e, cx) => { this.selected = GENERAL; this.openComposer("general", null, cx); }, { kind: "ghost", size: "sm", icon: "message-square" }))];
     for (const c of [...list].sort((a, b) => order[a.status] - order[b.status] || a.created - b.created)) {
       const fate = c.status === "sent" ? this.fates.get(c.id) : null;
       const status = c.ai ? (c.ai.some((q) => q.state === "asking") ? "thinking…" : "answered") : c.status === "draft" ? "draft" : `sent${c.reply ? ` · agent: ${c.reply.verdict}` : fate ? ` · ${fate.changed ? "changed since" : "unchanged"}` : ""}`;
       const line = this.lineOf(c);
-      items.push(v_flex().id(`wr-side-${c.id}`).p(8).mb(6).gap(3).rounded(7).border_1().border_color(t.border).cursor_pointer()
+      items.push(v_flex().id(`wr-side-${c.id}`).p(8).mb(6).gap(3).rounded(RADIUS.control).border_1().border_color(t.border).cursor_pointer()
         .when(c.status !== "draft", (el) => el.opacity(0.75)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.jump(c.path, c.id, cx))
-        .child(div().text_size(11).text_color(t.dim).truncate()
+        .child(div().text_size(TEXT.meta).text_color(t.dim).truncate()
           .child(`${c.path ? `${c.path.split("/").pop()}${line ? `:${line}` : ""}` : "General"} · ${c.kind === "ask" ? "ask · " : ""}${status}`))
-        .child(div().text_size(12).truncate().child(firstLine(c.text))));
+        .child(div().text_size(TEXT.body).truncate().child(firstLine(c.text))));
     }
     const sugg = this.state?.suggestions ?? [];
     if (sugg.length) {
-      items.push(div().px(4).pt(6).pb(4).text_size(10.5).text_color(t.dim).child(`AI SUGGESTIONS · ${sugg.length}`));
-      for (const s of sugg) items.push(v_flex().id(`wr-side-${s.id}`).p(8).mb(6).gap(3).rounded(7).border_1().border_color(`${t.accent}55`).cursor_pointer()
+      items.push(div().px(4).pt(4).child(section("wr-s-sugg", "AI suggestions", { count: sugg.length })));
+      for (const s of sugg) items.push(v_flex().id(`wr-side-${s.id}`).p(8).mb(6).gap(3).rounded(RADIUS.control).border_1().border_color(tint(t.accent, 0.33)).cursor_pointer()
         .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.jump(s.path, s.id, cx))
-        .child(div().text_size(11).text_color(t.dim).truncate().child(`${s.path ? `${s.path.split("/").pop()}${s.line ? `:${s.line}` : ""}` : "General"} · ${s.severity}`))
-        .child(div().text_size(12).truncate().child(firstLine(s.text))));
+        .child(div().text_size(TEXT.meta).text_color(t.dim).truncate().child(`${s.path ? `${s.path.split("/").pop()}${s.line ? `:${s.line}` : ""}` : "General"} · ${s.severity}`))
+        .child(div().text_size(TEXT.body).truncate().child(firstLine(s.text))));
     }
     if (!list.length && !sugg.length) items.push(div().px(4).py(6).text_color(t.dim).whitespace_normal().child("Hover a diff line and press + to comment."));
-    if (resolved) items.push(this.textButton("wr-show-resolved", this.showResolved ? `Hide resolved (${resolved})` : `Show resolved (${resolved})`, null,
-      (_e, cx) => { this.showResolved = !this.showResolved; this.redraw(cx); }));
-    items.push(div().px(4).pt(8).text_size(11).text_color(t.dim).whitespace_normal()
+    if (resolved) items.push(button("wr-show-resolved", this.showResolved ? `Hide resolved (${resolved})` : `Show resolved (${resolved})`,
+      (_e, cx) => { this.showResolved = !this.showResolved; this.redraw(cx); }, { kind: "ghost", size: "sm" }));
+    items.push(div().px(4).pt(8).text_size(TEXT.meta).text_color(t.dim).whitespace_normal()
       .child("The agent gets one message: path:line, the code around it and each comment; questions are marked “answer, don't change code”."));
     return this.scrollBox("wr-side", items, { p: 10 }).w(280).flex_none();
   }
@@ -1254,25 +1226,25 @@ export class LocalReview extends DiffReview {
     const ai = this.ai;
     return v_flex().id("wr-ai-layer").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar()
       .child(div().text_size(13.5).font_semibold().child("AI review"))
-      .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
+      .child(div().text_size(TEXT.meta).text_color(t.muted).whitespace_normal()
         .child(`A second agent reads ${this.scopeLabel(this.state.scope).toLowerCase()} with the project's AGENTS.md / CLAUDE.md, read-only and without a UI. Its remarks come back as suggestions to accept or dismiss.`))
       .child(ai.picker.render(t, "wr-ai"))
       .when(Boolean(ai.error), (el) => el.child(div().text_color(t.ansi1).whitespace_normal().child(ai.error)))
       .child(h_flex().gap(8).justify_end()
-        .child(this.textButton("wr-ai-cancel", "Cancel", null, () => close()))
-        .child(this.textButton("wr-ai-run", "Run review", "play", (_e, cx) => { if (this.runAi()) close(); else cx.notify(); }, { strong: true })));
+        .child(button("wr-ai-cancel", "Cancel", () => close(), { kind: "ghost" }))
+        .child(button("wr-ai-run", "Run review", (_e, cx) => { if (this.runAi()) close(); else cx.notify(); }, { kind: "primary", icon: "play" })));
   }
 
   startPanel(t, close) {
     const n = this.drafts().length, launch = this.launch;
     return v_flex().id("wr-start-layer").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar()
       .child(div().text_size(13.5).font_semibold().child("Start an agent in this worktree"))
-      .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
+      .child(div().text_size(TEXT.meta).text_color(t.muted).whitespace_normal()
         .child(n ? `It opens in a new tab and gets your ${n} comment${n > 1 ? "s" : ""} as its first message.` : "It opens in a new tab. The review finds it by itself."))
       .child(launch.picker.render(t, "wr-start"))
       .when(Boolean(launch.error), (el) => el.child(div().text_color(t.ansi1).child(launch.error)))
       .child(h_flex().gap(8).justify_end()
-        .child(this.textButton("wr-start-cancel", "Cancel", null, () => close()))
-        .child(this.textButton("wr-start-go", n ? `Start with ${n} comment${n > 1 ? "s" : ""}` : "Start", "play", (_e, cx) => { if (this.startAgent()) close(); else cx.notify(); }, { strong: true })));
+        .child(button("wr-start-cancel", "Cancel", () => close(), { kind: "ghost" }))
+        .child(button("wr-start-go", n ? `Start with ${n} comment${n > 1 ? "s" : ""}` : "Start", (_e, cx) => { if (this.startAgent()) close(); else cx.notify(); }, { kind: "primary", icon: "play" })));
   }
 }

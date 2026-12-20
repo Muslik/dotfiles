@@ -6,7 +6,8 @@ import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, openSide } from "./lib/panels/panels.js";
 import { GitPanel } from "./lib/git-ui/panel.js";
 import { initRepo, quietFetch } from "./lib/git-ui/git.js";
-import { button } from "./lib/git-ui/widgets.js";
+import { button } from "./lib/ui/controls.js";
+import { TEXT } from "./lib/ui/tokens.js";
 import { withKit } from "./lib/ui/popover.js";
 
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
@@ -139,12 +140,12 @@ class WtReview extends View {
       });
     };
     const short = !p.on && p.cwd.startsWith(home()) ? `~${p.cwd.slice(home().length)}` : p.cwd;
-    return v_flex().w_full().p(12).gap(8).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().w_full().p(12).gap(8).bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
       .child(div().font_semibold().child("Not a git repository yet"))
-      .child(div().truncate().text_size(11.5).text_color(t.dim).tooltip(p.cwd).child(short))
-      .when(short === "~", (el) => el.child(div().whitespace_normal().text_size(11.5).text_color(t.ansi3).child("Your home folder: everything in it would count as part of the repository.")))
-      .when(Boolean(this.failed), (el) => el.child(div().whitespace_normal().text_size(11.5).text_color(t.ansi1).child(this.failed)))
-      .child(button(t, "gi-make", this.making ? "Creating…" : "Initialize repository", (_e, cx) => make(cx), { kind: "solid", h: 30, disabled: Boolean(this.making) }).justify_center());
+      .child(div().truncate().text_size(TEXT.meta).text_color(t.dim).tooltip(p.cwd).child(short))
+      .when(short === "~", (el) => el.child(div().whitespace_normal().text_size(TEXT.meta).text_color(t.ansi3).child("Your home folder: everything in it would count as part of the repository.")))
+      .when(Boolean(this.failed), (el) => el.child(div().whitespace_normal().text_size(TEXT.meta).text_color(t.ansi1).child(this.failed)))
+      .child(button("gi-make", this.making ? "Creating…" : "Initialize repository", (_e, cx) => make(cx), { kind: "primary", disabled: Boolean(this.making) }).justify_center());
   }
 
   render(cx) {

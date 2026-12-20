@@ -1,7 +1,9 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { shared } from "herdr";
-import { button, longList, section } from "./widgets.js";
+import { longList } from "./widgets.js";
+import { button, empty, loading, section } from "../ui/controls.js";
+import { tint } from "../ui/tokens.js";
 
 const LINE = 20, GUTTER = 104, SIDE = 52, CHAR = 7.55, LONGEST = 6000;
 const WIDE = /[\u1100-\ua4cf\uac00-\ud7a3\uff01-\uff60\u{1f300}-\u{1faff}]/u;
@@ -56,7 +58,7 @@ export function diffRows(p, { diff, tokens }) {
   const rows = [], shape = diffShape(p), both = new Set(diff.hunks.map((h) => h.section)).size > 1;
   let part = null;
   diff.hunks.forEach((h, i) => {
-    if (both && h.section !== part) rows.push({ key: `s${i}`, h: 26, label: h.section === "staged" ? "STAGED" : "NOT STAGED" });
+    if (both && h.section !== part) rows.push({ key: `s${i}`, h: 24, label: h.section === "staged" ? "Staged" : "Not staged" });
     part = h.section;
     rows.push({ key: `h${i}`, h: h.section ? 30 : 24, hunk: h });
     const cell = (c) => c && { line: c.line, lines: wrap(c.tokens, shape.cols) };
@@ -83,27 +85,27 @@ function lineOf(p, t, cell, h, side) {
   const l = cell.line, tone = toneOf(t, l), num = (n, width) => String(n ?? "").padStart(width);
   const gutter = side ? num(l.type === "ADDED" ? l.destination : side === "now" ? l.destination ?? l.source : l.source, 5)
     : `${num(l.source, 5)}${num(l.destination, 6)}  ${l.type === "ADDED" ? "+" : l.type === "REMOVED" ? "−" : " "}`;
-  return row.when(l.type !== "CONTEXT", (el) => el.bg(`${tone}1a`))
+  return row.when(l.type !== "CONTEXT", (el) => el.bg(tint(tone, 0.1)))
     .child(div().w(side ? SIDE : GUTTER).h(LINE).flex_none().flex().items_center().text_size(11.5).text_color(tone).child(gutter)).child(code(p, t, cell.lines));
 }
 
 export function diffView(p, t) {
   const f = p.byPath?.get(p.selected), e = p.entry, d = e?.diff, narrow = p.width < 700, wip = p.sel.kind === "wip";
-  if (!f) return div().size_full().p(16).text_color(t.dim).child(p.files?.length ? "Pick a file" : "");
+  if (!f) return div().size_full().child(p.files?.length ? empty({ icon: "file", title: "Pick a file" }) : "");
   const parts = f.path.split("/"), name = parts.pop(), split = shared("git-panel.split") === true;
   const header = h_flex().h(36).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border)
-    .when(narrow, (el) => el.child(button(t, "gd-back", "‹ Files", (_e, cx) => { p.diffOpen = false; p.redraw(cx); })))
+    .when(narrow, (el) => el.child(button("gd-back", "Files", (_e, cx) => { p.diffOpen = false; p.redraw(cx); }, { kind: "ghost", size: "sm", icon: "chevron-left" })))
     .child(h_flex().flex_1().min_w(0).gap(7).child(div().flex_none().max_w(320).truncate().child(name)).child(div().min_w(0).truncate().text_color(t.dim).child(parts.join("/"))))
-    .when(wip && !p.conflictMode(), (el) => el.child(button(t, "gd-revert", "Revert file…", (_e, cx) => p.askRevert([f], cx))))
-    .when(!narrow, (el) => el.child(button(t, "gd-split", "Side by side", (_e, cx) => p.toggleSplit(cx), { kind: split ? "strong" : "ghost", tip: split ? "Back to one column" : "Old and new in two columns" })))
-    .when(f.type !== "DELETE", (el) => el.child(button(t, "gd-open", "Open", () => p.openFile(f.path), { tip: "Open in git's editor" })));
+    .when(wip && !p.conflictMode(), (el) => el.child(button("gd-revert", "Revert file…", (_e, cx) => p.askRevert([f], cx), { kind: "ghost", size: "sm" })))
+    .when(!narrow, (el) => el.child(button("gd-split", "Side by side", (_e, cx) => p.toggleSplit(cx), { kind: split ? "secondary" : "ghost", size: "sm", tip: split ? "Back to one column" : "Old and new in two columns" })))
+    .when(f.type !== "DELETE", (el) => el.child(button("gd-open", "Open", () => p.openFile(f.path), { kind: "ghost", size: "sm", tip: "Open in git's editor" })));
   const note = (text) => v_flex().size_full().child(header).child(div().p(16).text_color(t.dim).whitespace_normal().child(text));
-  if (!e) return note("Loading…");
+  if (!e) return v_flex().size_full().child(header).child(loading("Loading…"));
   if (e.error) return note(e.error);
   if (d.binary && !d.hunks.length) return note("Binary file: no text to compare");
   if (!d.hunks.length) return note(f.from ? `Moved from ${f.from}, same content` : f.type === "ADD" ? "Empty file" : "No text changes (its mode or line endings changed)");
   const draw = (r) => {
-    if (r.label) return section(t, r.label).px(12);
+    if (r.label) return section(`gd-s-${r.key}`, r.label).px(12);
     if (r.hunk) return hunkRow(p, t, r, f);
     if (r.pair) return h_flex().w_full().h(r.h).gap(1).child(lineOf(p, t, r.pair[0], r.h, "old")).child(lineOf(p, t, r.pair[1], r.h, "now"));
     return h_flex().w_full().h(r.h).child(lineOf(p, t, r.one, r.h, null));
@@ -115,9 +117,9 @@ export function diffView(p, t) {
 
 function hunkRow(p, t, r, f) {
   const h = r.hunk, staged = h.section === "staged";
-  return h_flex().id(`hk-${r.key}`).w_full().h(r.h).px(12).gap(4).items_center().bg(`${t.accent}0f`).text_size(11.5).text_color(t.dim)
+  return h_flex().id(`hk-${r.key}`).w_full().h(r.h).px(12).gap(4).items_center().bg(tint(t.accent, 0.06)).text_size(11.5).text_color(t.dim)
     .when(Boolean(h.section) && Boolean(h.patch) && !p.conflictMode(), (el) => el
-      .child(button(t, `hs-${r.key}`, staged ? "Unstage" : "Stage", (_e, cx) => p.hunk(h, staged ? "unstage" : "stage", cx), { kind: "strong", h: 21, disabled: p.busy }))
-      .when(!staged, (x) => x.child(button(t, `hr-${r.key}`, "Revert", (_e, cx) => p.hunk(h, "revert", cx), { h: 21, disabled: p.busy }))))
+      .child(button(`hs-${r.key}`, staged ? "Unstage" : "Stage", (_e, cx) => p.hunk(h, staged ? "unstage" : "stage", cx), { size: "sm", disabled: p.busy }))
+      .when(!staged, (x) => x.child(button(`hr-${r.key}`, "Revert", (_e, cx) => p.hunk(h, "revert", cx), { kind: "ghost", size: "sm", disabled: p.busy }))))
     .child(div().font_family(p.mono).min_w(0).truncate().child(`@@ −${h.sourceLine},${h.sourceSpan} +${h.destinationLine},${h.destinationSpan} @@ ${h.at}`));
 }

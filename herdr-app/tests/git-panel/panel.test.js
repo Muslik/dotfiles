@@ -5,6 +5,10 @@ import { execFileSync } from "node:child_process";
 import { world } from "herdr";
 import { GitPanel } from "../../lib/git-ui/panel.js";
 import { BranchPopup } from "../../lib/git-ui/branches.js";
+import { withKit } from "../../lib/ui/popover.js";
+
+// The panel opens its dialogs through the kit, which needs the mod it draws them in.
+withKit("wt-review", class {});
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timers = [];

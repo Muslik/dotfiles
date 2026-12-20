@@ -1,16 +1,19 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import { loadBranches } from "./git.js";
-import { ago, glyph } from "./widgets.js";
+import { ago } from "./widgets.js";
+import { empty, failure, field, iconButton, loading } from "../ui/controls.js";
+import { icon } from "../ui/icons.js";
+import { ICON, MENU, RADIUS, TEXT } from "../ui/tokens.js";
 
 function menuRow(t, id, it, onClick) {
   return v_flex().flex_shrink_0()
     .when(Boolean(it.separated), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-    .child(h_flex().id(id).h(30).px(9).gap(9).items_center().rounded(7).text_size(12.5)
+    .child(h_flex().id(id).h(MENU.row).px(9).gap(9).items_center().rounded(RADIUS.control).text_size(TEXT.body)
       .text_color(it.disabled ? t.dim : it.danger ? t.ansi1 : t.foreground)
       .when(!it.disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)))
       .child(div().flex_1().min_w(0).truncate().child(it.label))
-      .when(Boolean(it.hint), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child(it.hint))));
+      .when(Boolean(it.hint), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(TEXT.meta).text_color(t.dim).child(it.hint))));
 }
 
 const SHOWN = 150;
@@ -69,27 +72,25 @@ export class BranchPopup {
 
   render(t, close) {
     this.close = close;
-    const frame = v_flex().w_full().h(HEIGHT).p(6).bg(t.popover).text_color(t.foreground).text_size(12.5);
+    const frame = v_flex().w_full().h(HEIGHT).p(6).bg(t.popover).text_color(t.foreground).text_size(TEXT.body);
     if (!this.owner) return frame;
     if (this.page) {
-      return frame.child(h_flex().id("gb-back").h(30).px(6).gap(6).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).text_color(t.muted)
-        .on_click((_e, cx) => { this.page = null; cx.notify(); }).child(svg(glyph("chevron-left")).size(13)).child(div().min_w(0).truncate().child(this.page.name)))
+      return frame.child(h_flex().id("gb-back").h(MENU.row).px(6).gap(6).items_center().rounded(RADIUS.control).cursor_pointer().hover((s) => s.bg(t.hover)).text_color(t.muted)
+        .on_click((_e, cx) => { this.page = null; cx.notify(); }).child(icon("chevron-left")).child(div().min_w(0).truncate().child(this.page.name)))
         .children(this.actions(this.page).map((it, i) => menuRow(t, `gb-a-${i}`, it, () => this.pick(it.run))));
     }
     const rows = this.matches(), children = [];
     let group = null;
     rows.forEach((b, i) => {
       const name = b.local ? "LOCAL" : "REMOTE";
-      if (name !== group) children.push(div().px(8).pt(8).pb(3).text_size(10.5).text_color(t.dim).child(group = name));
-      children.push(h_flex().id(`gb-${b.local ? "l" : "r"}-${b.name}`).h(28).px(8).gap(7).items_center().rounded(6).cursor_pointer()
+      if (name !== group) children.push(div().px(8).pt(8).pb(3).text_size(TEXT.meta - 0.5).text_color(t.dim).child(group = name));
+      children.push(h_flex().id(`gb-${b.local ? "l" : "r"}-${b.name}`).h(MENU.row).px(8).gap(7).items_center().rounded(RADIUS.control).cursor_pointer()
         .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click(() => this.go(b)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.page = b; cx.notify(); })
-        .child(b.current ? svg(glyph("check")).size(12).flex_none().text_color(t.accent) : div().w(12).flex_none())
+        .child(b.current ? icon("check", { size: ICON.sm, color: t.accent }) : div().w(ICON.sm).flex_none())
         .child(div().flex_1().min_w(0).truncate().child(b.name))
-        .child(div().flex_none().max_w(170).truncate().text_size(11).text_color(t.dim).child(
+        .child(div().flex_none().max_w(170).truncate().text_size(TEXT.meta).text_color(t.dim).child(
           b.worktree && !b.current ? "worktree" : b.track ? b.track.replace("ahead ", "↑").replace("behind ", "↓").replace(",", "") : ago(b.at)))
-        .child(div().id(`gb-more-${b.local ? "l" : "r"}-${b.name}`).size(20).flex_none().flex().items_center().justify_center().rounded(5).text_color(t.dim)
-          .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Checkout, merge, rebase…").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { cx.stop_propagation(); this.page = b; cx.notify(); }).child(svg(glyph("chevron-right")).size(11))));
+        .child(iconButton(`gb-more-${b.local ? "l" : "r"}-${b.name}`, "chevron-right", "Checkout, merge, rebase…", (_e, cx) => { this.page = b; cx.notify(); }, { size: "sm" })));
     });
     return frame.on_key_down((e, cx) => {
       if (e.key !== "up" && e.key !== "down") return;
@@ -98,13 +99,13 @@ export class BranchPopup {
       this.scroll.scroll_to_item(this.at + (rows[this.at]?.local || !rows.some((b) => b.local) ? 1 : 2));
       cx.notify();
     })
-      .child(div().h(32).px(9).flex().items_center().flex_none().rounded(7).border_1().border_color(t.input).child(Input.new(this.filter).w_full().text_color(t.foreground)))
+      .child(field("gb-filter", Input.new(this.filter).w_full().text_color(t.foreground), { icon: "search", focused: true }).flex_none())
       .child(div().pt(4).flex_none().child(menuRow(t, "gb-new", { label: "New branch from HEAD…", disabled: Boolean(this.owner.op) }, () => this.pick((cx) => this.owner.askBranch("HEAD", cx)))))
       .child(div().flex_none().child(menuRow(t, "gb-fetch", { label: "Fetch", hint: "git fetch --prune", disabled: this.owner.job?.state === "running" }, () => this.pick((cx) => this.owner.command("Fetching", ["fetch", "--prune"], cx)))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("gb-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).children(children.map((c) => c.flex_shrink_0()))
-          .when(!rows.length, (el) => el.child(div().p(9).text_color(this.error ? t.ansi1 : t.dim).child(this.error ?? (this.list ? "No such branch" : "Loading…")))))
+          .when(!rows.length, (el) => el.child(this.error ? failure("Couldn't list the branches", { text: this.error }) : this.list ? empty({ icon: "git-branch", title: "No such branch" }) : loading("Loading…"))))
         .child(Scrollbar.vertical("gb-list").absolute().inset_0()))
-      .child(div().flex_none().px(8).pt(6).text_size(11).text_color(t.dim).child(rows.length === SHOWN ? `First ${SHOWN} of ${this.list.length}: type to narrow · › for actions` : "Click to look at a branch · › for checkout, merge, rebase"));
+      .child(div().flex_none().px(8).pt(6).text_size(TEXT.meta).text_color(t.dim).child(rows.length === SHOWN ? `First ${SHOWN} of ${this.list.length}: type to narrow · › for actions` : "Click to look at a branch · › for checkout, merge, rebase"));
   }
 }

@@ -1,8 +1,5 @@
-import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { legacyIcon } from "../ui/legacy-icons.js";
-
-export const glyph = (name) => legacyIcon("workspace-chrome", name);
+import { div } from "gpui-kit";
+import { v_flex, Scrollbar } from "gpui-base";
 
 export function ago(at) {
   const s = Math.max(0, (Date.now() - at) / 1000);
@@ -34,25 +31,3 @@ export function longList(p, id, scroll, part, rows, { pad = 6 } = {}) {
     .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().track_scroll(scroll).p(pad).pb(pad ? 12 : 40).children(out))
     .child(Scrollbar.vertical(id).absolute().inset_0());
 }
-
-export function button(t, id, label, onClick, { kind = "ghost", disabled = false, tip = null, h = 26 } = {}) {
-  return h_flex().id(id).h(h).px(9).gap(5).flex_none().items_center().rounded(6).text_size(12)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .when(kind === "solid" && !disabled, (el) => el.bg(t.solid).text_color(t.solid_foreground).font_medium())
-    .when(kind === "strong" || (kind === "solid" && disabled), (el) => el.bg(t.raised).border_1().border_color(t.input).text_color(disabled ? t.dim : t.foreground))
-    .when(kind === "danger", (el) => el.text_color(disabled ? t.dim : t.ansi1))
-    .when(kind === "ghost", (el) => el.text_color(disabled ? t.dim : t.muted))
-    .when(Boolean(tip), (el) => el.tooltip(tip))
-    .when(!disabled, (el) => el.cursor_pointer().hover((s) => kind === "solid" ? s.opacity(0.9) : s.bg(t.hover)).on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); }))
-    .child(label);
-}
-
-export function checkbox(t, id, state, onClick, tip) {
-  return div().id(id).size(18).flex_none().flex().items_center().justify_center().cursor_pointer().tooltip(tip)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
-    .child(div().size(13).rounded(3).flex().items_center().justify_center().border_1().border_color(state ? t.accent : t.dim)
-      .when(Boolean(state), (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background).child(svg(glyph(state === 2 ? "minus" : "check")).size(10))));
-}
-
-export const section = (t, label, aside) => h_flex().h(26).px(8).items_center().text_size(11).text_color(t.dim).child(div().flex_1().child(label)).when(Boolean(aside), (el) => el.child(aside));

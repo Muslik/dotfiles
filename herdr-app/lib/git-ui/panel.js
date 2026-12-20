@@ -1,4 +1,4 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
 import { props, theme, settings, shared, setShared, panes, agents, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
 import { DiffReview, fileTree, highlightDiff, plain } from "../review/review-core.js";
@@ -7,8 +7,11 @@ import { Job } from "./run.js";
 import { panels, newId } from "./registry.js";
 import { GIT_AT, activeSpace, gitSource, sideShown, takeFocus } from "../panels/panels.js";
 import { BranchPopup, HEIGHT } from "./branches.js";
-import { button, glyph, plural } from "./widgets.js";
-import { anchor, togglePopover } from "../ui/popover.js";
+import { plural } from "./widgets.js";
+import { anchor, openDialog, togglePopover } from "../ui/popover.js";
+import { button, field, iconButton, loading } from "../ui/controls.js";
+import { icon } from "../ui/icons.js";
+import { HEIGHT as CONTROL, ICON, RADIUS, TEXT, colors, mono, tint } from "../ui/tokens.js";
 import { contextMenu, openMenu } from "../ui/menu.js";
 import { historyView, historyRows } from "./history.js";
 import { filesView, formView } from "./files.js";
@@ -17,6 +20,8 @@ import { conflictView, Conflict } from "./conflicts.js";
 import { layLanes } from "./graph.js";
 
 const COLORED_LINES = 4000;
+const ANSWER = { danger: "danger", strong: "secondary", solid: "primary" };
+let asked = 0;
 const CONFLICTED = /^CONFLICT |could not apply|Merge conflict in /m, STASH_KEPT = /resulted in conflicts|safe in the stash/;
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 const WIP = { kind: "wip" };
@@ -96,7 +101,7 @@ export class GitPanel extends DiffReview {
   mount(cx) {
     const part = (draw) => cx.new(Part, { draw: (cx) => {
       this.t = theme();
-      this.mono = settings().font ?? "JetBrains Mono";
+      this.mono = mono();
       return draw(this.t, cx);
     } });
     this.parts = {
@@ -344,11 +349,11 @@ export class GitPanel extends DiffReview {
   noRepoView(t) {
     const atHome = !this.on && this.cwd === home();
     return v_flex().flex_1().w_full().items_center().justify_center().gap(10).p(24)
-      .child(svg(glyph("git-branch")).size(26).text_color(t.dim))
+      .child(icon("git-branch", { size: ICON.xl, color: t.dim }))
       .child(div().text_size(14).font_semibold().child("Not a git repository yet"))
       .child(div().max_w(460).truncate().font_family(this.mono).text_size(11.5).text_color(t.dim).child(this.cwd))
       .when(atHome, (el) => el.child(div().max_w(420).text_center().whitespace_normal().text_color(t.ansi3).child("This is your home folder: everything in it would count as part of the repository.")))
-      .child(div().pt(6).child(button(t, "gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), { kind: "solid", h: 30, disabled: Boolean(this.creating), tip: "git init in this folder" })));
+      .child(div().pt(6).child(button("gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), { kind: "primary", disabled: Boolean(this.creating), tip: "git init in this folder" })));
   }
 
   conflictMode() { return Boolean(this.op) || Boolean(this.status?.files.some((f) => f.conflict)); }
@@ -753,38 +758,54 @@ export class GitPanel extends DiffReview {
   // ---- dialogs
 
   ask({ title, body = "", input = null, buttons }, cx) {
-    this.dialog?.input?.release();
-    this.dialog = { title, body, buttons, error: null, input: null, repo: this.repo };
-    if (input !== null) {
-      const state = this.dialog.input = InputState.new({ value: input.value ?? "", placeholder: input.placeholder ?? "" });
-      this.watchTyping(state);
-      state.on("submit", (_e, cx) => this.answer(buttons[0], cx));
-      state.focus();
-    } else this.handle.focus();
+    this.dialog?.close?.();
+    const d = this.dialog = { title, body, buttons, error: null, input: null, repo: this.repo, close: null };
+    const lines = body ? body.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0) : 0;
+    openDialog(`git-ask-${this.id}-${++asked}`, ({ close }) => this.dialogView(d, close), {
+      width: 420,
+      height: 16 + 32 + 22 + (lines ? 10 + lines * 18 : 0) + (input ? 10 + CONTROL.field : 0) + 14 + CONTROL.md,
+      setup: input && (() => {
+        const state = d.input = InputState.new({ value: input.value ?? "", placeholder: input.placeholder ?? "" });
+        state.on("submit", (_e, cx) => this.answer(buttons[0], cx));
+        state.on("change", (_e, cx) => { d.error = null; cx?.notify(); });
+        state.focus();
+        return state;
+      }),
+      onClose: () => {
+        d.input?.release();
+        if (this.dialog !== d) return;
+        this.dialog = null;
+        this.act((cx) => { this.handle.focus(); this.redraw(cx); });
+      },
+    });
     this.redraw(cx);
   }
 
+  // A button of the dialog: what it does runs as the panel's task (the dialog's own tasks end with it).
   answer([, , fn], cx) {
     const d = this.dialog;
+    if (!d) return;
     if (!this.still(d.repo)) return this.closeDialog(cx);
-    if (!d.input) { this.closeDialog(cx); return fn(cx); }
+    if (!d.input) { this.closeDialog(cx); return this.act(fn); }
     const value = d.input.value().trim();
     if (!value) return;
     cx.spawn(async (cx) => {
       try {
         if (!await git.validBranch(this.repo, value)) throw new Error("Not a valid branch name");
-        await fn(cx, value);
-        this.closeDialog(cx);
-      } catch (e) { d.error = this.describe(e); this.redraw(cx); }
+      } catch (e) { d.error = this.describe(e); return cx.notify(); }
+      this.closeDialog(cx);
+      this.act(async (cx) => {
+        try { await fn(cx, value); } catch (e) { this.error = this.describe(e); this.redraw(cx); }
+      });
     });
   }
 
-  closeDialog(cx) {
-    this.dialog?.input?.release();
+  closeDialog() {
+    const d = this.dialog;
+    if (!d) return;
     this.dialog = null;
-    this.typing = null;
-    this.handle.focus();
-    this.redraw(cx);
+    d.close?.();
+    this.act((cx) => { this.handle.focus(); this.redraw(cx); });
   }
 
   askBranch(from, cx) {
@@ -954,7 +975,7 @@ export class GitPanel extends DiffReview {
     const body = h_flex().flex_1().min_h(0).w_full().items_start();
     let content;
     if (this.noRepo && !this.repo) content = this.noRepoView(t);
-    else if (!this.status) content = div().flex_1().p(16).text_color(t.dim).child(this.error ? "" : this.cwd ? "Loading…" : "No folder");
+    else if (!this.status) content = div().flex_1().child(this.error ? "" : this.cwd ? loading("Loading…") : div().p(16).text_color(t.dim).child("No folder"));
     else if (narrow) {
       content = this.diffOpen && this.selected ? body.child(diff)
         : body.child(column.flex_1());
@@ -974,8 +995,7 @@ export class GitPanel extends DiffReview {
       .when(solving, (el) => el.child(this.opBar(t)))
       .when(Boolean(this.job), (el) => el.child(this.jobBar(t)))
       .when(Boolean(this.error), (el) => el.child(this.errorBar(t)))
-      .child(content)
-      .when(Boolean(this.dialog), (el) => el.child(this.dialogView(t)));
+      .child(content);
   }
 
   topBar(t) {
@@ -984,68 +1004,68 @@ export class GitPanel extends DiffReview {
     const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
     return h_flex().h(40).px(10).gap(tight ? 2 : 4).items_center().flex_none().border_b(1).border_color(t.border)
       .when(this.width >= 1000 && Boolean(this.repo), (el) => el.child(div().px(4).flex_none().text_color(t.muted).child(this.repo.name)))
-      .child(anchor(h_flex().id("gp-branch").h(26).px(9).gap(6).min_w(0).max_w(340).items_center().rounded(6).bg(t.raised).border_1().border_color(t.input).text_size(12).cursor_pointer().hover((x) => x.bg(t.hover))
+      .child(anchor(h_flex().id("gp-branch").h(CONTROL.md).px(9).gap(6).min_w(0).max_w(340).items_center().rounded(RADIUS.control).bg(t.raised).border_1().border_color(t.input).text_size(TEXT.body).cursor_pointer().hover((x) => x.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => { if (s) this.branchMenu(); })
-        .child(svg(glyph("git-branch")).size(13).flex_none().text_color(t.muted))
+        .child(icon("git-branch", { color: t.muted }))
         .child(div().min_w(0).truncate().child(this.view ? this.view.name : s ? s.branch ?? (this.op?.head ? `${this.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`) : "…"))
-        .child(svg(glyph("chevron-down")).size(11).flex_none().text_color(t.dim)), `branches-${this.id}`))
-      .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) => el.child(div().px(5).flex_none().text_size(11.5).text_color(t.dim).tooltip(`${s.ahead} to push, ${s.behind} to pull (${s.upstream})`).child(`↑${s.ahead} ↓${s.behind}`)))
+        .child(icon("chevron-down", { size: ICON.sm, color: t.dim })), `branches-${this.id}`))
+      .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) => el.child(div().px(5).flex_none().text_size(TEXT.meta).text_color(t.dim).tooltip(`${s.ahead} to push, ${s.behind} to pull (${s.upstream})`).child(`↑${s.ahead} ↓${s.behind}`)))
       .child(div().flex_1())
-      .child(button(t, "gp-fetch", "Fetch", (_e, cx) => this.command("Fetching", ["fetch", "--prune"], cx), { disabled: off }))
-      .child(h_flex().flex_none().child(button(t, "gp-pull", s?.behind ? `Pull ${s.behind}` : "Pull", (_e, cx) => this.pull([], cx), { disabled: off || !s?.upstream, kind: s?.behind ? "strong" : "ghost" }))
-        .child(anchor(button(t, "gp-pull-more", svg(glyph("chevron-down")).size(11), () => this.menu(`pull-${this.id}`, [
+      .child(button("gp-fetch", "Fetch", (_e, cx) => this.command("Fetching", ["fetch", "--prune"], cx), { kind: "ghost", disabled: off }))
+      .child(h_flex().flex_none().child(button("gp-pull", s?.behind ? `Pull ${s.behind}` : "Pull", (_e, cx) => this.pull([], cx), { disabled: off || !s?.upstream, kind: s?.behind ? "secondary" : "ghost" }))
+        .child(iconButton("gp-pull-more", "chevron-down", "Pull options", () => this.menu(`pull-${this.id}`, [
           { label: "Pull and merge", run: (cx) => this.pull(["--no-rebase"], cx) },
           { label: "Pull and rebase", run: (cx) => this.pull(["--rebase"], cx) },
           { label: "Pull, fast-forward only", run: (cx) => this.pull(["--ff-only"], cx) },
-        ]), { disabled: off || !s?.upstream }), `pull-${this.id}`)))
-      .child(button(t, "gp-push", unpushed ? `Push ${unpushed}` : "Push", (_e, cx) => this.push(cx), { disabled: off || !canPush, kind: canPush && !off ? "strong" : "ghost" }));
+        ]), { disabled: off || !s?.upstream, popover: `pull-${this.id}` })))
+      .child(button("gp-push", unpushed ? `Push ${unpushed}` : "Push", (_e, cx) => this.push(cx), { disabled: off || !canPush, kind: canPush && !off ? "secondary" : "ghost" }));
   }
 
   viewBar(t) {
     const b = this.view.branch, own = b.twin ?? b, here = this.status?.branch ?? "a detached commit";
-    return h_flex().h(34).px(12).gap(8).items_center().flex_none().bg(`${t.accent}12`).border_b(1).border_color(t.border).text_size(12)
+    return h_flex().h(34).px(12).gap(8).items_center().flex_none().bg(tint(t.accent, 0.07)).border_b(1).border_color(t.border).text_size(TEXT.body)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`Only looking: ${here} is still checked out here`))
-      .child(button(t, "gv-checkout", "Checkout", (_e, cx) => this.checkout(own, cx), { kind: "strong", h: 24, disabled: this.job?.state === "running" || Boolean(own.worktree), tip: own.worktree ? "Already checked out in a worktree" : `Switch this folder to ${own.name}` }))
-      .child(button(t, "gv-back", `Back to ${here}`, (_e, cx) => this.leaveView(cx), { h: 24 }));
+      .child(button("gv-checkout", "Checkout", (_e, cx) => this.checkout(own, cx), { size: "sm", disabled: this.job?.state === "running" || Boolean(own.worktree), tip: own.worktree ? "Already checked out in a worktree" : `Switch this folder to ${own.name}` }))
+      .child(button("gv-back", `Back to ${here}`, (_e, cx) => this.leaveView(cx), { kind: "ghost", size: "sm" }));
   }
 
   opBar(t) {
     const open = this.status.files.filter((f) => this.unsolved(f)), left = open.length, met = this.met.size, op = this.op, running = this.job?.state === "running";
-    return h_flex().min_h(40).py(6).px(12).gap(8).items_center().flex_none().flex_wrap().bg(`${t.ansi3}14`).border_b(1).border_color(t.border)
+    return h_flex().min_h(40).py(6).px(12).gap(8).items_center().flex_none().flex_wrap().bg(tint(t.ansi3, 0.08)).border_b(1).border_color(t.border)
       .child(div().size(8).flex_none().rounded(4).bg(left ? t.ansi3 : t.ansi2))
       .child(div().min_w(0).truncate().child(op?.title ?? "Conflicts in the working tree"))
       .child(div().flex_none().text_color(t.muted).child([op?.steps && `commit ${op.step} of ${op.steps}`, met ? `${met - left} of ${plural(met, "file")} resolved` : "no conflicts"].filter(Boolean).join(" · ")))
       .child(div().flex_1())
-      .when(Boolean(op) && op?.kind !== "merge", (el) => el.child(button(t, "gp-skip", "Skip commit", (_e, cx) => this.continueOp("skip", cx), { disabled: running })))
-      .when(Boolean(op), (el) => el.child(button(t, "gp-abort", "Abort", (_e, cx) => this.continueOp("abort", cx), { kind: "danger", disabled: running }))
-        .child(button(t, "gp-continue", "Continue", (_e, cx) => this.continueOp("continue", cx), { kind: "solid", disabled: running || left > 0, tip: left ? "Resolve and stage every file first" : null })));
+      .when(Boolean(op) && op?.kind !== "merge", (el) => el.child(button("gp-skip", "Skip commit", (_e, cx) => this.continueOp("skip", cx), { kind: "ghost", disabled: running })))
+      .when(Boolean(op), (el) => el.child(button("gp-abort", "Abort", (_e, cx) => this.continueOp("abort", cx), { kind: "danger", disabled: running }))
+        .child(button("gp-continue", "Continue", (_e, cx) => this.continueOp("continue", cx), { kind: "primary", disabled: running || left > 0, tip: left ? "Resolve and stage every file first" : undefined })));
   }
 
   jobBar(t) {
     const j = this.job, running = j.state === "running", took = Math.floor((Date.now() - j.started) / 1000), open = !running || this.showOutput;
     const lines = j.output.split("\n").slice(-200);
-    return v_flex().flex_none().border_b(1).border_color(t.border).bg(running ? t.surface : `${t.ansi1}12`)
+    return v_flex().flex_none().border_b(1).border_color(t.border).bg(running ? t.surface : tint(t.ansi1, 0.07))
       .child(h_flex().h(34).px(12).gap(8).items_center()
-        .child(running ? svg(glyph("spinner")).size(12).text_color(t.muted).spin(900) : div().size(8).rounded(4).bg(t.ansi1))
+        .child(running ? icon("loader-circle", { size: ICON.sm, color: t.muted }).spin(900) : div().size(8).rounded(4).bg(t.ansi1))
         .child(div().flex_1().min_w(0).truncate().child(running ? `${j.cancelled ? "Cancelling" : j.title}…${took > 2 ? `  ${took}s` : ""}` : `${j.title}: ${j.state}`))
-        .when(running, (el) => el.child(button(t, "gj-out", this.showOutput ? "Hide output" : "Output", (_e, cx) => { this.showOutput = !this.showOutput; this.redraw(cx); }))
-          .child(button(t, "gj-term", "Open terminal", () => run("terminal.peek", { terminal: j.address }), { disabled: !j.address, tip: "To answer a prompt, such as a passphrase" }))
-          .child(button(t, "gj-cancel", "Cancel", (_e, cx) => { cx.spawn((cx) => j.cancel(cx)); this.redraw(cx); }, { disabled: j.cancelled || !j.address })))
-        .when(!running, (el) => el.child(button(t, "gj-copy", "Copy output", (_e, cx) => cx.write_to_clipboard(j.output)))
-          .child(this.iconButton("gj-close", "x", "Dismiss", (_e, cx) => { this.job = null; this.redraw(cx); }))))
-      .when(open && Boolean(j.output), (el) => el.child(v_flex().id("gj-text").max_h(190).overflow_y_scroll().px(12).pb(8).font_family(this.mono).text_size(11.5).text_color(t.muted)
+        .when(running, (el) => el.child(button("gj-out", this.showOutput ? "Hide output" : "Output", (_e, cx) => { this.showOutput = !this.showOutput; this.redraw(cx); }, { kind: "ghost", size: "sm" }))
+          .child(button("gj-term", "Open terminal", () => run("terminal.peek", { terminal: j.address }), { kind: "ghost", size: "sm", disabled: !j.address, tip: "To answer a prompt, such as a passphrase" }))
+          .child(button("gj-cancel", "Cancel", (_e, cx) => { cx.spawn((cx) => j.cancel(cx)); this.redraw(cx); }, { kind: "ghost", size: "sm", disabled: j.cancelled || !j.address })))
+        .when(!running, (el) => el.child(button("gj-copy", "Copy output", (_e, cx) => cx.write_to_clipboard(j.output), { kind: "ghost", size: "sm" }))
+          .child(iconButton("gj-close", "x", "Dismiss", (_e, cx) => { this.job = null; this.redraw(cx); }, { size: "sm" }))))
+      .when(open && Boolean(j.output), (el) => el.child(v_flex().id("gj-text").max_h(190).overflow_y_scroll().px(12).pb(8).font_family(this.mono).text_size(TEXT.meta).text_color(t.muted)
         .children(lines.map((l) => div().flex_shrink_0().whitespace_normal().child(l || " ")))));
   }
 
-  dialogView(t) {
-    const d = this.dialog, stop = (_e, cx) => cx.stop_propagation();
-    return div().id("gd-shade").absolute().inset_0().bg(`${t.background}a0`).flex().items_center().justify_center().on_mouse_down("left", stop).on_scroll_wheel(stop)
-      .child(v_flex().id("gd").w(Math.min(440, this.width - 32)).p(16).gap(10).rounded(10).bg(t.popover).border_1().border_color(t.input).shadow_lg()
-        .child(div().text_size(14).font_semibold().whitespace_normal().child(d.title))
-        .when(Boolean(d.body), (el) => el.child(v_flex().gap(3).text_color(t.muted).children(d.body.split("\n").map((l) => div().whitespace_normal().child(l)))))
-        .when(Boolean(d.input), (el) => el.child(div().h(32).px(10).flex().items_center().rounded(7).border_1().border_color(d.error ? t.ansi1 : t.input).bg(t.raised).child(Input.new(d.input).w_full().text_color(t.foreground))))
-        .when(Boolean(d.error), (el) => el.child(div().whitespace_normal().text_color(t.ansi1).child(d.error)))
-        .child(h_flex().pt(4).gap(6).justify_end().child(button(t, "gd-cancel", "Cancel", (_e, cx) => this.closeDialog(cx), { h: 28 }))
-          .children(d.buttons.map((b, i) => button(t, `gd-${i}`, b[0], (_e, cx) => this.answer(b, cx), { kind: b[1], h: 28 })))));
+  dialogView(d, close) {
+    d.close = close;
+    const t = colors();
+    return v_flex().id("gd").size_full().p(16).gap(10).bg(t.popover).rounded(RADIUS.dialog).text_color(t.foreground).text_size(TEXT.body)
+      .child(div().text_size(TEXT.title + 0.5).font_semibold().whitespace_normal().child(d.title))
+      .when(Boolean(d.body), (el) => el.child(v_flex().gap(3).text_color(t.muted).children(d.body.split("\n").map((l) => div().whitespace_normal().child(l)))))
+      .when(Boolean(d.input), (el) => el.child(field("gd-input", Input.new(d.input).w_full().text_color(t.foreground), { focused: true, invalid: d.error })))
+      .child(div().flex_1())
+      .child(h_flex().gap(8).justify_end().child(button("gd-cancel", "Cancel", () => this.closeDialog(), { kind: "ghost" }))
+        .children(d.buttons.map((b, i) => button(`gd-${i}`, b[0], (_e, cx) => this.answer(b, cx), { kind: ANSWER[b[1]] }))));
   }
 }
