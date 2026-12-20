@@ -11,8 +11,8 @@ function removeProject() {
     title: `Remove ${space.name}?`, detail: "Its tabs will be closed and it leaves the sidebar. Files, branches and worktrees stay.",
     command: { name: "contexts.remove-project" } } });
 }
-import { openById, toggleStack, stacked, stackStep } from "./panels.js";
-import { DIGITS, actions, chord, norm, prefix, pretty, runCommand } from "./keymap.js";
+import { openById, toggleStack, stacked, stackStep } from "./lib/panels/panels.js";
+import { DIGITS, actions, chord, norm, prefix, pretty, runCommand } from "./lib/panels/keymap.js";
 
 // tmux-style prefix, ported from ~/.config/herdr/config.toml ([keys], prefix = ctrl+a).
 // ctrl-a opens this popup; the next key runs one action and closes it.

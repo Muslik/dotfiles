@@ -16,7 +16,7 @@ export default [
   { ignores: ["node_modules/", "frame/", "icons/", "data/", "layouts/", "mods/my-*/", ...Object.keys(shipped).map((m) => `mods/${m}/`), ...generated] },
   js.configs.recommended,
   {
-    files: ["mods/**/*.js"],
+    files: ["mods/**/*.js", "lib/**/*.js"],
     languageOptions: {
       globals: {
         window: "readonly",
@@ -33,6 +33,19 @@ export default [
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", caughtErrors: "none" }],
       "no-empty": ["error", { allowEmptyCatch: true }],
       "no-control-regex": "off",
+    },
+  },
+  {
+    files: ["mods/**/*.js"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["../*"], message: "A mod imports only its own files: shared code goes in lib/ and is imported as ./lib/… (tools/sync.py copies it)." },
+          ],
+        },
+      ],
     },
   },
   {

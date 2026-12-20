@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, statSync, symlinkSync, unlinkSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import * as g from "../../mods/git-panel/git.js";
+import * as g from "../../lib/git-ui/git.js";
 
 const LINES = 40;
 

@@ -1,8 +1,8 @@
 import { exec, run, spaces, panes, notify, openOverlay, readTextFile, appHome, setShared } from "herdr";
-import { keyOf } from "./worktrees-git.js";
-import { methodOf, fill } from "./workbench-config.js";
-import { gitAt } from "./panels.js";
-import { goToWorktree } from "./worktrees-entry.js";
+import { keyOf } from "./lib/worktrees/worktrees-git.js";
+import { methodOf, fill } from "./lib/config/workbench-config.js";
+import { gitAt } from "./lib/panels/panels.js";
+import { goToWorktree } from "./lib/worktrees/worktrees-entry.js";
 
 const q = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const BUSY = new Set(["working", "blocked"]);

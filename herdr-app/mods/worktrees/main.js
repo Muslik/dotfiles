@@ -1,13 +1,13 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, settings, closeOverlay, openOverlay, exec, panes, spaces, run, checking } from "herdr";
-import { ui, icon } from "./ui.js";
-import { lossOf, inside } from "./worktrees-git.js";
+import { ui, icon } from "./lib/ui/ui.js";
+import { lossOf, inside } from "./lib/worktrees/worktrees-git.js";
 import { performAndClose, loadSaved } from "./actions.js";
 import { AddWorktree } from "./add.js";
 import { Pick } from "./pick.js";
-import { AgentPicker } from "./agent-picker.js";
-import { methodOf, fill } from "./workbench-config.js";
+import { AgentPicker } from "./lib/agents/agent-picker.js";
+import { methodOf, fill } from "./lib/config/workbench-config.js";
 
 
 const OWN = new Set(["trash", "folder-open", "copy", "tab-plus"]);

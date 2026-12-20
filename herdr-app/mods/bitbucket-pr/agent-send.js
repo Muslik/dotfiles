@@ -1,5 +1,5 @@
 import { exec, agents, panes } from "herdr";
-import { inside } from "./worktrees-git.js";
+import { inside } from "./lib/worktrees/worktrees-git.js";
 
 // Programs that queue a message typed while they work; a blocked one shows a dialog that typing could answer.
 const QUEUES = new Set(["claude-code", "codex"]);

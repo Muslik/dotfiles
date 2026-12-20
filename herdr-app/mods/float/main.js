@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, shared, theme, closeOverlay, checking } from "herdr";
-import { FLOATS, dockFloat, forgetFloat } from "./panels.js";
+import { FLOATS, dockFloat, forgetFloat } from "./lib/panels/panels.js";
 
 // The bar of a floated pane's window: drag the window by it, put the pane back into its tab, or close it.
 export default class FloatBar extends View {

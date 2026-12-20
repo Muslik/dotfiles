@@ -1,15 +1,15 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, Popover } from "gpui-base";
 import { theme, settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
-import { DiffReview, fileTree, icon, hash, IMAGE } from "./review-core.js";
-import { checkoutOf, keyOf } from "./worktrees-git.js";
-import { readJson, updateJson } from "./workbench-config.js";
-import { AgentPicker } from "./agent-picker.js";
+import { DiffReview, fileTree, icon, hash, IMAGE } from "./lib/review/review-core.js";
+import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
+import { readJson, updateJson } from "./lib/config/workbench-config.js";
+import { AgentPicker } from "./lib/agents/agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
 import { gateFor, answer } from "./plannotator.js";
 import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
-import { revertHunk, stagedCount } from "./git/git.js";
-import { checkbox, plural } from "./git/widgets.js";
+import { revertHunk, stagedCount } from "./lib/git-ui/git.js";
+import { checkbox, plural } from "./lib/git-ui/widgets.js";
 import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines

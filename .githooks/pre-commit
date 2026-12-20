@@ -4,7 +4,7 @@ git diff --cached --name-only | grep -q '^herdr-app/' || exit 0
 cd herdr-app || exit 0
 [ -d node_modules ] || { echo "herdr-app: npm install first (npm run check needs it)"; exit 1; }
 fail=0
-python3 mods/workbench/sync.py --check >/dev/null || { python3 mods/workbench/sync.py --check; fail=1; }
+python3 tools/sync.py --check >/dev/null || { python3 tools/sync.py --check; fail=1; }
 npx --no-install eslint . --quiet || fail=1
 npx --no-install prettier --check tests tools '*.config.js' >/dev/null || { echo "prettier: run npm run format"; fail=1; }
 node tools/typecheck.mjs >/dev/null || { node tools/typecheck.mjs; fail=1; }

@@ -3,7 +3,7 @@ import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { props, shared, setShared, theme, settings, run, spaces, agents, checking, appHome, closeOverlay, nextCommand } from "herdr";
 import { readToken, loadChanges, loadDiff, loadThreads, setResolved, countsAsOpen, downloadRaw,
   loadReview, pendingComments, createComment, editComment, deleteComment, loadPrState, mySlug, finishReview, discardReview, setStatus } from "./bitbucket.js";
-import { DiffReview, fileTree, highlightDiff, plain, icon, IMAGE } from "./review-core.js";
+import { DiffReview, fileTree, highlightDiff, plain, icon, IMAGE } from "./lib/review/review-core.js";
 
 const GENERAL = "\u0000general";
 const OUTDATED = "\u0000outdated";
@@ -14,7 +14,7 @@ const sameRef = (a, b) => a && b && a.project === b.project && a.repo === b.repo
 
 const MOVED = new Set(["RENAME", "MOVE"]);
 
-export { layoutRows } from "./review-core.js";
+export { layoutRows } from "./lib/review/review-core.js";
 export { fileTree, highlightDiff };
 
 export class ReviewView extends DiffReview {

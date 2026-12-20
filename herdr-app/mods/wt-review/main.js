@@ -2,13 +2,13 @@ import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { nextCommand, checking, theme, window, props, panes, spaces, closeOverlay, home, run } from "herdr";
 import { LocalReview } from "./local-review.js";
-import { checkoutOf } from "./worktrees-git.js";
-import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, openSide } from "./panels.js";
-import { GitPanel } from "./git/panel.js";
-import { BranchPopup } from "./git/branches.js";
-import { panels } from "./git/registry.js";
-import { initRepo, quietFetch } from "./git/git.js";
-import { button, menuRow, popupClosed } from "./git/widgets.js";
+import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
+import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, openSide } from "./lib/panels/panels.js";
+import { GitPanel } from "./lib/git-ui/panel.js";
+import { BranchPopup } from "./lib/git-ui/branches.js";
+import { panels } from "./lib/git-ui/registry.js";
+import { initRepo, quietFetch } from "./lib/git-ui/git.js";
+import { button, menuRow, popupClosed } from "./lib/git-ui/widgets.js";
 
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
 

@@ -1,8 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { settings } from "herdr";
-import { barAction, syncCounts } from "./git/git.js";
-import { ago, button, glyph, plural } from "./git/widgets.js";
+import { barAction, syncCounts } from "./lib/git-ui/git.js";
+import { ago, button, glyph, plural } from "./lib/git-ui/widgets.js";
 
 // What goes to git in the Changes pane: History › under the tree, and the git bar across the bottom (branch, ↑↓, one
 // action; the commit message opens above it). `g` is the pane's GitPanel (git/panel.js), drawn here instead of its own shell.

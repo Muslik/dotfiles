@@ -1,12 +1,12 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, shared, window } from "herdr";
-import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./space-icons.js";
-import { ui, icon } from "./ui.js";
-import { toggleOverlay, overlayClosed } from "./toggle.js";
-import { readJson, updateJson, methodsOf, defaultMethodId, normalized, METHOD_FIELDS, EFFORTS, PERMISSIONS, REVIEWERS, agentPrefs, shellWords, shellLine, patternError } from "./workbench-config.js";
+import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./lib/ui/space-icons.js";
+import { ui, icon } from "./lib/ui/ui.js";
+import { toggleOverlay, overlayClosed } from "./lib/ui/toggle.js";
+import { readJson, updateJson, methodsOf, defaultMethodId, normalized, METHOD_FIELDS, EFFORTS, PERMISSIONS, REVIEWERS, agentPrefs, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
 
-import { panelList } from "./panels.js";
+import { panelList } from "./lib/panels/panels.js";
 import { PanelsView } from "./panels-view.js";
 import { loadKeys, clearRecording } from "./keys-view.js";
 
@@ -305,7 +305,7 @@ export default class Workbench extends View {
     this.watching = true;
     if (checking()) return;
     cx.spawn(async () => publish((await readJson("workbench.json")).data));
-    const sync = `${appHome()}/mods/workbench/sync.py`;
+    const sync = `${appHome()}/tools/sync.py`;
     cx.spawn(async () => {
       const check = await exec("python3", [sync, "--check"]).catch(() => null);
       if (check?.code !== 3) return;

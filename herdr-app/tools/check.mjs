@@ -2,6 +2,7 @@
 //   node tools/check.mjs          all steps
 //   node tools/check.mjs --quick  without herdr-app check / status (no running Herdr needed)
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -17,8 +18,21 @@ const run = (command, args) => {
 };
 const npx = (bin, args) => run(`${root}node_modules/.bin/${bin}`, args);
 
+// Two tracked files with the same code: a copy made by hand, past tools/sync.py.
+const duplicates = () => {
+  const files = run("git", ["ls-files", "mods/*.js", "lib/*.js"]).output.split("\n").filter(Boolean);
+  const byHash = Map.groupBy(files, (file) =>
+    createHash("sha1")
+      .update(readFileSync(`${root}${file}`))
+      .digest("hex"),
+  );
+  const same = [...byHash.values()].filter((group) => group.length > 1);
+  return { ok: same.length === 0, output: same.map((group) => `same code: ${group.join(", ")} (keep one in lib/)`).join("\n") };
+};
+
 const steps = [
-  ["sync --check", () => run("python3", ["mods/workbench/sync.py", "--check"])],
+  ["sync --check", () => run("python3", ["tools/sync.py", "--check"])],
+  ["no hand copies", duplicates],
   ["eslint", () => npx("eslint", [".", "--quiet"])],
   ["prettier", () => npx("prettier", ["--check", "tests", "tools", "*.config.js"])],
   ["typecheck", () => run(process.execPath, ["tools/typecheck.mjs"])],

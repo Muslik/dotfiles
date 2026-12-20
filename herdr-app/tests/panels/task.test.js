@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { blockersOf, findJql, flagsOf, isLong, parseWhy, valueText } from "../../mods/bitbucket-pr/task-data.js";
+import { blockersOf, findJql, flagsOf, isLong, parseWhy, valueText } from "../../lib/jira/task-data.js";
 
 describe("valueText", () => {
   test.each([

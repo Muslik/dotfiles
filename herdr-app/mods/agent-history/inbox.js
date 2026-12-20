@@ -5,8 +5,8 @@ import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
-import { programIcon, segments, mono } from "./widgets.js";
-import { openReview, openSide, waiting } from "./panels.js";
+import { programIcon, segments, mono } from "./lib/ui/widgets.js";
+import { openReview, openSide, waiting } from "./lib/panels/panels.js";
 
 // Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
 // or done. A review Herdr can read opens by itself: the Agents panel shows on its Inbox with the review open. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel

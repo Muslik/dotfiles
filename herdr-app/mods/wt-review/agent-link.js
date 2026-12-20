@@ -1,6 +1,6 @@
 import { exec, agents, panes, readTextFile, appHome } from "herdr";
-import { inside, checkoutOf, worktreesOf } from "./worktrees-git.js";
-import { gitSource } from "./panels.js";
+import { inside, checkoutOf, worktreesOf } from "./lib/worktrees/worktrees-git.js";
+import { gitSource } from "./lib/panels/panels.js";
 
 // Talking to the coding agent of a worktree: one message with every comment, its REVIEW: reply line,
 // and the read-only AI reviewer.

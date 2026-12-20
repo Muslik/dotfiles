@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { openReview, reviewLabel, reviewOf, reviewPane, waiting } from "../../mods/panels/panels.js";
+import { openReview, reviewLabel, reviewOf, reviewPane, waiting } from "../../lib/panels/panels.js";
 import { state } from "./global-herdr.js";
 
 vi.mock("herdr", () => import("./global-herdr.js"));

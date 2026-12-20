@@ -1,9 +1,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, theme, keys, terminals, spaces, panes, agents, exec, shared, setShared, notify, checking } from "herdr";
-import { moveMenu, moveTabMenu, tabPlaces } from "./worktrees-entry.js";
-import { config } from "./panels.js";
-import { runCommand } from "./keymap.js";
+import { moveMenu, moveTabMenu, tabPlaces } from "./lib/worktrees/worktrees-entry.js";
+import { config } from "./lib/panels/panels.js";
+import { runCommand } from "./lib/panels/keymap.js";
 
 // The right-click menus of a terminal (layout root "terminal_menu") and of a tab. Props: { tab: "pane" | "tab", target, overlay }.
 // An item: { label, icon?, hint?, danger?, disabled?, separated?, items? (a page of its own), run(cx), twice? (asks by a second click) }.

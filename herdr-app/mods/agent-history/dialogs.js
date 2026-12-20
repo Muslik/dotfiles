@@ -1,8 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { openOverlay, closeOverlay, props, home } from "herdr";
-import { AgentPicker } from "./agent-picker.js";
-import { segments } from "./widgets.js";
+import { AgentPicker } from "./lib/agents/agent-picker.js";
+import { segments } from "./lib/ui/widgets.js";
 import { NAMES, folderOf, handoffPrompt, rename, start } from "./sessions.js";
 import { button } from "./history.js";
 

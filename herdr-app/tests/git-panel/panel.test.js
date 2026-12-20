@@ -3,9 +3,9 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, chmodSync, exis
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { world } from "herdr";
-import { GitPanel } from "../../mods/git-panel/panel.js";
-import { openMenu } from "../../mods/git-panel/widgets.js";
-import { BranchPopup } from "../../mods/git-panel/branches.js";
+import { GitPanel } from "../../lib/git-ui/panel.js";
+import { openMenu } from "../../lib/git-ui/widgets.js";
+import { BranchPopup } from "../../lib/git-ui/branches.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timers = [];

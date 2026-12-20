@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, settings, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
 import { Scanner, address, url } from "./scan.js";
-import { toggleOverlay, overlayClosed } from "./toggle.js";
+import { toggleOverlay, overlayClosed } from "./lib/ui/toggle.js";
 
 const KEY = "ports.data";
 const WIDTH = 440;

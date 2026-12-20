@@ -9,11 +9,11 @@ import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
 import { agentMessage } from "./loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
-import { renderMenu, seenMenuChoices, takeMenuChoice, ui, menuClosed } from "./ui.js";
+import { renderMenu, seenMenuChoices, takeMenuChoice, ui, menuClosed } from "./lib/ui/ui.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
-import { sideShown } from "./panels.js";
-import { checkoutOf, inside } from "./worktrees-git.js";
+import { sideShown } from "./lib/panels/panels.js";
+import { checkoutOf, inside } from "./lib/worktrees/worktrees-git.js";
 
 const icon = (name) => `mods/bitbucket-pr/icons/${name}.svg`;
 const INTERVALS = [30, 60, 120, 300];

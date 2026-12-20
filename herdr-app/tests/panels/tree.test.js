@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DiffReview, fileTree } from "../../mods/bitbucket-pr/review-core.js";
+import { DiffReview, fileTree } from "../../lib/review/review-core.js";
 
 describe("DiffReview.treeRows", () => {
   const files = ["src/a.js", "b.md"].map((path) => ({ path }));

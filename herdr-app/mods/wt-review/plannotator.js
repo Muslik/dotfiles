@@ -1,6 +1,6 @@
 import { exec, shared, appHome, panes, terminals } from "herdr";
 import * as fs from "fs/promises";
-import { inside } from "./worktrees-git.js";
+import { inside } from "./lib/worktrees/worktrees-git.js";
 
 // An agent that ran `plannotator review` waits for the answer from Plannotator, not in its terminal. The Inbox
 // (agent-history) lists such reviews in shared "inbox.items"; this finds the one for a worktree and answers it.

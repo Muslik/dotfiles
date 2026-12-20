@@ -1,5 +1,5 @@
 import { exec, appHome } from "herdr";
-import { parseDiff as withPatches } from "./git/git.js";
+import { parseDiff as withPatches } from "./lib/git-ui/git.js";
 
 // The local source of the review window: a worktree's changes as git trees. The working tree (with
 // untracked files, minus ignored ones) is written as a tree object through a throwaway index, so every

@@ -4,7 +4,7 @@ import { exec, notify, shared, setShared, openOverlay, settings, appHome, writeT
 import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
-import { mono } from "./widgets.js";
+import { mono } from "./lib/ui/widgets.js";
 import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
 import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 

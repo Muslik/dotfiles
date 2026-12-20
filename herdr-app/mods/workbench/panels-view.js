@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { PANELS, panelList } from "./panels.js";
-import { actions } from "./keymap.js";
+import { PANELS, panelList } from "./lib/panels/panels.js";
+import { actions } from "./lib/panels/keymap.js";
 
 // Workbench > Panels: the buttons at the right of the tab row.
 

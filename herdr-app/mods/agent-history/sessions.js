@@ -1,7 +1,7 @@
 import { exec, appHome, knownAgents, spaces, panes, run, notify } from "herdr";
-import { readJson, updateJson, agentArgv, agentPrefs, shellLine } from "./workbench-config.js";
-import { locate, tabPlaces } from "./worktrees-entry.js";
-import { activeSpace } from "./panels.js";
+import { readJson, updateJson, agentArgv, agentPrefs, shellLine } from "./lib/config/workbench-config.js";
+import { locate, tabPlaces } from "./lib/worktrees/worktrees-entry.js";
+import { activeSpace } from "./lib/panels/panels.js";
 
 // The sessions as index.py finds them, with what is kept here: names given and what was archived of agents that have no
 // archive of their own (data/sessions.json { archived: { <agent>:<id>: true }, titles: { … } }).

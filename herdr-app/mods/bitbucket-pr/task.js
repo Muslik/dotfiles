@@ -2,14 +2,14 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { settings, setShared, shared, window, exec, notify } from "herdr";
 import { LOOP_LINKS } from "./loop-watch.js";
-import { ui, icon, openMenu, menuToggled } from "./ui.js";
+import { ui, icon, openMenu, menuToggled } from "./lib/ui/ui.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
-import { checkoutOf } from "./worktrees-git.js";
+import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
-import { readJson, updateJson } from "./workbench-config.js";
-import { jira, readJiraToken } from "./jira.js";
-import { flagsOf, parseWhy } from "./task-data.js";
-import { openSide } from "./panels.js";
+import { readJson, updateJson } from "./lib/config/workbench-config.js";
+import { jira, readJiraToken } from "./lib/jira/jira.js";
+import { flagsOf, parseWhy } from "./lib/jira/task-data.js";
+import { openSide } from "./lib/panels/panels.js";
 
 // The Jira task of the PR on screen: its status (a button), the fields chosen in the panel's settings, and what
 // holds it. In the code only what every Jira has; everything else is chosen there.

@@ -64,3 +64,6 @@ layouts/my-main.json
 # Dev tools (npm run check)
 /node_modules/
 /.vitest/
+
+# Copies of lib/ that tools/sync.py puts into each mod
+mods/*/lib/

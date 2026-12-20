@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { history } from "./plannotator.js";
-import { mono } from "./widgets.js";
+import { mono } from "./lib/ui/widgets.js";
 
 // Decided: what you answered in Plannotator, from its archive (~/.plannotator/feedback), under the Inbox. Plannotator
 // never prunes it, so this shows the last week, one row per document with its rounds (ten rounds of one plan are one

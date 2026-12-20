@@ -1,11 +1,11 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { notify, shared, setShared, theme, settings, run, spaces, panes, agents, checking, nextCommand, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
-import { activeSpace, openSide, sideShown, takeFocus } from "./panels.js";
-import { ui, icon, SIZE, openMenu, takeMenuChoice, seenMenuChoices, menuToggled } from "./ui.js";
-import { methodOf, fill } from "./workbench-config.js";
-import { worktreesOf } from "./worktrees-git.js";
-import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./jira.js";
+import { activeSpace, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
+import { ui, icon, SIZE, openMenu, takeMenuChoice, seenMenuChoices, menuToggled } from "./lib/ui/ui.js";
+import { methodOf, fill } from "./lib/config/workbench-config.js";
+import { worktreesOf } from "./lib/worktrees/worktrees-git.js";
+import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
 import { readToken, myPullRequests } from "./bitbucket.js";
 import { OPEN_TASK, moveItems } from "./task.js";
 

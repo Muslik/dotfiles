@@ -1,9 +1,9 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { keys as liveKeys, settings } from "herdr";
-import { readJson, updateJson, writeJson } from "./workbench-config.js";
-import { PANELS, panelList } from "./panels.js";
-import { DEFAULT_PREFIX, DIGITS, actions, chord, norm, prefix, pretty } from "./keymap.js";
+import { readJson, updateJson, writeJson } from "./lib/config/workbench-config.js";
+import { PANELS, panelList } from "./lib/panels/panels.js";
+import { DEFAULT_PREFIX, DIGITS, actions, chord, norm, prefix, pretty } from "./lib/panels/keymap.js";
 
 // Workbench > Keys: the prefix and what follows it (workbench.json), and the direct keys (keys.json). Nothing is written
 // before Save, except the section below while a key is being recorded.

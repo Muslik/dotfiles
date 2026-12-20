@@ -1,12 +1,12 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, shared, spaces, panes, exec, closeOverlay, openOverlay } from "herdr";
-import { readJson, updateJson, methodsOf, methodOf, defaultMethodId, nameError } from "./workbench-config.js";
-import { jira, readJiraToken, DEFAULT_JIRA } from "./jira.js";
-import { AgentPicker } from "./agent-picker.js";
-import { label, field, tabs, select, list, slug, mono } from "./widgets.js";
+import { readJson, updateJson, methodsOf, methodOf, defaultMethodId, nameError } from "./lib/config/workbench-config.js";
+import { jira, readJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
+import { AgentPicker } from "./lib/agents/agent-picker.js";
+import { label, field, tabs, select, list, slug, mono } from "./lib/ui/widgets.js";
 import { worktreeTab, move } from "./actions.js";
-import { keyOf } from "./worktrees-git.js";
+import { keyOf } from "./lib/worktrees/worktrees-git.js";
 
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 

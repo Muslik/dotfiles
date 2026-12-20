@@ -2,10 +2,10 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import { settings, agents, run, notify, window, checking, nextCommand, exec, home } from "herdr";
 import { NAMES, agentFor, archive, canFork, goTo, keyOf, loadDetail, loadSessions, openLog, paneOf, readable, remove, resume, resumeArgv, searchAll, toTrash } from "./sessions.js";
-import { shellLine } from "./workbench-config.js";
+import { shellLine } from "./lib/config/workbench-config.js";
 import { openMenu, openDialog, owners } from "./dialogs.js";
-import { locate } from "./worktrees-entry.js";
-import { gitSource, panelShown, takeFocus } from "./panels.js";
+import { locate } from "./lib/worktrees/worktrees-entry.js";
+import { gitSource, panelShown, takeFocus } from "./lib/panels/panels.js";
 import { inboxWatched, showInbox } from "./inbox.js";
 
 const ROW = 120, HEAD = 34, DAY = 86400000, NARROW = 430, TURNS = 3;

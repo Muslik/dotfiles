@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { SideKeeper } from "../../mods/panels/side-keeper.js";
+import { SideKeeper } from "../../lib/panels/side-keeper.js";
 
 const ALL_PANELS = ["files", "agents", "git", "changes", "tasks", "pr"];
 const BARE_PANELS = ["files", "agents"];
