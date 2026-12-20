@@ -1,5 +1,5 @@
 // @ts-check
-import { appHome, exec } from "herdr";
+import { exec } from "herdr";
 import * as fs from "fs/promises";
 import * as http from "./http.js";
 import { commitState } from "./builds-data.js";
@@ -262,9 +262,9 @@ export async function loadDiff(server, token, pr, path, srcPath) {
 }
 
 /**
- * Saves a file at a commit for image previews (fetch gives text only, so curl downloads it). The token reaches curl
- * in a config file in a folder only I can read, deleted right after: never in a process's arguments or a script.
- * Does nothing when `out` exists.
+ * Saves a file at a commit for image previews (fetch gives text only, so curl downloads it). The shell reads the token
+ * from Keychain itself and hands it to curl on stdin (`printf` is a shell builtin): it is never written to disk and
+ * never in a process's arguments. Does nothing when `out` exists.
  * @param {string} server
  * @param {{ project: string, repo: string }} pr
  * @param {string} path
@@ -275,22 +275,16 @@ export async function loadDiff(server, token, pr, path, srcPath) {
 export async function downloadRaw(server, pr, path, hash, out) {
   if (await fs.exists(out)) return;
   const url = `${server.replace(/\/+$/, "")}/rest/api/1.0/projects/${encodeURIComponent(pr.project)}/repos/${encodeURIComponent(pr.repo)}/raw/${encodePath(path)}?at=${hash}`;
-  const token = await readToken(server);
-  if (!token) throw new Error("No token in Keychain");
-  const dir = `${appHome()}/data/bitbucket-pr/auth`,
-    config = `${dir}/${hash.slice(0, 12)}-${Math.random().toString(36).slice(2)}.curl`;
-  const made = await exec("sh", ["-c", 'mkdir -p "$1" && chmod 700 "$1"', "sh", dir]);
-  if (made.code !== 0) throw new Error(made.stderr.trim() || "Couldn’t make a private folder for the download");
-  await fs.writeFile(config, `header = "Authorization: Bearer ${token.replace(/[\\"]/g, "\\$&")}"\n`);
-  try {
-    const r = await exec("sh", ["-c", 'mkdir -p "$(dirname "$3")" && curl -sSf --config "$1" -o "$3.part" "$2" && mv "$3.part" "$3"', "sh", config, url, out], {
-      timeout: 30000,
-    });
-    if (r.code === 22 && /\b401\b/.test(r.stderr)) http.forgetToken(KEYCHAIN_SERVICE, server);
-    if (r.code !== 0) throw new Error(r.stderr.trim() || `download failed (${r.code})`);
-  } finally {
-    await fs.unlink(config).catch(() => {});
-  }
+  const host = hostOf(server);
+  if (!host) throw new Error(`Not a server address: ${server}`);
+  const script =
+    'tok=$(security find-generic-password -s "$1" -a "$2" -w 2>/dev/null) && [ -n "$tok" ] || exit 44; ' +
+    'mkdir -p "$(dirname "$4")" && ' +
+    'printf \'header = "Authorization: Bearer %s"\\n\' "$tok" | curl -sSf --config - -o "$4.part" "$3" && mv "$4.part" "$4"';
+  const r = await exec("sh", ["-c", script, "sh", KEYCHAIN_SERVICE, host, url, out], { timeout: 30000 });
+  if (r.code === 44) throw new Error("No token in Keychain");
+  if (r.code === 22 && /\b401\b/.test(r.stderr)) http.forgetToken(KEYCHAIN_SERVICE, server);
+  if (r.code !== 0) throw new Error(r.stderr.trim() || `download failed (${r.code})`);
 }
 
 /**
