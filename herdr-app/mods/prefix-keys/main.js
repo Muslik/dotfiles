@@ -1,83 +1,19 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, spaces, panes, focused, nextCommand } from "herdr";
-import { setShared, shared } from "./lib/config/state.js";
+import { run, props, closeOverlay, openOverlay, nextCommand } from "herdr";
 import { RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { button } from "./lib/ui/controls.js";
+import { DIGITS, actions, chord, keyAction, perform, prefix, pretty } from "./lib/actions/registry.js";
 
-// The contexts mod brings a closed space back; this ends it for good, as the space menu's item does.
-function removeProject() {
-  const space = spaces().find((s) => s.active);
-  if (!space) return;
-  setShared("contexts.removing", space.id);
-  openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 190, props: {
-    title: `Remove ${space.name}?`, detail: "Its tabs will be closed and it leaves the sidebar. Files, branches and worktrees stay.",
-    command: { name: "contexts.remove-project" } } });
-}
-import { openById, toggleStack, stacked, stackStep } from "./lib/panels/panels.js";
-import { DIGITS, actions, chord, norm, prefix, pretty, runCommand } from "./lib/panels/keymap.js";
+// tmux-style prefix, ported from ~/.config/herdr/config.toml ([keys], prefix = ctrl+a). The actions are in
+// lib/actions/registry.js. The headless copy (props.launcher, always in the layout) runs any of them by id:
+// "prefix-keys.<id>" in keys.json and the palette ("prefix-keys.open" opens the popup). In the popup the next key runs
+// one action and closes it.
 
-// tmux-style prefix, ported from ~/.config/herdr/config.toml ([keys], prefix = ctrl+a).
-// ctrl-a opens this popup; the next key runs one action and closes it.
-
-// In a stacked tab every direction steps through the stack (h/k back, l/j on): the panes behind the front one can't be
-// reached by direction.
-const go = (direction) => () => stacked() ? stackStep(direction === "right" || direction === "down" ? 1 : -1) : run("pane.go", { direction });
-const swap = (direction) => () => run("pane.swap", { direction });
-
-// My tab row shows one worktree's tabs at a time and has its own commands for them.
-const tabs = (name, native, args) => shared("layout") === "my-main" ? run(`my-sheet-tabs.${name}`) : run(native, args);
-
-function cyclePane(step) {
-  const space = spaces().find((s) => s.active);
-  const tab = space?.tabs.find((t) => t.active);
-  const list = panes().filter((p) => p.tab === tab?.id);
-  if (list.length < 2) return;
-  const at = list.findIndex((p) => p.pane === focused()?.pane);
-  run("pane.focus", { pane: list[(at + step + list.length) % list.length].pane });
-}
-
-function newWorktree() {
-  const space = spaces().find((s) => s.active);
-  openOverlay({ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: space?.id, action: "new" } });
-}
-
-// What each action of keymap.js does.
-const ACT = {
-  "split-down": () => run("pane.split", { direction: "down" }), "split-right": () => run("pane.split", { direction: "right" }),
-  "close-pane": () => run("pane.close"), zoom: () => run("pane.zoom"), stack: () => toggleStack(),
-  "focus-left": go("left"), "focus-down": go("down"), "focus-up": go("up"), "focus-right": go("right"),
-  "swap-left": swap("left"), "swap-down": swap("down"), "swap-up": swap("up"), "swap-right": swap("right"),
-  "next-pane": () => cyclePane(1), "prev-pane": () => cyclePane(-1), "rename-pane": () => run("pane.rename"), resize: "resize",
-  "new-tab": () => tabs("new", "tab.new"), "next-tab": () => tabs("next", "tab.next"), "prev-tab": () => tabs("prev", "tab.prev"),
-  "rename-tab": () => run("tab.rename"), "close-tab": () => run("tab.close"),
-  picker: () => run("mod.open", { name: "my-picker" }), find: () => run("mod.open", { name: "my-picker" }),
-  "next-space": () => run("space.next"), "prev-space": () => run("space.prev"), "rename-space": () => run("space.rename"), "new-space": () => run("space.new"),
-  "close-space": () => removeProject(), "new-worktree": newWorktree,
-  "next-agent": () => run("agent.next"), "prev-agent": () => run("agent.prev"),
-  "git-history": () => openById("git"), sidebar: () => run("layout.toggle", { id: "sidebar" }), settings: () => run("app.settings"), help: () => run("app.help"),
-  workbench: () => openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} }),
-};
-
-function perform(a) {
-  if (a.command) return () => runCommand(a.command.command);
-  return a.id.startsWith("panel-") ? () => openById(a.id.slice(6)) : ACT[a.id];
-}
-
-function actionFor(key) {
-  const own = actions().find((a) => a.key && norm(a.key) === norm(key));
-  if (own) return perform(own);
-  const digit = /^(?:(ctrl|shift)-)?([1-9])$/.exec(key), index = Number(digit?.[2]);
-  if (!digit) return norm(key) === norm(prefix()) ? () => run("terminal.send_key", { keys: prefix() }) : null;
-  if (!digit[1]) return () => tabs(`tab-${index}`, "tab.select", { index });
-  return () => run(digit[1] === "ctrl" ? "space.select" : "agent.select", { index });
-}
+// Shared by the copies: while the popup is open it takes the commands, so none runs twice.
+const popup = { open: false };
 
 const RESIZE = { h: "left", j: "down", k: "up", l: "right" };
-
-// The headless copy (props.launcher, always in the layout) opens the popup with an explicit spec:
-// mod.open would reuse the overlay spec Herdr read from mod.json the first time.
-const SPEC = { mod: "prefix-keys", kind: "dialog", width: 900, height: 430 };
 
 export default class PrefixKeys extends View {
   init(_props, cx) {
@@ -86,25 +22,27 @@ export default class PrefixKeys extends View {
       cx.spawn(async () => {
         for (;;) {
           const command = await nextCommand();
-          if (command === "open") openOverlay(SPEC);
+          if (!popup.open) perform(command);
         }
       });
       return;
     }
-    this.mode = "prefix";
+    this.mode = props()?.mode === "resize" ? "resize" : "prefix";
     this.handle = cx.focus_handle();
     this.handle.focus();
-    cx.spawn(async (cx) => {
-      for (;;) {
-        if ((await nextCommand()) === "literal") this.fire(() => run("terminal.send_key", { keys: prefix() }));
-        cx.notify();
-      }
+    popup.open = true;
+    cx.spawn(async () => {
+      for (;;) this.fire(await nextCommand());
     });
+  }
+
+  close() {
+    if (!this.launcher) popup.open = false;
   }
 
   fire(action) {
     closeOverlay(props()?.overlay);
-    action();
+    perform(action);
   }
 
   key(e, cx) {
@@ -116,8 +54,8 @@ export default class PrefixKeys extends View {
       else if (["escape", "enter", "q"].includes(key)) closeOverlay(props()?.overlay);
       return;
     }
-    const action = actionFor(key);
-    if (action === "resize") {
+    const action = keyAction(key);
+    if (action?.id === "resize") {
       this.mode = "resize";
       cx.notify();
     } else if (action) {

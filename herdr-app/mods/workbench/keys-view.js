@@ -4,8 +4,8 @@ import { keys as liveKeys } from "herdr";
 import { HEIGHT, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { button, field, iconButton, segments } from "./lib/ui/controls.js";
 import { readJson, updateJson, writeJson } from "./lib/config/store.js";
-import { PANELS, panelList } from "./lib/panels/panels.js";
-import { DEFAULT_PREFIX, DIGITS, actions, chord, norm, prefix, pretty } from "./lib/panels/keymap.js";
+import { PANELS } from "./lib/panels/panels.js";
+import { DEFAULT_PREFIX, DIGITS, actionOf, actions, chord, norm, prefix, pretty } from "./lib/actions/registry.js";
 
 // Workbench > Keys: the prefix and what follows it (workbench.json), and the direct keys (keys.json). Nothing is written
 // before Save, except the section below while a key is being recorded.
@@ -19,32 +19,25 @@ const TERMINAL = { "ctrl-c": "stops programs", "ctrl-d": "ends input", "ctrl-l":
 const RECORDING = "mod:workbench";
 const BASELINE = "data/keys-baseline.json"; // keys.json before the first change made here: what "back" goes to
 
-const LABELS = {
-  "tab.new": "New tab", "tab.close": "Close tab", "tab.next": "Next tab (whole space)", "tab.prev": "Previous tab (whole space)", "tab.rename": "Rename tab", "space.new": "New space", "space.next": "Next space", "space.prev": "Previous space",
-  "space.rename": "Rename space", "pane.close": "Close pane", "pane.zoom": "Zoom pane", "pane.split:right": "Split right", "pane.split:down": "Split down", "agent.next": "Next agent", "agent.prev": "Previous agent",
-  "app.palette": "Command palette", "app.settings": "Herdr settings", "app.help": "Keys help", "app.quit": "Quit", "app.hide": "Hide Herdr", "app.hide_others": "Hide others", "window.minimize": "Minimize window",
-  "app.zoom_in": "Bigger", "app.zoom_out": "Smaller", "app.zoom_reset": "Normal size", "layout.switch": "Next layout", "layout.toggle:sidebar": "Toggle sidebar", "mod.open:my-picker": "Go to…", "prefix-keys.open": "Prefix",
-  "terminal.search": "Find in terminal", "terminal.select_all": "Select all", "terminal.copy": "Copy", "terminal.paste": "Paste", "terminal.paste_image": "Paste image",
-  "my-sheet-tabs.new": "New tab in this worktree", "my-sheet-tabs.next": "Next tab", "my-sheet-tabs.prev": "Previous tab",
-};
 const words = (s) => s.replace(/[._:-]+/g, " ").trim();
+const textOf = (action) => typeof action === "string" ? action : `${action?.command ?? "?"} ${Object.values(action?.args ?? {}).join(" ")}`;
 
-function labelOf(action, names) {
-  const text = typeof action === "string" ? action : `${action?.command ?? "?"} ${Object.values(action?.args ?? {}).join(" ")}`;
-  if (LABELS[text]) return LABELS[text];
-  const m = /^(panels|my-sheet-tabs|pane\.(?:go|swap)|(?:tab|space)\.select)[.:](.+)$/.exec(text);
-  if (m?.[1] === "panels") return names[m[2]] ?? words(text);
+// A keys.json binding's name and group: its action's in the registry (lib/actions/registry.js), else from the command.
+function labelOf(action, config) {
+  const text = textOf(action), known = actionOf(text, config);
+  if (known) return known.label;
+  const m = /^(my-sheet-tabs|(?:tab|space)\.select)[.:](.+)$/.exec(text);
   if (m?.[1] === "my-sheet-tabs") return `Tab ${m[2].replace("tab-", "")}`;
   if (m?.[1] === "tab.select") return `Tab ${m[2]} (whole space)`;
   if (m?.[1] === "space.select") return `Space ${m[2]}`;
-  if (m) return `${m[1] === "pane.go" ? "Focus" : "Swap"} ${m[2]}`;
   return text.startsWith("send:") ? "Send keys to the program" : words(text).replace(/^./, (c) => c.toUpperCase());
 }
 
-const groupOf = (action, section) => {
-  const a = typeof action === "string" ? action : action?.command ?? "";
+const groupOf = (action, section, config) => {
   if (section === "terminal") return "Terminal";
-  return a.startsWith("panels.") ? "Panels" : /^(tab\.|my-sheet-tabs)/.test(a) ? "Tabs" : a.startsWith("pane.") ? "Panes" : a.startsWith("space.") ? "Spaces" : a.startsWith("agent.") ? "Agents" : "Other";
+  const a = textOf(action), known = actionOf(a, config);
+  if (known) return known.group;
+  return /^(tab\.|my-sheet-tabs)/.test(a) ? "Tabs" : a.startsWith("pane.") ? "Panes" : a.startsWith("space.") ? "Spaces" : a.startsWith("agent.") ? "Agents" : "Other";
 };
 
 export class KeysView {
@@ -165,7 +158,7 @@ export class KeysView {
   }
 
   replace(cx) {
-    const { recording, key, other } = this.conflict;
+    const { recording, key, other } = /** @type {any} */ (this.conflict);
     this.conflict = null;
     if (recording.kind === "after" || other.after) this.keys[other.id] = null;
     else this.rebind(other.section, other.key, null, other.action);
@@ -196,16 +189,16 @@ export class KeysView {
         }
       }
     }
-    const names = Object.fromEntries(panelList(panels).map((p) => [p.id, p.name]));
-    return out.map((x) => ({ ...x, label: labelOf(x.action, names), group: groupOf(x.action, x.section) }));
+    const config = this.draft(panels);
+    return out.map((x) => ({ ...x, label: labelOf(x.action, config), group: groupOf(x.action, x.section, config) }));
   }
 
   // Back to how keys.json had this action before anything was changed here.
   restore(row, cx) {
     const was = Object.entries((this.baseline ?? this.file)[row.section] ?? {}).filter(([, a]) => JSON.stringify(a) === JSON.stringify(row.action)).map(([k]) => k);
-    const taken = was.map((k) => [k, Object.entries(this.map[row.section] ?? {}).find(([x, a]) => norm(x) === norm(k) && JSON.stringify(a) !== JSON.stringify(row.action))]).find(([, x]) => x);
+    const taken = /** @type {[string, [string, any]][]} */ (was.map((k) => [k, Object.entries(this.map[row.section] ?? {}).find(([x, a]) => norm(x) === norm(k) && JSON.stringify(a) !== JSON.stringify(row.action))])).find(([, x]) => x);
     if (taken) {
-      this.note = `${pretty(taken[0])} is “${labelOf(taken[1][1], {})}” now: change that one first.`;
+      this.note = `${pretty(taken[0])} is “${labelOf(taken[1][1])}” now: change that one first.`;
       return cx.notify();
     }
     this.rebind(row.section, row.key, null, row.action);
@@ -281,7 +274,8 @@ export class KeysView {
 
     let boxes;
     if (this.mode === "after") {
-      const all = actions(this.draft(panels)).filter((a) => !a.command && hit(a.label, a.key));
+      // What can go after the prefix: what has a key there or is in the palette; Herdr's own (Copy, Quit…) have direct keys only.
+      const all = actions(this.draft(panels)).filter((a) => !a.command && (a.standard || a.key || a.palette) && hit(a.label, a.key));
       const digits = DIGITS.filter(([key, label]) => hit(label, key));
       boxes = GROUPS.filter((g) => g !== "My commands").map((g) => [g, [
         ...all.filter((a) => a.group === g).map((a) => line(`wk-${a.id}`, a.label, null, this.afterCap(t, a.id, a.key),
@@ -291,7 +285,7 @@ export class KeysView {
       boxes.push(this.commandsBox(t, panels, box));
     } else {
       const all = this.rows(panels).filter((x) => hit(x.label, x.key));
-      boxes = ["Panels", "Tabs", "Panes", "Spaces", "Agents", "Terminal", "Other"].map((g) => [g, all.filter((x) => x.group === g && x.action !== "prefix-keys.open")]).filter(([, rows]) => rows.length)
+      boxes = ["Panels", "Tabs", "Panes", "Spaces", "Agents", "Terminal", "Other", "My commands"].map((g) => /** @type {[string, any[]]} */ ([g, all.filter((x) => x.group === g && x.action !== "prefix-keys.open")])).filter(([, rows]) => rows.length)
         .map(([g, rows]) => box(g, rows.map((x) => {
           const on = this.recording?.kind === "direct" && this.recording.row.id === x.id;
           const was = (this.baseline ?? this.file)[x.section] ?? {}, changed = x.key ? JSON.stringify(was[x.key]) !== JSON.stringify(x.action) : Object.values(was).some((a) => JSON.stringify(a) === JSON.stringify(x.action));

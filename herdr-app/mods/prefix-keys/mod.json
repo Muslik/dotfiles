@@ -1,1 +1,216 @@
-{ "place": "none", "title": "Prefix keys" }
+{
+  "place": "none",
+  "title": "Prefix keys",
+  "palette": [
+    {
+      "title": "Split down",
+      "command": "prefix-keys.split-down",
+      "group": "Panes"
+    },
+    {
+      "title": "Split right",
+      "command": "prefix-keys.split-right",
+      "group": "Panes"
+    },
+    {
+      "title": "Close pane",
+      "command": "prefix-keys.close-pane",
+      "group": "Panes"
+    },
+    {
+      "title": "Zoom",
+      "command": "prefix-keys.zoom",
+      "group": "Panes"
+    },
+    {
+      "title": "Stack / Split",
+      "command": "prefix-keys.stack",
+      "group": "Panes"
+    },
+    {
+      "title": "Float pane",
+      "command": "prefix-keys.float",
+      "group": "Panes",
+      "words": "window"
+    },
+    {
+      "title": "Focus ←",
+      "command": "prefix-keys.focus-left",
+      "group": "Panes"
+    },
+    {
+      "title": "Focus ↓",
+      "command": "prefix-keys.focus-down",
+      "group": "Panes"
+    },
+    {
+      "title": "Focus ↑",
+      "command": "prefix-keys.focus-up",
+      "group": "Panes"
+    },
+    {
+      "title": "Focus →",
+      "command": "prefix-keys.focus-right",
+      "group": "Panes"
+    },
+    {
+      "title": "Swap ←",
+      "command": "prefix-keys.swap-left",
+      "group": "Panes"
+    },
+    {
+      "title": "Swap ↓",
+      "command": "prefix-keys.swap-down",
+      "group": "Panes"
+    },
+    {
+      "title": "Swap ↑",
+      "command": "prefix-keys.swap-up",
+      "group": "Panes"
+    },
+    {
+      "title": "Swap →",
+      "command": "prefix-keys.swap-right",
+      "group": "Panes"
+    },
+    {
+      "title": "Next pane",
+      "command": "prefix-keys.next-pane",
+      "group": "Panes"
+    },
+    {
+      "title": "Previous pane",
+      "command": "prefix-keys.prev-pane",
+      "group": "Panes"
+    },
+    {
+      "title": "Rename pane",
+      "command": "prefix-keys.rename-pane",
+      "group": "Panes"
+    },
+    {
+      "title": "Resize mode",
+      "command": "prefix-keys.resize",
+      "group": "Panes"
+    },
+    {
+      "title": "New tab",
+      "command": "prefix-keys.new-tab",
+      "group": "Tabs"
+    },
+    {
+      "title": "Next tab",
+      "command": "prefix-keys.next-tab",
+      "group": "Tabs"
+    },
+    {
+      "title": "Previous tab",
+      "command": "prefix-keys.prev-tab",
+      "group": "Tabs"
+    },
+    {
+      "title": "Rename tab",
+      "command": "prefix-keys.rename-tab",
+      "group": "Tabs"
+    },
+    {
+      "title": "Close tab",
+      "command": "prefix-keys.close-tab",
+      "group": "Tabs"
+    },
+    {
+      "title": "Go to…",
+      "command": "prefix-keys.picker",
+      "group": "Spaces"
+    },
+    {
+      "title": "Next space",
+      "command": "prefix-keys.next-space",
+      "group": "Spaces"
+    },
+    {
+      "title": "Previous space",
+      "command": "prefix-keys.prev-space",
+      "group": "Spaces"
+    },
+    {
+      "title": "Rename space",
+      "command": "prefix-keys.rename-space",
+      "group": "Spaces"
+    },
+    {
+      "title": "New space",
+      "command": "prefix-keys.new-space",
+      "group": "Spaces"
+    },
+    {
+      "title": "Close space",
+      "command": "prefix-keys.close-space",
+      "group": "Spaces"
+    },
+    {
+      "title": "New worktree",
+      "command": "prefix-keys.new-worktree",
+      "group": "Spaces"
+    },
+    {
+      "title": "Next agent",
+      "command": "prefix-keys.next-agent",
+      "group": "Agents"
+    },
+    {
+      "title": "Previous agent",
+      "command": "prefix-keys.prev-agent",
+      "group": "Agents"
+    },
+    {
+      "title": "Git history",
+      "command": "prefix-keys.git-history",
+      "group": "Other"
+    },
+    {
+      "title": "Toggle sidebar",
+      "command": "prefix-keys.sidebar",
+      "group": "Other"
+    },
+    {
+      "title": "Herdr settings",
+      "command": "prefix-keys.settings",
+      "group": "Other"
+    },
+    {
+      "title": "Workbench",
+      "command": "prefix-keys.workbench",
+      "group": "Other"
+    },
+    {
+      "title": "Keys help",
+      "command": "prefix-keys.help",
+      "group": "Other"
+    },
+    {
+      "title": "Files",
+      "command": "prefix-keys.panel-files",
+      "group": "Panels",
+      "words": "panel files"
+    },
+    {
+      "title": "Changes",
+      "command": "prefix-keys.panel-changes",
+      "group": "Panels",
+      "words": "panel changes"
+    },
+    {
+      "title": "Tasks",
+      "command": "prefix-keys.panel-tasks",
+      "group": "Panels",
+      "words": "panel tasks"
+    },
+    {
+      "title": "Task",
+      "command": "prefix-keys.panel-pr",
+      "group": "Panels",
+      "words": "panel pr"
+    }
+  ]
+}

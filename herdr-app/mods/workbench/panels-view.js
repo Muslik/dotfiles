@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { PANELS, panelList } from "./lib/panels/panels.js";
-import { actions } from "./lib/panels/keymap.js";
+import { actions } from "./lib/actions/registry.js";
 import { ICON, RADIUS, TEXT } from "./lib/ui/tokens.js";
 import { field, iconButton, segments } from "./lib/ui/controls.js";
 

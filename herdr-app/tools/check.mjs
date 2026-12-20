@@ -20,7 +20,9 @@ const npx = (bin, args) => run(`${root}node_modules/.bin/${bin}`, args);
 
 // Two tracked files with the same code: a copy made by hand, past tools/sync.py.
 const duplicates = () => {
-  const files = run("git", ["ls-files", "mods/*.js", "lib/*.js"]).output.split("\n").filter(Boolean);
+  const files = run("git", ["ls-files", "mods/*.js", "lib/*.js"])
+    .output.split("\n")
+    .filter((file) => file && existsSync(`${root}${file}`)); // a deletion not committed yet
   const byHash = Map.groupBy(files, (file) =>
     createHash("sha1")
       .update(readFileSync(`${root}${file}`))

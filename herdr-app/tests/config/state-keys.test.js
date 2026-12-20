@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { known, staleKeys } from "../../lib/config/state.js";
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -8,7 +8,7 @@ const CALL = /\b(?:setShared|shared)\(\s*/g;
 
 const ownFiles = execFileSync("git", ["ls-files", "lib/*.js", "mods/*.js"], { cwd: root, encoding: "utf8" })
   .split("\n")
-  .filter((file) => file && !file.startsWith("mods/win98/") && !file.startsWith("lib/config/state.js"));
+  .filter((file) => file && existsSync(`${root}${file}`) && !file.startsWith("mods/win98/") && !file.startsWith("lib/config/state.js"));
 
 /** The keys a file passes to shared() / setShared(): string literals, template prefixes, and the constants it names there. */
 function keysIn(file) {

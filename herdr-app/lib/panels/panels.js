@@ -1,31 +1,16 @@
 import { run, panes, agents, spaces, openOverlay, notify, exec, layout } from "herdr";
 import { setShared, shared } from "../config/state.js";
 import { git } from "../clients/git.js";
+import { PANELS, panelList } from "./list.js";
 
-// My panels: the tabs of the one sidebar at the right, in the order and with the names chosen in Workbench > Panels.
-// Everything that opens or names one goes through here. Copied by workbench/sync.py into the mods that import it.
-// block: its child of the layout's "panel-body" stack (built by sync.py). global: not of a tab but of the whole window, in
-// its own column of the layout (block), shown on every tab until closed; side-keeper.js leaves it alone.
+// What opens and shows my panels (the panels themselves: list.js). Everything that opens or names one goes through here.
+// Copied by sync.py into the mods that import it.
 
-export const PANELS = [
-  { id: "files", name: "Files", icon: "assets/icons/file.svg", block: "files" },
-  { id: "changes", name: "Changes", icon: "assets/icons/git-compare.svg", pane: true },
-  { id: "tasks", name: "Tasks", icon: "assets/icons/list.svg", block: "side-tasks" },
-  { id: "pr", name: "Task", icon: "assets/icons/clipboard-check.svg", block: "pr" },
-];
+export { PANELS, panelList };
 
 // What the Workbench saved, published by its headless copy: { panels, prefix, keys, commands }.
 export const GLOBAL = PANELS.filter((p) => p.global).map((p) => p.id);
 export const config = () => shared("workbench.config") ?? {};
-
-// saved: [{ id, name?, hidden? }] in the person's order; panels it doesn't know yet come last.
-export function panelList(saved = config().panels ?? []) {
-  const known = saved.filter((s) => PANELS.some((p) => p.id === s.id));
-  return [...known, ...PANELS.filter((p) => !known.some((s) => s.id === p.id))].map((s) => {
-    const p = PANELS.find((x) => x.id === s.id);
-    return { ...p, name: s.name || p.name, hidden: Boolean(s.hidden) };
-  });
-}
 
 export const activeSpace = () => spaces().find((s) => s.active);
 

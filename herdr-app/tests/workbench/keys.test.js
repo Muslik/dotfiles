@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { world } from "herdr";
 import { loadKeys } from "../../mods/workbench/keys-view.js";
-import { actions, norm, pretty, chord } from "../../lib/panels/keymap.js";
+import { actions, norm, pretty, chord } from "../../lib/actions/registry.js";
 import { PanelsView } from "../../mods/workbench/panels-view.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

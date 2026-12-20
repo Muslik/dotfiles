@@ -1,9 +1,9 @@
 import { View, div } from "gpui-kit";
-import { run, props, closeOverlay, keys, terminals, spaces, panes, agents, exec, notify, checking } from "herdr";
+import { run, props, closeOverlay, terminals, spaces, panes, agents, exec, notify, checking } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { moveMenu, moveTabMenu, tabPlaces } from "./lib/worktrees/worktrees-entry.js";
 import { config } from "./lib/panels/panels.js";
-import { runCommand } from "./lib/panels/keymap.js";
+import { ACTIONS, hintOf, perform, runCommand } from "./lib/actions/registry.js";
 import { menuState, menuView } from "./lib/ui/menu.js";
 import { withKit } from "./lib/ui/popover.js";
 
@@ -14,12 +14,11 @@ const EDITORS = ["Cursor", "Visual Studio Code", "Zed", "PhpStorm", "WebStorm", 
 export const TAB_COLORS = ["ansi4", "ansi5", "ansi1", "ansi3", "ansi2", "ansi6"];
 const COLOR_NAMES = { ansi4: "Blue", ansi5: "Magenta", ansi1: "Red", ansi3: "Yellow", ansi2: "Green", ansi6: "Cyan" };
 
-// The key bound to an action, as macOS writes it.
-function hint(action) {
-  const found = ["layout:my-main", "terminal", "global"].flatMap((s) => keys().filter((k) => k.section === s)).find((k) => k.action === action)?.keys;
-  if (!found) return "";
-  const parts = found.split("-"), key = parts.pop() || "-";
-  return ["ctrl", "alt", "shift", "cmd"].filter((m) => parts.includes(m)).map((m) => ({ ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" })[m]).join("") + (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1));
+// The registry's items of a menu ("pane" | "tab") for what was clicked, by group; those that don't apply here are left out.
+function items(menu, ctx) {
+  const all = ACTIONS.filter((a) => a.menus?.includes(menu) && (!a.when || a.when(ctx))).map((a) => ({ a, item: { label: a.label, icon: a.icon, hint: hintOf(a.id),
+    disabled: a.enabled ? !a.enabled(ctx) : false, checked: a.checked?.(ctx), danger: a.danger, onSelect: () => { perform(a, ctx); } } }));
+  return (pick, separated = false) => all.filter((x) => pick(x.a)).map((x, i) => ({ ...x.item, separated: separated && i === 0 }));
 }
 
 const hc = (...args) => exec("hc", args).then((r) => { if (r.code !== 0) throw new Error(r.stderr.trim()); })
@@ -53,26 +52,19 @@ export default withKit("ctx-menu", class CtxMenu extends View {
 
   pane({ pane, terminal }) {
     const term = terminals().find((x) => x.address === terminal), p = panes().find((x) => x.pane === pane), local = terminal && !terminal.includes("/");
-    const focus = () => p && run("pane.focus", { pane }), shell = p?.program?.shell && !p.app, space = spaces().find((s) => s.tabs.some((tb) => tb.id === p?.tab));
+    const shell = p?.program?.shell && !p.app, space = spaces().find((s) => s.tabs.some((tb) => tb.id === p?.tab));
     const others = agents().filter((a) => a.space === space?.id && a.pane !== pane && a.status !== "blocked");
     const toProgram = term?.labels?.["herdr.right-click"] === "program", selected = Boolean(term?.selection);
     // Pasted into the agent's prompt, not sent: the question to go with it is the person's.
     // The always present `panels` mod does it: this menu's own tasks end with it.
     const toAgent = (a) => () => setShared("panels.toAgent", { from: pane, to: { space: a.space, tab: a.tab, pane: a.pane } });
+    const std = items("pane", { pane: p ? pane : null, terminal, tab: p?.tab ?? null, space: space?.id ?? null });
     return [
-      { label: "Copy", icon: "copy", hint: hint("terminal.copy"), disabled: !selected, onSelect: () => { focus(); run("terminal.copy"); } },
-      { label: "Paste", icon: "clipboard", hint: hint("terminal.paste"), onSelect: () => { focus(); run("terminal.paste"); } },
-      { label: "Select all", icon: "text-select", hint: hint("terminal.select_all"), onSelect: () => run("terminal.select_all", { terminal }) },
-      { label: "Find…", icon: "search", hint: hint("terminal.search"), onSelect: () => { focus(); run("terminal.search"); } },
+      ...std((a) => a.group === "Terminal"),
       ...(others.length ? [{ label: "Selection to agent", icon: "send", disabled: !selected, ...(others.length === 1 ? { onSelect: toAgent(others[0]) }
         : { items: others.map((a) => ({ label: a.title || a.program?.name || a.address, icon: "send", onSelect: toAgent(a) })) }) }] : []),
       ...(p && config().commands?.length ? [{ label: "Quick commands", icon: "play", items: config().commands.map((c) => ({ label: c.name || c.command, hint: c.name ? c.command : "", icon: "play", onSelect: () => runCommand(c.command, pane) })) }] : []),
-      ...(p ? [
-        { label: "Split right", icon: "panel-right", hint: hint("pane.split:right"), separated: true, onSelect: () => run("pane.split", { direction: "right", pane }) },
-        { label: "Split down", icon: "panel-bottom", hint: hint("pane.split:down"), onSelect: () => run("pane.split", { direction: "down", pane }) },
-        { label: p.zoomed ? "Unzoom" : "Zoom", icon: "zoom-in", hint: hint("pane.zoom"), disabled: panes().filter((x) => x.tab === p.tab).length < 2, onSelect: () => run("pane.zoom", { pane }) },
-        { label: "Set title…", icon: "square-pen", separated: true, onSelect: () => run("pane.rename", { pane }) },
-      ] : []),
+      ...std((a) => a.group !== "Terminal" && !a.danger, true),
       ...(p?.cwd ? [{ label: "Copy path", icon: "copy", onSelect: (cx) => cx.write_to_clipboard(p.cwd) }] : []),
       ...(p?.branch ? [{ label: "Copy branch name", icon: "copy", onSelect: (cx) => cx.write_to_clipboard(p.branch) }] : []),
       { label: "Copy terminal ID", icon: "copy", onSelect: (cx) => cx.write_to_clipboard(terminal) },
@@ -80,7 +72,7 @@ export default withKit("ctx-menu", class CtxMenu extends View {
       ...(shell ? [{ label: "Clear screen", icon: "eraser", separated: true, hint: "⌃L", onSelect: () => hc("keys", terminal, "ctrl+l") },
         { label: "Reset terminal", icon: "rotate-ccw", onSelect: () => hc("keys", terminal, "ctrl+u").then(() => hc("send", terminal, "reset")) }] : []),
       ...(term ? [{ label: toProgram ? "Right-click opens this menu" : "Right-click goes to the program", icon: "mouse-pointer-2", separated: !shell, onSelect: () => run("terminal.right_click", { terminal, to: toProgram ? "menu" : "program" }) }] : []),
-      ...(p ? [{ label: "Close pane", icon: "x", hint: hint("pane.close"), danger: true, separated: true, onSelect: () => run("pane.close", { pane }) }] : []),
+      ...std((a) => a.group !== "Terminal" && a.danger, true),
     ];
   }
 
@@ -95,8 +87,9 @@ export default withKit("ctx-menu", class CtxMenu extends View {
         onSelect: () => { for (const tb of list) run("tab.close", { id: tb.id, confirmed: true }); } };
     };
     const order = (by) => space.tabs.findIndex((tb) => tb.id === row[at + by]?.id) + 1;
+    const std = items("tab", { tab: id, pane: p?.pane ?? null, terminal: p?.terminal ?? null, space: space?.id ?? null });
     return [
-      { label: "Rename…", icon: "square-pen", hint: hint("tab.rename"), onSelect: () => run("tab.rename", { id }) },
+      ...std((a) => !a.danger),
       ...(p ? [{ label: "Split", icon: "panel-right", items: [["right", "Right"], ["down", "Down"]].map(([direction, label]) =>
         ({ label, icon: direction === "down" ? "panel-bottom" : "panel-right", onSelect: () => { run("tab.select", { id }); run("pane.split", { direction, pane: p.pane }); } })) }] : []),
       ...(p?.cwd ? [{ label: "Duplicate", icon: "copy", onSelect: () => run("tab.new", { space: space.id, folder: p.cwd }) }] : []),
@@ -110,7 +103,7 @@ export default withKit("ctx-menu", class CtxMenu extends View {
         { label: "No color", checked: !colorOf(id), onSelect: () => setColor(id, null) },
         ...TAB_COLORS.map((c) => ({ label: COLOR_NAMES[c], checked: colorOf(id) === c, onSelect: () => setColor(id, c) })),
       ] },
-      { label: "Close", icon: "x", hint: hint("tab.close"), separated: true, onSelect: () => run("tab.close", { id }) },
+      ...std((a) => a.danger, true),
       close("Close others", row.filter((tb) => tb.id !== id)),
       close("Close to the right", row.slice(at + 1)),
     ];

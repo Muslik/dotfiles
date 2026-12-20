@@ -15,7 +15,9 @@
     "lib/config/state.js",
     "lib/config/secrets.js",
     "lib/config/workbench.js",
-    "lib/config/store.js"
+    "lib/config/store.js",
+    "lib/panels/list.js",
+    "lib/actions/registry.js"
   ],
   "exclude": []
 }

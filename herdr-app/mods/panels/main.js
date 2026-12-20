@@ -1,11 +1,11 @@
 import { View, div } from "gpui-kit";
 import { nextCommand, checking, exec, focused, notify, run, spaces, window } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
-import { PANELS, PANE_MODS, FLOATS, activeSpace, claimPanes, floatPane, gitSource, keepStacks, noteTerminal, openById, placeOf, toggleStack } from "./lib/panels/panels.js";
+import { PANELS, PANE_MODS, FLOATS, activeSpace, claimPanes, floatPane, gitSource, keepStacks, noteTerminal, openById, placeOf, stackStep, toggleStack } from "./lib/panels/panels.js";
 import { git, parseStatus } from "./lib/clients/git.js";
 
-// Headless, always in the layout: takes the panels' commands (panels.git, panels.agents, …) from keys and the palette,
-// and counts changed files for the tab row. mod.json's palette is written by Workbench > Panels, with the chosen names.
+// Headless, always in the layout: takes the panels' commands (panels.git, panels.stack, …), which the actions of
+// lib/actions/registry.js run, and counts changed files for the tab row.
 export default class Panels extends View {
   init(_props, cx) {
     if (checking()) return;
@@ -14,6 +14,7 @@ export default class Panels extends View {
         const command = await nextCommand();
         if (command === "git" || PANELS.some((p) => p.id === command)) openById(command);
         if (command === "stack") toggleStack();
+        if (command === "stack-next" || command === "stack-prev") stackStep(command === "stack-next" ? 1 : -1);
         if (command === "unfloat") setShared(FLOATS, {});
         if (command === "float") { const pane = focused()?.pane; if (pane && (shared(PANE_MODS) ?? {})[pane]) floatPane(pane); }
       }

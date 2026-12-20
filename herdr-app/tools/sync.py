@@ -32,7 +32,7 @@ CLONES = [
         "patches": {"main.js": [
             (
                 '} from "./sidebar.js";',
-                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting } from "./lib/panels/panels.js";\nimport { SideKeeper } from "./lib/panels/side-keeper.js";\nimport { panelHint } from "./lib/panels/keymap.js";\nimport { placeTabs, stepTab, watchTabs } from "./lib/worktrees/worktree-tabs.js";',
+                '} from "./sidebar.js";\nimport { GLOBAL, ROOM, closeSide, fitGlobal, inboxItems, isWide, openById, openInbox, panelList, panelShown, placeOf, reviewLabel, reviewOf, sideShown, sideWidth, toggleWide, waiting } from "./lib/panels/panels.js";\nimport { SideKeeper } from "./lib/panels/side-keeper.js";\nimport { hintOf } from "./lib/actions/registry.js";\nimport { placeTabs, stepTab, watchTabs } from "./lib/worktrees/worktree-tabs.js";',
             ),
             # The row shows the tabs of one worktree at a time; keys and the wheel stay among them.
             ('    this.pressed = null;\n    this.scroll = ScrollHandle.new();', '    if (!checking()) watchTabs(cx);\n    this.pressed = null;\n    this.scroll = ScrollHandle.new();'),
@@ -107,7 +107,7 @@ CLONES = [
              '    run("layout.show", { id: "panel" });\n'
              '  }\n\n'
              '  syncPanel(space, panel, body, enabled, cx) {'),
-            ('const on = panel && !panel.hidden && body?.active === id;', 'const on = panelShown(id), key = panelHint(id);'),
+            ('const on = panel && !panel.hidden && body?.active === id;', 'const on = panelShown(id), key = hintOf(`panel-${id}`);'),
             ('.accessibility_label(label).when(!panelLabels, el => el.tooltip(label))', '.accessibility_label(label).tooltip([!panelLabels && label, key].filter(Boolean).join("  ") || label)'),
             ('.hover(s => s.bg(t.hover)).on_mouse_down("left", stop)\n        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx))',
              '.hover(s => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())\n        .on_click(() => id === "agents" && urgent && !on ? openInbox() : openById(id))'),
@@ -675,7 +675,47 @@ def expected():
     for mod in own_mods():
         folders.append(mod / "lib")
         out.update({mod / rel: data for rel, data in vendored(mod_sources(mod)).items()})
+    out[PALETTE_MOD] = palette_mod()
     return out, folders
+
+
+# The palette: every action of lib/actions/registry.js with `palette: true`, run by the headless prefix-keys copy. Read
+# from the source, without node: each record's id, label, group, palette and words are on its first line (a test holds
+# the registry to that). The panels and own commands after them are Workbench's (it appends them on Save): kept as they are.
+REGISTRY = LIB / "actions/registry.js"
+PALETTE_MOD = HOME / "mods/prefix-keys/mod.json"
+RECORD = re.compile(r'^\s*\{ id: "([^"]+)", label: ("(?:[^"\\]|\\.)*"), group: "([^"]+)"(.*)$', re.M)
+WORDS = re.compile(r'\bwords: ("(?:[^"\\]|\\.)*")')
+DYNAMIC = re.compile(r"^prefix-keys\.(panel|command)-")
+
+
+def registry_actions(text):
+    """[{id, label, group, palette, words?}] of the registry's ACTIONS, in order."""
+    start = text.find("export const ACTIONS = [")
+    end = text.find("\n];", start)
+    if start < 0 or end < 0:
+        raise SystemExit(f"{REGISTRY.relative_to(HOME)}: no `export const ACTIONS = [ … ];`")
+    out = []
+    for m in RECORD.finditer(text[start:end]):
+        words = WORDS.search(m.group(4))
+        out.append({"id": m.group(1), "label": json.loads(m.group(2)), "group": m.group(3), "palette": "palette: true" in m.group(4),
+                    **({"words": json.loads(words.group(1))} if words else {})})
+    if not out:
+        raise SystemExit(f"{REGISTRY.relative_to(HOME)}: no actions found in ACTIONS")
+    return out
+
+
+def palette(text, existing=()):
+    """The palette for prefix-keys/mod.json: the registry's, then Workbench's own entries from `existing`."""
+    fixed = [{"title": a["label"], "command": f"prefix-keys.{a['id']}", "group": a["group"], **({"words": a["words"]} if "words" in a else {})}
+             for a in registry_actions(text) if a["palette"]]
+    return fixed + [e for e in existing if DYNAMIC.match(e.get("command", ""))]
+
+
+def palette_mod():
+    meta = json.loads(PALETTE_MOD.read_text()) if PALETTE_MOD.exists() else {"place": "none", "title": "Prefix keys"}
+    meta["palette"] = palette(REGISTRY.read_text(), meta.get("palette", []))
+    return (json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode()
 
 
 def strays(folders, files):

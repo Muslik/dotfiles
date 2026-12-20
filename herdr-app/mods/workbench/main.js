@@ -12,11 +12,18 @@ import { migrateAndPublish, publish, pruneShared } from "./lib/config/workbench.
 import { methodsOf, defaultMethodId, normalized, METHOD_FIELDS, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
 import { EFFORTS, PERMISSIONS, PROVIDERS, prefsOf, providerOf } from "./lib/agents/providers.js";
 
-import { panelList } from "./lib/panels/panels.js";
+import { DYNAMIC, dynamicPalette } from "./lib/actions/registry.js";
 import { PanelsView } from "./panels-view.js";
 import { loadKeys, clearRecording } from "./keys-view.js";
 
-// What panels.js and keymap.js read in every mod.
+// The palette's panels and own commands, after the fixed actions tools/sync.py writes there (lib/actions/registry.js).
+async function writePalette(config) {
+  const file = "mods/prefix-keys/mod.json", now = (await readJson(file)).data.palette ?? [];
+  const palette = [...now.filter((e) => !DYNAMIC.test(e.command)), ...dynamicPalette(config)];
+  if (JSON.stringify(now) !== JSON.stringify(palette)) await updateJson(file, (d) => ({ ...d, palette }));
+}
+
+// What panels.js and the registry read in every mod.
 
 const SECTIONS = [["worktrees", "Worktrees", "git-branch"], ["agents", "Agents", "bot"], ["spaces", "Spaces", "layers"], ["panels", "Panels", "panel-right"],
   ["keys", "Keys", "keyboard"], ["usage", "Usage", "clock"]];
@@ -278,7 +285,7 @@ export default withKit("workbench", class Workbench extends View {
   initWatch(cx) {
     this.watching = true;
     if (checking()) return;
-    cx.spawn(async () => migrateAndPublish().then(pruneShared).catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })));
+    cx.spawn(async () => migrateAndPublish().then(pruneShared).then(() => writePalette()).catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })));
     const sync = `${appHome()}/tools/sync.py`;
     cx.spawn(async () => {
       const check = await exec("python3", [sync, "--check"]).catch(() => null);
@@ -398,8 +405,7 @@ export default withKit("workbench", class Workbench extends View {
         publish(await updateJson("workbench.json", (d) => ({ ...d, defaultAgent: bench.defaultAgent, agents: bench.agents, usage: bench.usage ?? d.usage, reviewer: bench.reviewer ?? d.reviewer, ...own })));
         if (this.keys) {
           await this.keys.write();
-          const palette = panelList(panels).map((p) => ({ title: p.name, command: `panels.${p.id}`, words: `panel ${p.id}` }));
-          if (JSON.stringify((await readJson("mods/panels/mod.json")).data.palette) !== JSON.stringify(palette)) await updateJson("mods/panels/mod.json", (d) => ({ ...d, palette }));
+          await writePalette({ panels, commands: own.commands });
         }
         if (runs.length) await updateJson("programs.json", (d) => {
           d.programs ??= {};
