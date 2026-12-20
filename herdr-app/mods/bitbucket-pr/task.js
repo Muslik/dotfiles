@@ -521,7 +521,7 @@ export class TaskBlock {
       d = e.data,
       stop = (_e, cx) => cx.stop_propagation();
     // A field's value may run over lines: its row grows with it.
-    const fact = (label, value, id = label) => factRow(`pt-fact-${id}`, label, value).h_auto().min_h(HEIGHT.md);
+    const fact = (label, value, id = label) => factRow(`pt-fact-${id}`, label, value, { labelWidth: 132 }).h_auto().min_h(HEIGHT.md);
     if (!d) return e.error ? [] : ["Assignee", ...this.fields().map((f) => f.name)].map((name) => fact(name, skeleton({ width: "50%" })));
     const back = e.returned;
     return [

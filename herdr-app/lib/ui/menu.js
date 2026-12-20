@@ -11,6 +11,7 @@ import { togglePopover } from "./popover.js";
  * @typedef {import("./icons.js").IconName} IconName
  * @typedef {{
  *   label: string,
+ *   sub?: string,
  *   icon?: IconName,
  *   hint?: string,
  *   checked?: boolean,
@@ -23,7 +24,7 @@ import { togglePopover } from "./popover.js";
  *   lead?: any,
  *   onSelect?: (cx: any) => void | Promise<unknown>,
  * }} MenuItem
- *   hint: a key or a short note on the right · checked: a check on the right · confirm: a dangerous item asks
+ *   sub: a second line under the label, dim: what the choice does · hint: a key or a short note on the right · checked: a check on the right · confirm: a dangerous item asks
  *   "click again" with this text first · separated: a line above it · items: a submenu, opened as a page in the same popup ·
  *   pinned: stays when a filter hides the rest (an "Add…" at the end) · lead: an element in place of the icon (a program's icon) ·
  *   onSelect: gets the popup's cx (clipboard, open_url); when it returns a promise, the menu stays until it settles
@@ -39,7 +40,7 @@ import { togglePopover } from "./popover.js";
  */
 export function menuHeight(items, title) {
   const page = (/** @type {MenuItem[]} */ list, /** @type {boolean} */ head) =>
-    MENU.padding * 2 + (head ? MENU.title : 0) + list.reduce((h, it) => h + MENU.row + (it.separated ? MENU.separator : 0), 0);
+    MENU.padding * 2 + (head ? MENU.title : 0) + list.reduce((h, it) => h + (it.sub ? MENU.rowSub : MENU.row) + (it.separated ? MENU.separator : 0), 0);
   /** @type {(list: MenuItem[], head: boolean) => number[]} */
   const pages = (list, head) => [page(list, head), ...list.filter((it) => it.items).flatMap((it) => pages(/** @type {MenuItem[]} */ (it.items), true))];
   return Math.max(...pages(items, Boolean(title)));
@@ -218,7 +219,7 @@ export function menuView(key, state, close, filter, focus) {
 /**
  * A menu row, for a popover that draws its own content (a branch list with sections): the same look as a menu's rows.
  * @param {string} id unique in the popover
- * @param {MenuItem} it its label, icon or lead, hint, checked, disabled, danger, separated and submenu chevron are drawn; onSelect is not called
+ * @param {MenuItem} it its label, sub, icon or lead, hint, checked, disabled, danger, separated and submenu chevron are drawn; onSelect is not called
  * @param {(cx: any) => void} onClick
  * @param {{ iconColumn?: boolean, active?: boolean, armed?: boolean }} [options]
  *   iconColumn: keep room for an icon even when this row has none (so labels line up) ·
@@ -233,7 +234,7 @@ export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.le
     .child(
       h_flex()
         .id(id)
-        .h(MENU.row)
+        .h(it.sub ? MENU.rowSub : MENU.row)
         .px(8)
         .gap(8)
         .items_center()
@@ -251,11 +252,26 @@ export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.le
           el.child(it.lead ?? (it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none())),
         )
         .child(
-          div()
+          v_flex()
             .flex_1()
             .min_w(0)
-            .truncate()
-            .child(armed ? /** @type {string} */ (it.confirm) : it.label),
+            .gap(1)
+            .child(
+              div()
+                .min_w(0)
+                .truncate()
+                .child(armed ? /** @type {string} */ (it.confirm) : it.label),
+            )
+            .when(Boolean(it.sub) && !armed, (/** @type {any} */ el) =>
+              el.child(
+                div()
+                  .min_w(0)
+                  .truncate()
+                  .text_size(TEXT.meta)
+                  .text_color(t.dim)
+                  .child(/** @type {string} */ (it.sub)),
+              ),
+            ),
         )
         .when(Boolean(it.hint), (/** @type {any} */ el) =>
           el.child(div().flex_none().max_w(140).truncate().text_size(TEXT.meta).text_color(t.dim).child(it.hint)),

@@ -35,8 +35,8 @@ export const TEXT = { badge: 10.5, meta: 11, small: 11.5, body: 12, code: 12.5, 
 /** Icon sizes: inside sm controls, md controls and rows, headings; empty states. */
 export const ICON = { sm: 12, md: 14, lg: 16, xl: 20 };
 
-/** Menu geometry, shared by the menu and the height it asks its popup for. */
-export const MENU = { row: 28, title: 24, separator: 9, padding: 5, width: 248 };
+/** Menu geometry, shared by the menu and the height it asks its popup for. rowSub: a row with a second line. */
+export const MENU = { row: 28, rowSub: 42, title: 24, separator: 9, padding: 5, width: 248 };
 
 /**
  * A theme color with alpha, for washes behind text (`tint(t.blocked, 0.15)`).

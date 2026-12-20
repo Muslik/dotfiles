@@ -6,7 +6,7 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, settings, wind
 import { setShared, shared } from "./lib/config/state.js";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
-import { dot, empty, failure, field, iconButton, loading, row2 } from "./lib/ui/controls.js";
+import { dot, empty, failure, field, iconButton, loading, meter, row2 } from "./lib/ui/controls.js";
 import { HEIGHT, ICON, RADIUS, TEXT, colors, mono, tone } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { git, parseStatus } from "./lib/clients/git.js";
@@ -818,11 +818,9 @@ export default withKit(
         .when(changed > 0, (el) =>
           el
             .child(
-              h_flex()
+              div()
                 .mt(10)
-                .h(4)
-                .gap(2)
-                .children(legend.map(([k]) => div().h_full().flex_basis(0).flex_grow(r.count[k]).rounded(2).bg(c[k]))),
+                .child(meter(legend.map(([k]) => ({ value: r.count[k] / changed, tone: TONES[k] })))),
             )
             .child(
               h_flex()

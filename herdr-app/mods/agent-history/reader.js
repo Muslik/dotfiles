@@ -531,18 +531,31 @@ export class Reader {
       action = good ? "approve" : "changes",
       many = `${n} annotation${n > 1 ? "s" : ""}`;
     const id = this.item.id;
-    /** @type {{ label: string, icon: import("./lib/ui/icons.js").IconName, action: string, note?: boolean, danger?: boolean }[]} */
+    /** @type {{ label: string, sub: string, icon: import("./lib/ui/icons.js").IconName, action: string, note?: boolean, danger?: boolean }[]} */
     const choices = [];
     if (n) {
-      choices.push({ icon: "send", label: "Send with a note…", note: true, action: "changes" });
+      choices.push({ icon: "send", label: "Send with a note…", sub: `Add an overall note on top of your ${many}`, note: true, action: "changes" });
       if (approvable)
         choices.push(
-          { icon: "check", label: "Approve with notes", action: "approve" },
-          { icon: "check", label: `Approve, discard ${many}…`, action: "approve-discard", danger: true },
+          { icon: "check", label: "Approve with notes", sub: `Approve; your ${many} ride along as non-blocking guidance`, action: "approve" },
+          {
+            icon: "check",
+            label: `Approve, discard ${many}…`,
+            sub: "Asks to confirm: the annotations are not sent",
+            action: "approve-discard",
+            danger: true,
+          },
         );
     } else {
-      if (approvable) choices.push({ icon: "check", label: "Approve with a note…", note: true, action: "approve" });
-      choices.push({ icon: "send", label: plan ? "Request changes…" : "Send feedback…", note: true, action: "changes" });
+      if (approvable)
+        choices.push({ icon: "check", label: "Approve with a note…", sub: "Approve and send a short note with it", note: true, action: "approve" });
+      choices.push({
+        icon: "send",
+        label: plan ? "Request changes…" : "Send feedback…",
+        sub: "Write overall feedback, sent as a change request",
+        note: true,
+        action: "changes",
+      });
     }
     const items = choices.map(({ note, action, ...it }) => ({
       ...it,
@@ -554,6 +567,7 @@ export class Reader {
         kind: "primary",
         icon: good ? "check" : "send",
         busy,
+        menuWidth: 360,
       }),
     );
   }
@@ -852,8 +866,8 @@ export class Reader {
             .gap(8)
             .items_start()
             .text_size(TEXT.body)
-            .when(Boolean(c.settled), (x) => x.opacity(0.6))
-            .child(checkbox(`rd-qc-${q.key}-${i}`, on, c.settled ? () => {} : flip))
+            .when(Boolean(c.settled), (x) => x.text_color(t.muted))
+            .child(checkbox(`rd-qc-${q.key}-${i}`, on, flip, { disabled: Boolean(c.settled) }))
             .child(
               v_flex()
                 .min_w(0)

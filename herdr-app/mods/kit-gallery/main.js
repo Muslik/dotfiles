@@ -155,10 +155,16 @@ class Gallery extends View {
             ),
           )
           .child(
-            splitButton("sb-approve", "Approve", () => {}, [
-              { label: "Request changes", onSelect: () => {} },
-              { label: "Comment only", onSelect: () => {} },
-            ]),
+            splitButton(
+              "sb-approve",
+              "Approve",
+              () => {},
+              [
+                { label: "Approve with a note…", icon: "check", sub: "Approve and send a short note with it", onSelect: () => {} },
+                { label: "Request changes…", icon: "send", sub: "Write overall feedback, sent as a change request", onSelect: () => {} },
+              ],
+              { menuWidth: 340 },
+            ),
           )
           .child(splitButton("sb-sm", "Small", () => {}, [{ label: "Other", onSelect: () => {} }], { size: "sm" }))
           .child(splitButton("sb-busy", "Pushing", () => {}, [{ label: "Other", onSelect: () => {} }], { kind: "primary", busy: true }))
@@ -191,6 +197,7 @@ class Gallery extends View {
           .child(count(3, { hot: true }))
           .child(tag("master", { icon: "git-branch", mono: true }))
           .child(tag("primary"))
+          .child(tag("AVIA-13974-meal-select-on-the-booking-page", { icon: "git-branch", mono: true, maxWidth: 160 }))
           .child(pill("working", "working"))
           .child(pill("needs you", "blocked"))
           .child(pill("done", "done"))
@@ -244,7 +251,7 @@ class Gallery extends View {
           "tabs",
           [
             { value: "task", label: "Task" },
-            { value: "pr", label: "PR", count: 2 },
+            { value: "pr", label: "PR", dot: "done", count: 2 },
             { value: "loop", label: "Loop", count: 5 },
             { value: "docs", label: "Docs" },
           ],
@@ -391,10 +398,19 @@ class Gallery extends View {
           .child(div().text_size(TEXT.body).text_color(t.muted).child("on · off · partly (some of a group)")),
       )
       .child(
+        h_flex()
+          .gap(14)
+          .items_center()
+          .child(checkbox("cb-label", this.checks.a, toggle("a"), { label: "Amend", tip: "With a label: it toggles too" }))
+          .child(checkbox("cb-off", 1, () => {}, { label: "Disabled", disabled: true }))
+          .child(checkbox("cb-off-bare", 0, () => {}, { disabled: true })),
+      )
+      .child(
         v_flex()
           .child(fact("fa-status", "Status", pill("In review", "accent")))
           .child(fact("fa-branch", "Branch", tag("master", { icon: "git-branch", mono: true })))
-          .child(fact("fa-open", "Pull request", "RR-9481 skeleton stabilization", { onClick: () => {}, go: "Review" })),
+          .child(fact("fa-open", "Pull request", "RR-9481 skeleton stabilization", { onClick: () => {}, go: "Review" }))
+          .child(fact("fa-wide", "DEV Estimate (h)", "6", { labelWidth: 132 })),
       );
   }
 
@@ -556,6 +572,7 @@ class Gallery extends View {
               ahead: this.ahead,
               behind: 1,
               maxWidth: 160,
+              tip: `Branches: switch, create… · ${this.ahead} to push, 1 to pull (origin/${this.branch})`,
             }),
           )
           .child(branchButton("bb-md", "master", () => openMenu("gallery-branch-md", branchItems), { popover: "gallery-branch-md", size: "md" })),
@@ -579,6 +596,19 @@ class Gallery extends View {
               .items_center()
               .child(div().w(70).text_size(TEXT.meta).text_color(t.dim).child("tone done"))
               .child(meter(0.5, { tone: "done", height: 6 })),
+          )
+          .child(
+            h_flex()
+              .gap(10)
+              .items_center()
+              .child(div().w(70).text_size(TEXT.meta).text_color(t.dim).child("stacked"))
+              .child(
+                meter([
+                  { value: 0.5, tone: "working" },
+                  { value: 0.3, tone: "done" },
+                  { value: 0.2, tone: "blocked" },
+                ]),
+              ),
           ),
       )
       .child(

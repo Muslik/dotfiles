@@ -298,22 +298,11 @@ export function formView(p, t) {
         .gap(5)
         .items_center()
         .child(
-          h_flex()
-            .id("gm-amend")
-            .gap(3)
-            .px(2)
-            .items_center()
-            .cursor_pointer()
-            .text_size(TEXT.body)
-            .text_color(p.amend ? t.foreground : t.muted)
-            .tooltip("Replace the last commit")
-            .when(Boolean(p.status?.oid), (el) => el.on_click((_e, cx) => p.toggleAmend(cx)))
-            .child(
-              checkbox("gm-amend-box", Boolean(p.amend), (_e, cx) => {
-                if (p.status?.oid) p.toggleAmend(cx);
-              }),
-            )
-            .child("Amend"),
+          checkbox("gm-amend", Boolean(p.amend), (_e, cx) => p.toggleAmend(cx), {
+            label: "Amend",
+            tip: "Replace the last commit",
+            disabled: !p.status?.oid,
+          }),
         )
         .child(div().flex_1())
         .child(

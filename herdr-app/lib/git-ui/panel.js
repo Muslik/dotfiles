@@ -1518,6 +1518,17 @@ export class GitPanel extends DiffReview {
     return `branches-${this.id}`;
   }
 
+  /**
+   * The branch button's tooltip: what its menu does, and what its ↑ ↓ mean.
+   * @param {number} ahead
+   * @param {number} behind
+   */
+  branchTip(ahead, behind) {
+    const upstream = this.status?.upstream;
+    const sync = this.view || !(ahead || behind) ? "" : `${ahead} to push, ${behind} to pull${upstream ? ` (${upstream})` : ""}`;
+    return ["Branches: switch, create…", sync].filter(Boolean).join(" · ");
+  }
+
   /** @param {import("../ui/popover.js").Placement} [placement] */
   branchMenu(placement = "below-start") {
     togglePopover(this.branchKey(), ({ close, state }) => state.render(colors(), close), {
@@ -1668,7 +1679,14 @@ export class GitPanel extends DiffReview {
               () => {
                 if (s) this.branchMenu();
               },
-              { popover: this.branchKey(), ahead: this.view ? 0 : (s?.ahead ?? 0), behind: this.view ? 0 : (s?.behind ?? 0), maxWidth: 300, size: "md" },
+              {
+                popover: this.branchKey(),
+                ahead: this.view ? 0 : (s?.ahead ?? 0),
+                behind: this.view ? 0 : (s?.behind ?? 0),
+                maxWidth: 300,
+                size: "md",
+                tip: this.branchTip(s?.ahead ?? 0, s?.behind ?? 0),
+              },
             ),
           ),
       )

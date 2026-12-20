@@ -683,7 +683,7 @@ export default withKit(
         .items_center()
         .text_size(TEXT.body)
         .text_color(t.muted)
-        .child(tag(w.branch, { mono: true, icon: "git-branch" }).flex_shrink(1).min_w(0).overflow_hidden())
+        .child(tag(w.branch, { mono: true, icon: "git-branch", maxWidth: 320 }))
         .child(
           div()
             .id("pr-strip-base")
@@ -755,13 +755,6 @@ export default withKit(
       const loop = shared(LOOP_KEY)?.[key],
         unread = loop?.unread ?? 0;
       const tab = this.tabOf(key);
-      const prLabel = pr
-        ? h_flex()
-            .gap(6)
-            .items_center()
-            .child("PR")
-            .child(dot(TONE[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? "idle"))
-        : "PR";
       const top = v_flex()
         .flex_none()
         .px(14)
@@ -779,7 +772,7 @@ export default withKit(
                 "pr-tab",
                 [
                   { value: "task", label: "Task" },
-                  { value: "pr", label: /** @type {any} */ (prLabel) },
+                  { value: "pr", label: "PR", dot: pr ? (TONE[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? "idle") : undefined },
                   { value: "loop", label: "Loop", count: unread > 0 ? unread : undefined },
                 ],
                 tab,
@@ -912,9 +905,9 @@ export default withKit(
           .font_family(mono())
           .text_size(TEXT.body)
           .text_color(t.muted)
-          .child(tag(pr.from, { mono: true }))
+          .child(tag(pr.from, { mono: true, maxWidth: 260 }))
           .child("→")
-          .child(tag(pr.to, { mono: true }))
+          .child(tag(pr.to, { mono: true, maxWidth: 200 }))
           .child(div().flex_1())
           .child(
             div()

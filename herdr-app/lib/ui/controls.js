@@ -136,9 +136,10 @@ export function count(n, { hot = false } = {}) {
 /**
  * An outlined label: a branch, "primary", a kind.
  * @param {string} text
- * @param {{ icon?: IconName, mono?: boolean }} [options]
+ * @param {{ icon?: IconName, mono?: boolean, maxWidth?: number }} [options]
+ *   maxWidth: px; a longer text is cut with an ellipsis (the whole text in its tooltip), and the tag may shrink in a row
  */
-export function tag(text, { icon: iconName, mono: monospace = false } = {}) {
+export function tag(text, { icon: iconName, mono: monospace = false, maxWidth } = {}) {
   const t = colors();
   return h_flex()
     .flex_none()
@@ -153,7 +154,8 @@ export function tag(text, { icon: iconName, mono: monospace = false } = {}) {
     .text_color(t.muted)
     .when(monospace, (/** @type {any} */ b) => b.font_family(mono()))
     .when(Boolean(iconName), (/** @type {any} */ b) => b.child(icon(/** @type {IconName} */ (iconName), { size: 11 })))
-    .child(text);
+    .when(maxWidth == null, (/** @type {any} */ b) => b.child(text))
+    .when(maxWidth != null, (/** @type {any} */ b) => b.flex_shrink(1).min_w(0).max_w(maxWidth).tooltip(text).child(div().min_w(0).truncate().child(text)));
 }
 
 /**
@@ -180,6 +182,11 @@ export function pill(text, name) {
 /**
  * @template {string} V
  * @typedef {{ value: V, label: string, icon?: IconName, count?: number }} Choice
+ */
+
+/**
+ * @template {string} V
+ * @typedef {Choice<V> & { dot?: import("./tokens.js").Tone }} Tab dot: a status after the label (the PR's build)
  */
 
 /**
@@ -225,7 +232,7 @@ export function segments(id, items, value, onPick) {
  * Tabs over a screen's sections (Task · PR · Loop), underlined in accent.
  * @template {string} V
  * @param {string} id
- * @param {Choice<V>[]} items
+ * @param {Tab<V>[]} items
  * @param {V} value
  * @param {(value: V, cx: any) => void} onPick
  */
@@ -251,6 +258,7 @@ export function tabs(id, items, value, onPick) {
           .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => onPick(it.value, cx))
           .when(Boolean(it.icon), (/** @type {any} */ b) => b.child(icon(/** @type {IconName} */ (it.icon), { size: ICON.sm })))
           .child(it.label)
+          .when(Boolean(it.dot), (/** @type {any} */ b) => b.child(dot(/** @type {import("./tokens.js").Tone} */ (it.dot))))
           .when(it.count != null, (/** @type {any} */ b) => b.child(count(/** @type {number} */ (it.count)))),
       ),
     );
@@ -424,37 +432,46 @@ export function failure(title, { text, retry, retryLabel = "Try again" } = {}) {
  * @param {string} id
  * @param {boolean | 0 | 1 | 2} state
  * @param {Handler} onClick
- * @param {{ tip?: string }} [options]
+ * @param {{ tip?: string, disabled?: boolean, label?: string }} [options]
+ *   disabled: faded, and a press does nothing · label: text after the box; pressing it toggles too (muted while off)
  */
-export function checkbox(id, state, onClick, { tip } = {}) {
+export function checkbox(id, state, onClick, { tip, disabled = false, label } = {}) {
   const t = colors();
-  return div()
-    .id(id)
-    .size(HEIGHT.badge)
-    .flex_none()
+  const box = div()
+    .size(14)
+    .rounded(4)
     .flex()
     .items_center()
     .justify_center()
+    .border_1()
+    .border_color(state ? t.accent : t.input)
+    .when(Boolean(state), (/** @type {any} */ el) =>
+      el.bg(t.accent).child(icon(state === 2 ? "minus" : "check", { size: 10, color: t.accent_foreground ?? t.background })),
+    );
+  const el = h_flex()
+    .id(id)
+    .flex_none()
+    .min_w(HEIGHT.badge)
+    .h(HEIGHT.badge)
+    .gap(5)
+    .items_center()
+    .when(label == null, (/** @type {any} */ b) => b.justify_center())
+    .when(Boolean(tip), (/** @type {any} */ b) => b.tooltip(tip))
+    .child(box)
+    .when(label != null, (/** @type {any} */ b) =>
+      b
+        .text_size(TEXT.body)
+        .text_color(state ? t.foreground : t.muted)
+        .child(/** @type {string} */ (label)),
+    );
+  if (disabled) return el.opacity(0.45);
+  return el
     .cursor_pointer()
-    .when(Boolean(tip), (/** @type {any} */ el) => el.tooltip(tip))
     .on_mouse_down("left", stop)
     .on_click((/** @type {any} */ e, /** @type {any} */ cx) => {
       cx.stop_propagation();
       onClick(e, cx);
-    })
-    .child(
-      div()
-        .size(14)
-        .rounded(4)
-        .flex()
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(state ? t.accent : t.input)
-        .when(Boolean(state), (/** @type {any} */ el) =>
-          el.bg(t.accent).child(icon(state === 2 ? "minus" : "check", { size: 10, color: t.accent_foreground ?? t.background })),
-        ),
-    );
+    });
 }
 
 /**
@@ -462,9 +479,10 @@ export function checkbox(id, state, onClick, { tip } = {}) {
  * @param {string} id
  * @param {string} label
  * @param {any} value text or an element
- * @param {{ onClick?: Handler, go?: string }} [options] go: what the row opens ("Review"), shown with a chevron
+ * @param {{ onClick?: Handler, go?: string, labelWidth?: number }} [options] go: what the row opens ("Review"), shown with a chevron ·
+ *   labelWidth: px of the label column (default 88; wider for long labels, so they don't wrap)
  */
-export function fact(id, label, value, { onClick, go } = {}) {
+export function fact(id, label, value, { onClick, go, labelWidth = 88 } = {}) {
   const t = colors();
   return h_flex()
     .id(id)
@@ -481,7 +499,7 @@ export function fact(id, label, value, { onClick, go } = {}) {
         .hover((/** @type {any} */ s) => s.bg(t.hover))
         .on_click(onClick),
     )
-    .child(div().w(88).flex_none().text_color(t.dim).child(label))
+    .child(div().w(labelWidth).flex_none().text_color(t.dim).child(label))
     .child(h_flex().flex_1().min_w(0).gap(6).items_center().child(value))
     .when(Boolean(go), (/** @type {any} */ el) =>
       el.child(
@@ -578,9 +596,16 @@ export function callout(id, { tone: kind, title, body, icon: iconName, action })
  * @param {string} label
  * @param {Handler} onClick the main action
  * @param {import("./menu.js").MenuItem[]} items the menu under ▾
- * @param {{ kind?: "primary" | "secondary", size?: "sm" | "md", icon?: IconName, disabled?: boolean, busy?: boolean, tip?: string }} [options]
+ * @param {{ kind?: "primary" | "secondary", size?: "sm" | "md", icon?: IconName, disabled?: boolean, busy?: boolean, tip?: string, menuWidth?: number }} [options]
+ *   menuWidth: px of the menu (wider for items with a `sub` line)
  */
-export function splitButton(id, label, onClick, items, { kind = "secondary", size = "md", icon: iconName, disabled = false, busy = false, tip } = {}) {
+export function splitButton(
+  id,
+  label,
+  onClick,
+  items,
+  { kind = "secondary", size = "md", icon: iconName, disabled = false, busy = false, tip, menuWidth } = {},
+) {
   const t = colors();
   const look = buttonLook(kind);
   const key = `${id}-menu`;
@@ -610,7 +635,7 @@ export function splitButton(id, label, onClick, items, { kind = "secondary", siz
     .when(open, (/** @type {any} */ b) => b.bg(t.selected))
     .tooltip("More")
     .child(icon("chevron-down", { size: ICON.sm }));
-  if (idle) more = anchor(more, key).on_click(() => openMenu(key, items));
+  if (idle) more = anchor(more, key).on_click(() => openMenu(key, items, menuWidth ? { width: menuWidth } : {}));
   return h_flex()
     .id(id)
     .flex_none()
@@ -733,9 +758,10 @@ export function radio(id, options, value, onChange, { row: across = false } = {}
  * @param {string} id
  * @param {string} name
  * @param {Handler} onClick
- * @param {{ popover: string, ahead?: number, behind?: number, maxWidth?: number, size?: "sm" | "md" }} options
+ * @param {{ popover: string, ahead?: number, behind?: number, maxWidth?: number, size?: "sm" | "md", tip?: string }} options
+ *   tip: its tooltip (default: the branch's name)
  */
-export function branchButton(id, name, onClick, { popover, ahead = 0, behind = 0, maxWidth = 200, size = "sm" }) {
+export function branchButton(id, name, onClick, { popover, ahead = 0, behind = 0, maxWidth = 200, size = "sm", tip = name }) {
   const t = colors();
   const open = popoverOpen(popover);
   const el = h_flex()
@@ -753,7 +779,7 @@ export function branchButton(id, name, onClick, { popover, ahead = 0, behind = 0
     .text_color(t.foreground)
     .cursor_pointer()
     .hover((/** @type {any} */ s) => s.bg(t.hover))
-    .tooltip(name)
+    .tooltip(tip)
     .child(icon("git-branch", { size: ICON.sm, color: t.muted }))
     .child(div().max_w(maxWidth).truncate().font_family(mono()).child(name))
     .when(ahead > 0, (/** @type {any} */ b) => b.child(div().flex_none().text_color(t.muted).child(`↑${ahead}`)))
@@ -762,30 +788,53 @@ export function branchButton(id, name, onClick, { popover, ahead = 0, behind = 0
   return anchor(el, popover).on_click(onClick);
 }
 
+/** @typedef {{ value: number, tone: import("./tokens.js").Tone }} MeterSegment */
+
+/** A share as a width: 0..1 clamped, NaN as 0. @param {number} v @returns {`${number}%`} */
+const share = (v) => `${Math.round(Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)) * 1000) / 10}%`;
+
 /**
  * How full something is (usage, disk): a thin bar. The tone follows the thresholds unless given.
- * @param {number} value 0..1; anything outside is clamped
+ * Stacked: segments side by side, each its share of the bar in its tone (modified · added · deleted files);
+ * shares summing past 1 are scaled to fit, segments of 0 are left out.
+ * @param {number | MeterSegment[]} value 0..1, anything outside is clamped; or the segments, each 0..1
  * @param {{ tone?: import("./tokens.js").Tone, warn?: number, bad?: number, width?: number, height?: number }} [options]
- *   warn, bad: from these values on the bar is orange, then red (default 0.7, 0.9) · width: px (default: all there is)
+ *   warn, bad: from these values on the bar is orange, then red (default 0.7, 0.9; one value only) · width: px (default: all there is)
  */
 export function meter(value, { tone: name, warn = 0.7, bad = 0.9, width, height = 4 } = {}) {
   const t = colors();
-  const v = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
-  const color = tone(name ?? (v >= bad ? "blocked" : v >= warn ? "warn" : "accent"));
-  return div()
+  const track = h_flex()
     .flex_none()
     .when(width != null, (/** @type {any} */ b) => b.w(width))
     .when(width == null, (/** @type {any} */ b) => b.w_full())
     .h(height)
     .rounded(height / 2)
-    .bg(t.raised)
-    .child(
-      div()
-        .h_full()
-        .w(`${Math.round(v * 1000) / 10}%`)
-        .rounded(height / 2)
-        .bg(color),
+    .bg(t.raised);
+  if (Array.isArray(value)) {
+    const parts = value.filter((s) => Number.isFinite(s.value) && s.value > 0);
+    const scale = Math.max(
+      1,
+      parts.reduce((sum, s) => sum + s.value, 0),
     );
+    return track.gap(2).children(
+      parts.map((s) =>
+        div()
+          .h_full()
+          .w(share(s.value / scale))
+          .rounded(height / 2)
+          .bg(tone(s.tone)),
+      ),
+    );
+  }
+  const v = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
+  const color = tone(name ?? (v >= bad ? "blocked" : v >= warn ? "warn" : "accent"));
+  return track.child(
+    div()
+      .h_full()
+      .w(share(v))
+      .rounded(height / 2)
+      .bg(color),
+  );
 }
 
 /**

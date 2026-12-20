@@ -79,7 +79,7 @@ export function gitBar(review, g, t) {
         () => {
           if (s) g.branchMenu("above-start");
         },
-        { popover: g.branchKey(), ahead: g.view ? 0 : ahead, behind: g.view ? 0 : behind, maxWidth: 260, size: "md" },
+        { popover: g.branchKey(), ahead: g.view ? 0 : ahead, behind: g.view ? 0 : behind, maxWidth: 260, size: "md", tip: g.branchTip(ahead, behind) },
       ),
     )
     .child(div().flex_1())
@@ -158,21 +158,11 @@ export function composeArea(review, g, t) {
         .gap(6)
         .items_center()
         .child(
-          h_flex()
-            .id("wr-amend")
-            .gap(4)
-            .items_center()
-            .text_size(TEXT.body)
-            .text_color(g.amend ? t.foreground : t.muted)
-            .tooltip("Replace the last commit")
-            .when(!g.status?.oid, (el) => el.opacity(0.45))
-            .when(Boolean(g.status?.oid), (el) => el.cursor_pointer().on_click((_e, cx) => g.toggleAmend(cx)))
-            .child(
-              checkbox("wr-amend-box", Boolean(g.amend), (_e, cx) => {
-                if (g.status?.oid) g.toggleAmend(cx);
-              }),
-            )
-            .child("Amend"),
+          checkbox("wr-amend", Boolean(g.amend), (_e, cx) => g.toggleAmend(cx), {
+            label: "Amend",
+            tip: "Replace the last commit",
+            disabled: !g.status?.oid,
+          }),
         )
         .child(div().flex_1())
         .child(button("wr-compose-cancel", "Cancel", (_e, cx) => closeCompose(review, g, cx), { kind: "ghost" }))

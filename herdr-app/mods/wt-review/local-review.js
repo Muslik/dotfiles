@@ -1243,7 +1243,16 @@ export class LocalReview extends DiffReview {
                     }),
                   ),
               )
-              .child(div().text_size(TEXT.meta).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`)),
+              .child(
+                div()
+                  .id("wr-top-viewed")
+                  .min_w(0)
+                  .truncate()
+                  .text_size(TEXT.meta)
+                  .text_color(t.dim)
+                  .tooltip(`${viewed} of ${files.length} files viewed`)
+                  .child(`${viewed}/${files.length} viewed`),
+              ),
           ),
       )
       .when(drafts > 0, (el) => el.child(pill(`${drafts} draft${drafts > 1 ? "s" : ""}`, "working")))

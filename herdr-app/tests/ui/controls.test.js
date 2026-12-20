@@ -2,14 +2,16 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { world } from "herdr";
 import { callsOf, texts, tree } from "gpui-kit";
 import { TextareaState } from "gpui-base";
-import { HEIGHT, mix, tint } from "../../lib/ui/tokens.js";
+import { HEIGHT, MENU, mix, tint } from "../../lib/ui/tokens.js";
 import {
   avatar,
   branchButton,
   button,
   callout,
+  checkbox,
   copyButton,
   dot,
+  fact,
   iconButton,
   meter,
   panelHeader,
@@ -18,9 +20,11 @@ import {
   row2,
   skeleton,
   splitButton,
+  tabs,
+  tag,
   textarea,
 } from "../../lib/ui/controls.js";
-import { menuRow } from "../../lib/ui/menu.js";
+import { menuHeight, menuRow } from "../../lib/ui/menu.js";
 import { popoverOpen, resetPopovers, withKit } from "../../lib/ui/popover.js";
 
 const THEME = {
@@ -226,6 +230,84 @@ describe("branchButton", () => {
 
     expect(callsOf(el, "on_mouse_down").map(([button]) => button)).toEqual(["left"]);
   });
+
+  test("its tooltip is the branch's name unless a tip is given", () => {
+    expect(
+      callsOf(
+        branchButton("b", "master", () => {}, { popover: "branch" }),
+        "tooltip",
+      ),
+    ).toEqual([["master"]]);
+    expect(
+      callsOf(
+        branchButton("b", "master", () => {}, { popover: "branch", tip: "2 to push, 0 to pull" }),
+        "tooltip",
+      ),
+    ).toEqual([["2 to push, 0 to pull"]]);
+  });
+});
+
+describe("checkbox", () => {
+  test("a press toggles it, on its label too", () => {
+    let pressed = 0;
+    const el = checkbox("c", 1, () => pressed++, { label: "Amend" });
+
+    expect(texts(el)).toEqual(["Amend"]);
+    click(el);
+    expect(pressed).toBe(1);
+  });
+
+  test("disabled, it is faded and can't be pressed", () => {
+    const el = checkbox("c", 0, () => {}, { label: "Amend", disabled: true });
+
+    expect(clickable(el)).toEqual([]);
+    expect(callsOf(el, "on_mouse_down")).toEqual([]);
+    expect(callsOf(el, "opacity")).toEqual([[0.45]]);
+  });
+});
+
+describe("tag", () => {
+  test("with a max width it shrinks and cuts its text with an ellipsis, the whole text in its tooltip", () => {
+    const el = tag("AVIA-13974-meal-select", { maxWidth: 120 });
+
+    expect(callsOf(el, "max_w")).toEqual([[120]]);
+    expect(callsOf(el, "tooltip")).toEqual([["AVIA-13974-meal-select"]]);
+    expect(tree(el).some((node) => callsOf(node, "truncate").length && texts(node).includes("AVIA-13974-meal-select"))).toBe(true);
+  });
+
+  test("without one it keeps its whole width", () => {
+    expect(callsOf(tag("master"), "max_w")).toEqual([]);
+  });
+});
+
+describe("fact", () => {
+  const labelWidth = (el) => callsOf(tree(el)[1], "w");
+
+  test("its label column is 88 wide, or as wide as asked", () => {
+    expect(labelWidth(fact("f", "Status", "Open"))).toEqual([[88]]);
+    expect(labelWidth(fact("f", "DEV Estimate (h)", "6", { labelWidth: 132 }))).toEqual([[132]]);
+  });
+});
+
+describe("tabs", () => {
+  test("a tab may carry a status dot after its label", () => {
+    const el = tabs(
+      "t",
+      [
+        { value: "task", label: "Task" },
+        { value: "pr", label: "PR", dot: "blocked" },
+      ],
+      "task",
+      () => {},
+    );
+
+    expect(texts(el)).toEqual(["Task", "PR"]);
+    expect(
+      tree(el)
+        .filter((node) => callsOf(node, "rounded_full").length)
+        .flatMap((node) => callsOf(node, "bg")),
+    ).toEqual([[THEME.blocked]]);
+  });
 });
 
 describe("meter", () => {
@@ -248,6 +330,34 @@ describe("meter", () => {
 
   test("an explicit tone wins", () => {
     expect(callsOf(fill(meter(0.95, { tone: "done" })), "bg")).toEqual([[THEME.done]]);
+  });
+
+  test("stacked, each segment is its share in its tone, empty ones left out", () => {
+    const parts = tree(
+      meter([
+        { value: 0.5, tone: "working" },
+        { value: 0, tone: "done" },
+        { value: 0.25, tone: "blocked" },
+      ]),
+    ).slice(1);
+
+    expect(parts.map((p) => [callsOf(p, "w")[0][0], callsOf(p, "bg")[0][0]])).toEqual([
+      ["50%", THEME.working],
+      ["25%", THEME.blocked],
+    ]);
+  });
+
+  test("stacked shares past the whole are scaled to fit", () => {
+    const widths = tree(
+      meter([
+        { value: 3, tone: "working" },
+        { value: 1, tone: "done" },
+      ]),
+    )
+      .slice(1)
+      .map((p) => callsOf(p, "w")[0][0]);
+
+    expect(widths).toEqual(["75%", "25%"]);
   });
 });
 
@@ -320,5 +430,12 @@ describe("menuRow", () => {
 
   test("a disabled item can't be clicked", () => {
     expect(clickable(menuRow("row", { label: "Zoom", disabled: true }, () => {}))).toEqual([]);
+  });
+
+  test("an item's sub is a second line under its label, and its row is taller", () => {
+    const it = { label: "Approve with notes", sub: "Your notes ride along" };
+
+    expect(texts(menuRow("row", it, () => {}))).toEqual(["Approve with notes", "Your notes ride along"]);
+    expect(menuHeight([it, { label: "Send" }])).toBe(MENU.padding * 2 + MENU.rowSub + MENU.row);
   });
 });

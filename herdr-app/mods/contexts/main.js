@@ -1,8 +1,5 @@
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { withKit } from "./lib/ui/popover.js";
-import { TEXT, colors } from "./lib/ui/tokens.js";
-import { button, field } from "./lib/ui/controls.js";
 import { menuState, menuView } from "./lib/ui/menu.js";
 import {
   spaces,
@@ -470,64 +467,10 @@ export default withKit(
       this.sortMenu = props()?.sortMenu === true;
       this.focus = cx.focus_handle();
       if (this.sortMenu && !checking()) this.focus.focus();
-      if ("sectionEdit" in (props() ?? {})) {
-        this.sectionEdit = props().sectionEdit;
-        const label = this.sectionEdit ? (shared("contexts.config")?.contexts?.[this.sectionEdit]?.label ?? "") : "";
-        this.nameInput = InputState.new({ value: label, placeholder: "Section name" });
-        this.nameInput.on("submit", () => this.saveName());
-        this.handle = cx.focus_handle();
-        if (!checking()) {
-          this.handle.focus();
-          this.nameInput.focus();
-        }
-      }
       if (props()?.headless && !checking()) this.contexts = new Contexts(cx);
     }
 
-    ask(op) {
-      setShared("contexts.ask", { ...op, at: Date.now() });
-    }
-
-    saveName() {
-      const label = this.nameInput.value().trim();
-      if (!label) return;
-      this.ask(this.sectionEdit ? { op: "rename", context: this.sectionEdit, label } : { op: "add", label });
-      closeOverlay(props()?.overlay);
-    }
-
     render(cx) {
-      const t = colors();
-      if (this.nameInput) {
-        return v_flex()
-          .id("ctx-edit")
-          .size_full()
-          .p(16)
-          .gap(12)
-          .bg(t.popover)
-          .text_color(t.foreground)
-          .text_size(TEXT.body)
-          .track_focus(this.handle)
-          .on_key_down((e, cx) => {
-            if (e.key === "escape") {
-              cx.stop_propagation();
-              closeOverlay(props()?.overlay);
-            }
-          })
-          .child(
-            div()
-              .text_size(14)
-              .font_semibold()
-              .child(this.sectionEdit ? "Rename section" : "New section"),
-          )
-          .child(field("ctx-name", Input.new(this.nameInput).w_full().text_color(t.foreground), { focused: true }))
-          .child(
-            h_flex()
-              .gap(8)
-              .justify_end()
-              .child(button("ctx-cancel", "Cancel", () => closeOverlay(props()?.overlay), { kind: "ghost" }))
-              .child(button("ctx-save", this.sectionEdit ? "Rename" : "Add", () => this.saveName(), { kind: "primary" })),
-          );
-      }
       if (!this.sortMenu) return div();
       // The agents list's grouping menu, with "Grouped by context" next to the shipped two.
       const current = shared("agents.sort") ?? "priority";
