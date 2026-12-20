@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, test, expect } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, realpathSync, chmodSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { W } from "herdr";
+import { world } from "herdr";
 import { GitPanel } from "../../mods/git-panel/panel.js";
 import { openMenu } from "../../mods/git-panel/widgets.js";
 import { BranchPopup } from "../../mods/git-panel/branches.js";
@@ -71,10 +71,10 @@ function installHook(repo, name, script) {
 function holdGitCalls() {
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  W.execDelay = () => gate;
+  world.execDelay = () => gate;
   return () => {
     release();
-    W.execDelay = null;
+    world.execDelay = null;
   };
 }
 
@@ -82,14 +82,14 @@ let paneCount = 0;
 
 async function openPanel(repo, props = {}) {
   const pane = `p${++paneCount}`;
-  W.panes = [{ pane, terminal: pane, cwd: repo.root, tab: "tab" }];
+  world.panes = [{ pane, terminal: pane, cwd: repo.root, tab: "tab" }];
 
   const panel = new GitPanel(cx, { cwd: repo.root, on: null, shown: () => true, ...props });
   panel.mount(cx);
   await until(() => panel.status && panel.commits && !panel.loading, "open");
 
   panel.cd = (to) => {
-    W.panes.find((p) => p.pane === pane).cwd = to.root ?? to;
+    world.panes.find((p) => p.pane === pane).cwd = to.root ?? to;
   };
   return panel;
 }
@@ -97,8 +97,8 @@ async function openPanel(repo, props = {}) {
 const untilShowing = (panel, repo) => until(() => panel.repo?.root === repo.root && panel.status && !panel.loading, "switch");
 
 afterEach(() => {
-  W.shared = {};
-  W.execDelay = null;
+  world.shared = {};
+  world.execDelay = null;
 });
 
 afterAll(() => {
@@ -209,11 +209,11 @@ describe("following its terminal", () => {
   test("leaves a folder that isn't a repository when the terminal moves", async () => {
     const repoA = makeRepo("a");
     const folder = makeEmptyFolder("none");
-    W.panes = [{ pane: `p${++paneCount}`, terminal: "x", cwd: folder, tab: "tab" }];
+    world.panes = [{ pane: `p${++paneCount}`, terminal: "x", cwd: folder, tab: "tab" }];
     const panel = new GitPanel(cx, { cwd: folder, on: null, shown: () => true });
     await until(() => panel.noRepo, "no repository");
 
-    W.panes.at(-1).cwd = repoA.root;
+    world.panes.at(-1).cwd = repoA.root;
     await untilShowing(panel, repoA);
 
     expect(panel.error).toBeNull();
@@ -239,7 +239,7 @@ describe("following its terminal", () => {
     const repoB = makeRepo("b");
     const panel = await openPanel(repoA);
 
-    W.shared["panels.git"] = { path: repoB.root, on: null, at: 1 };
+    world.shared["panels.git"] = { path: repoB.root, on: null, at: 1 };
     await untilShowing(panel, repoB);
     await sleep(900);
 
@@ -255,16 +255,16 @@ describe("following its terminal", () => {
     const repoA = makeRepo("a");
     const repoB = makeRepo("b");
     const panel = await openPanel(repoA);
-    W.panes = [
+    world.panes = [
       { pane: "x", terminal: "x", cwd: repoA.root, tab: "tab" },
       { pane: "y", terminal: "y", cwd: repoB.root, tab: "tab" },
     ];
 
-    W.shared["panels.last"] = { tab: "y" };
+    world.shared["panels.last"] = { tab: "y" };
     await untilShowing(panel, repoB);
 
-    W.shared["panels.last"] = { tab: "x" };
-    W.shared["panels.focus"] = { id: "git", at: Date.now() };
+    world.shared["panels.last"] = { tab: "x" };
+    world.shared["panels.focus"] = { id: "git", at: Date.now() };
     await untilShowing(panel, repoA);
 
     panel.close();
@@ -273,12 +273,12 @@ describe("following its terminal", () => {
   test("opens on the terminal, not on an old request", async () => {
     const repoA = makeRepo("a");
     const repoB = makeRepo("b");
-    W.panes = [
+    world.panes = [
       { pane: "x", terminal: "x", cwd: repoA.root, tab: "tab" },
       { pane: "y", terminal: "y", cwd: repoB.root, tab: "tab" },
     ];
-    W.shared["panels.last"] = { tab: "x" };
-    W.shared["panels.git"] = { path: repoB.root, on: null, at: Date.now() - 86400000 };
+    world.shared["panels.last"] = { tab: "x" };
+    world.shared["panels.git"] = { path: repoB.root, on: null, at: Date.now() - 86400000 };
 
     const panel = new GitPanel(cx, { cwd: repoA.root, on: null, shown: () => true });
     panel.mount(cx);
@@ -313,10 +313,10 @@ describe("following its terminal", () => {
     const repoB = makeRepo("b");
     const panel = await openPanel(repoA);
 
-    W.shared["panels.git"] = { path: repoB.root, on: null, at: Date.now() };
+    world.shared["panels.git"] = { path: repoB.root, on: null, at: Date.now() };
     await untilShowing(panel, repoB);
 
-    W.shared["panels.focus"] = { id: "git", at: Date.now() };
+    world.shared["panels.focus"] = { id: "git", at: Date.now() };
     await untilShowing(panel, repoA);
 
     panel.close();
@@ -327,13 +327,13 @@ describe("saved state", () => {
   test("closing before the first look keeps what was saved", async () => {
     const repoA = makeRepo("a");
     const key = `git-panel.:${repoA.root}`;
-    W.shared[key] = { message: "kept", drafts: [], op: null, job: null };
+    world.shared[key] = { message: "kept", drafts: [], op: null, job: null };
     const panel = new GitPanel(cx, { cwd: repoA.root, on: null, shown: () => true });
     await until(() => panel.repo, "repo");
 
     panel.close();
 
-    expect(W.shared[key].message).toBe("kept");
+    expect(world.shared[key].message).toBe("kept");
   });
 });
 
@@ -369,7 +369,7 @@ describe("commit and push", () => {
     panel.toggleStage(panel.files, cx);
     await until(() => !panel.busy && panel.staged(), "staged");
     panel.message.set_value(message);
-    W.ran.length = 0;
+    world.ran.length = 0;
     return panel;
   }
 
@@ -386,7 +386,7 @@ describe("commit and push", () => {
     panel.cd(repoB);
     await untilShowing(panel, repoB);
 
-    expect(W.ran.map(([cwd, argv]) => [cwd, argv[0]])).toEqual([
+    expect(world.ran.map(([cwd, argv]) => [cwd, argv[0]])).toEqual([
       [repoA.root, "commit"],
       [repoA.root, "push"],
     ]);
@@ -409,12 +409,12 @@ describe("commit and push", () => {
     expect(second.job).toBe(panel.job);
 
     panel.close();
-    await until(() => W.ran.length === 2 && second.job === null && !second.holding, "pushed");
+    await until(() => world.ran.length === 2 && second.job === null && !second.holding, "pushed");
     await sleep(500);
 
-    expect(W.ran.map(([, argv]) => argv[0])).toEqual(["commit", "push"]);
+    expect(world.ran.map(([, argv]) => argv[0])).toEqual(["commit", "push"]);
     expect(second.message.value()).toBe("");
-    expect(W.shared[second.stateKey()] ?? null).toBeNull();
+    expect(world.shared[second.stateKey()] ?? null).toBeNull();
 
     second.close();
   });

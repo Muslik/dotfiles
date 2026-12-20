@@ -1,7 +1,7 @@
 import { describe, test, expect } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { W } from "herdr";
+import { world } from "herdr";
 import { loadKeys } from "../../mods/workbench/keys-view.js";
 import { actions, norm, pretty, chord } from "../../mods/workbench/keymap.js";
 import { PanelsView } from "../../mods/workbench/panels-view.js";
@@ -22,12 +22,12 @@ const KEYS_JSON = {
   "mod:other": { "ctrl-s": "other.save" },
 };
 
-const readHomeJson = (name) => JSON.parse(readFileSync(`${W.home}/${name}`, "utf8"));
-const writeKeysJson = (text) => writeFileSync(`${W.home}/keys.json`, text);
+const readHomeJson = (name) => JSON.parse(readFileSync(`${world.home}/${name}`, "utf8"));
+const writeKeysJson = (text) => writeFileSync(`${world.home}/keys.json`, text);
 
 /** A Keys view over a fresh app home holding `keysJson`. */
 async function openKeys(workbench = {}, keysJson = KEYS_JSON) {
-  W.home = mkdtempSync(`${tmpdir()}/wk-`);
+  world.home = mkdtempSync(`${tmpdir()}/wk-`);
   writeKeysJson(JSON.stringify(keysJson));
   return loadKeys(workbench);
 }
@@ -255,11 +255,11 @@ describe("the prefix", () => {
 
 describe("keys.json", () => {
   test("a broken file is left alone", async () => {
-    W.home = mkdtempSync(`${tmpdir()}/wk-`);
+    world.home = mkdtempSync(`${tmpdir()}/wk-`);
     writeKeysJson("{ nope");
 
     await expect(loadKeys({})).rejects.toThrow(/not valid JSON/);
-    expect(readFileSync(`${W.home}/keys.json`, "utf8")).toBe("{ nope");
+    expect(readFileSync(`${world.home}/keys.json`, "utf8")).toBe("{ nope");
   });
 });
 
