@@ -130,7 +130,8 @@ CLONES = [
         "extra": {"contexts-ui.js": HOME / "mods/contexts/sidebar-ui.js", "worktrees-tree.js": HOME / "mods/worktrees/sidebar-tree.js",
                   "worktrees-git.js": HOME / "mods/worktrees/worktrees-git.js", "worktrees-entry.js": HOME / "mods/worktrees/worktrees-entry.js",
                   "space-icons.js": HOME / "mods/workbench/space-icons.js", "panels.js": HOME / "mods/panels/panels.js",
-                  "needs-you.js": HOME / "mods/agent-history/needs-you.js"},
+                  "needs-you.js": HOME / "mods/agent-history/needs-you.js",
+                  "agent-live.js": HOME / "mods/workbench/agent-live.js"},
         "patches": {
             "spaces.js": [
                 (
@@ -219,15 +220,53 @@ CLONES = [
                 ),
             ],
             "agents.js": [
+                # Each agent's model, effort, context and last reply on a second line, its expired prompt cache, and the background
+                # work it started under it (agent-live.js, fed by agent-live.py).
+                ('import { h_flex } from "gpui-base";', 'import { h_flex, v_flex } from "gpui-base";'),
                 (
-                    'slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));',
-                    'slot.child(div().size(8).rounded_full().border(2).border_color(t.working).loop("opacity", { from: 0.45, to: 1, period: 1600 }));',
+                    '    if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });',
+                    '    if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });\n'
+                    '    if (persist) pollLive(cx);',
+                ),
+                (
+                    '    return h_flex().id(`agent-${a.address}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center()',
+                    '    const live = liveOf(a.address);\n'
+                    '    return h_flex().id(`agent-${a.address}`).h(38).px(8).gap(7).rounded(7).flex_none().items_center()',
+                ),
+                (
+                    '      .child(h_flex().flex_1().min_w(0).items_center().gap(5)\n',
+                    '      .child(v_flex().flex_1().min_w(0).gap(1).child(h_flex().min_w(0).items_center().gap(5)\n',
+                ),
+                (
+                    '.child(`\u00b7 ${detail}`))))',
+                    '.child(`\u00b7 ${detail}`)))).child(liveLine(t, a, live, duration)))',
+                ),
+                (
+                    '.when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))',
+                    '.when(expired(a, live), el => el.child(expPill(t, a, live, this)))',
+                ),
+                ('.when(folded, btn => btn.child(String(members.length)))', '.when(folded, btn => btn.children(foldParts(t, members)))'),
+                (
+                    '        const kids = helpers.get(a.address);\n',
+                    '        const kids = helpers.get(a.address);\n'
+                    '        const tasks = liveTasks(a.address);\n'
+                    '        // Background work goes on below the helper terminals: their last line keeps going down to it.\n'
+                    '        const rail = tasks.length ? kids.map(k => ({ ...k, lines: k.lines.map((l, i) => i ? l : l === "\\u2514" ? "\\u251c" : l === "" ? "\\u2502" : l) })) : kids;\n',
+                ),
+                (
+                    'this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced)',
+                    'this.row(t, a, titles.get(a.address), [...kids, ...tasks], now, byPriority, folded, forced)',
+                ),
+                (
+                    '...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];',
+                    '...(folded ? [] : [...rail.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)), ...taskRows(t, a, tasks, this)])];',
                 ),
                 (
                     'export const groupedBySpace = () => shared("agents.sort") === "grouped";',
                     'export const groupedBySpace = () => shared("agents.sort") === "grouped";\n'
                     'import { contextOf, contextRank, contextLabel } from "./contexts-ui.js";\n'
-                    'import { openInbox, reviewLabel, reviewOf } from "./panels.js";',
+                    'import { openInbox, reviewLabel, reviewOf } from "./panels.js";\n'
+                    'import { liveOf, liveTasks, liveLine, expired, expPill, foldParts, taskRows, pollLive } from "./agent-live.js";',
                 ),
                 # An agent waiting for a review: its own pill, apart from "Needs you" and before working; a click opens the Inbox.
                 (

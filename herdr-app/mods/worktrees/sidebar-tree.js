@@ -13,12 +13,12 @@ const BRANCH_ICON = "mods/workspace-chrome/git-branch.svg";
 const MORE_ICON = "mods/bitbucket-pr/icons/more.svg";
 const INFO_TTL = 20_000, LIST_TTL = 30_000;
 
-// An agent's status, left of its icon: a breathing ring while working (calm even when ten of them run),
+// An agent's status, left of its icon: a turning ring while working,
 // "!" when it needs you, a filled dot when it finished, a faint one when idle.
 function statusMark(t, status) {
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "blocked") return h_flex().h(16).px(4).flex_none().items_center().rounded(4).bg(t.blocked + "26").text_color(t.blocked).text_size(10).font_semibold().child("!");
-  if (status === "working") return slot.child(div().size(8).rounded_full().border(2).border_color(t.working).loop("opacity", { from: 0.45, to: 1, period: 1600 }));
+  if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(11).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
   if (status === "idle") return slot.child(div().size(5).rounded_full().bg(t.input));
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
