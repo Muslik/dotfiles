@@ -3,3 +3,4 @@ fonts
 antigen.zsh
 personal
 nvim/plugin/packer_compiled.lua
+zsh/zsh_plugins.zsh

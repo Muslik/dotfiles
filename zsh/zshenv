@@ -1,0 +1,21 @@
+typeset -U path PATH
+PATH=$(getconf PATH)
+eval "$(/opt/homebrew/bin/brew shellenv)"
+
+export EDITOR=nvim
+export BUN_INSTALL="$HOME/.bun"
+
+path=(
+  "$BUN_INSTALL/bin"
+  /opt/homebrew/opt/postgresql@16/bin
+  "$HOME/flutter/bin"
+  "$HOME/.local/bin"
+  "$HOME/.devcontainers/bin"
+  $path
+)
+
+[[ -r "$HOME/.cargo/env" ]] && . "$HOME/.cargo/env"
+
+export GOOGLE_CLOUD_PROJECT=""
+export PLANNOTATOR_BROWSER="$HOME/dotfiles/bin/herdr-plannotator-open"
+[[ -r "$HOME/.zshenv.local" ]] && . "$HOME/.zshenv.local"

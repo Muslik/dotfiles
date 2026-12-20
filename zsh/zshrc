@@ -1,23 +1,12 @@
-ZSH_THEME=""
 ZSH_HIGHLIGHT_MAXLENGTH=512
 ZSH_HIGHLIGHT_HIGHLIGHTERS=(main)
-ZSH_HIGHLIGHT_PATTERNS=('rm -rf *' 'fg=white,bold,bg=red')
 
-# Clone antidote if necessary.
-[[ -e ${ZDOTDIR:-~}/.antidote ]] ||
-  git clone https://github.com/mattmc3/antidote.git ${ZDOTDIR:-~}/.antidote
-#TYPO CORRECTION
-unsetopt correct_all
+zsh_plugins=~/dotfiles/zsh/zsh_plugins
+if [[ ! ${zsh_plugins}.zsh -nt ${zsh_plugins}.txt ]]; then
+  source /opt/homebrew/opt/antidote/share/antidote/antidote.zsh
+  antidote bundle <${zsh_plugins}.txt >|${zsh_plugins}.zsh
+fi
 
-# Source antidote.
-source ${ZDOTDIR:-~}/.antidote/antidote.zsh
-
-# Initialize antidote's dynamic mode, which changes `antidote bundle`
-# from static mode.
-source <(antidote init)
-
-antidote bundle zsh-users/zsh-autosuggestions
-antidote bundle zsh-users/zsh-syntax-highlighting
 eval "$(starship init zsh)"
 
 command -v wt >/dev/null && eval "$(wt config shell init zsh)"
@@ -34,24 +23,17 @@ bindkey -M viins 'jk' vi-cmd-mode
 # управляющий символ вставлялся буквально => "command not found: ^K__ATRIUM_NOHIST=1".
 # Возвращаем kill-line в viins, чтобы авто-запуск atrium (codex/claude) работал.
 bindkey -M viins '^K' kill-line
-function zle-line-init zle-keymap-select {
-    RPS2=$RPS1
-    zle reset-prompt
-}
 bindkey "^?" backward-delete-char
-
-zle -N zle-line-init
-zle -N zle-keymap-select
 
 #HISTORY
 HISTFILE=~/.zsh_history
+HISTSIZE=20000
 SAVEHIST=10000
-setopt inc_append_history
 setopt share_history
 
 autoload -Uz compinit && compinit
 
-[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
+[[ -t 0 ]] && source <(fzf --zsh)
 # Without positional args: fzf-git.sh reads "$1" as its subcommand and exits 1 when a shell
 # runs with arguments (zsh -lic '"$@"…' — how Herdr starts a tab with a program).
 () { source ~/dotfiles/fzf-git.sh }
@@ -64,7 +46,7 @@ show_file_or_dir_preview="if [ -d {} ]; then tree -C {} | head -200; else bat -n
 export FZF_CTRL_T_OPTS="--preview '$show_file_or_dir_preview'"
 
 _fzf_git_fzf() {
-  fzf -d40% -- \
+  fzf -- \
     --layout=reverse --multi --height=50% --min-height=20 --border \
     --border-label-pos=2 \
     --color='header:italic:underline,label:blue' \
@@ -78,8 +60,6 @@ alias claude-prune-done="python3 ~/.claude/hooks/session-title.py prune-done"
 
 [[ "$TERM_PROGRAM" == "kiro" ]] && . "$(kiro --locate-shell-integration-path zsh)"
 
-. "$HOME/.local/bin/env"
-
 # Added by Antigravity
 export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
 
@@ -91,3 +71,5 @@ export PATH="$HOME/.atrium/bin:$PATH"
 
 # opencode
 export PATH="$HOME/.opencode/bin:$PATH"
+
+source ${zsh_plugins}.zsh

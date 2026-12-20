@@ -39,7 +39,7 @@ alias ll="ls -lhA"
 alias lt="du -sh * | sort -h"
 alias mnt='mount | grep -E ^/dev | column -t'
 alias ct="column -t"
-alias grep="grep --color=always"
+alias grep="grep --color=auto"
 alias mc="yazi"
 alias lg="gitui"
 alias mux="tmuxinator"

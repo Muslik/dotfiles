@@ -21,7 +21,7 @@ function mkd()  {
 # WEATHER                               #
 #########################################
 weather() {
-	curl -s ru.wttr.in/${1:Москва} | grep -v "igor"
+	curl -s ru.wttr.in/${1:-Москва} | grep -v "igor"
 }
 
 #########################################
@@ -46,18 +46,6 @@ gpj () {
   else
     cd ~/Projects
   fi
-}
-
-#########################################
-# REPEAT FUNC 					    	#
-#########################################
-function repeat()
-{
-    local i max
-    max=$1; shift;
-    for ((i=1; i <= max ; i++)); do
-        eval "$@";
-    done
 }
 
 function mostused()
@@ -102,7 +90,7 @@ function dot()
 
 function gco()
 {
-  if [ -d .git ]; then
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git checkout `git for-each-ref --format "%(HEAD) %(refname:short)" | fzf --height 25%`
   else
     echo "Not a git repository"
@@ -226,15 +214,13 @@ if [[ "$(uname)" == "Darwin" ]]; then
 
     function wmtoggle()
     {
-      SERVICES=$(brew services)
-      YABAI_STATUS=$(echo $SERVICES | grep yabai | awk '{print $2}')
-      if [[ $YABAI_STATUS == 'started' ]]; then
-        brew services stop yabai;
-        brew services stop skhd;
+      if launchctl list | grep -q com.asmvik.yabai; then
+        yabai --stop-service
+        skhd --stop-service
         echo "WM stopped"
       else
-        brew services start yabai;
-        brew services start skhd;
+        yabai --start-service
+        skhd --start-service
         echo "WM started"
       fi
     }
