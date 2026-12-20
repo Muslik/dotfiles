@@ -1,12 +1,23 @@
-import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState } from "gpui-base";
+import { div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, shared, spaces, panes, exec, closeOverlay, openOverlay } from "herdr";
 import { readJson, updateJson, methodsOf, methodOf, defaultMethodId, nameError } from "./lib/config/workbench-config.js";
 import { jira, readJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
-import { label, field, tabs, select, list, slug, mono } from "./lib/ui/widgets.js";
+import { RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { button, failure, field, iconButton, loading, row, select, tabs } from "./lib/ui/controls.js";
+import { openMenu } from "./lib/ui/menu.js";
+import { slug } from "./lib/worktrees/slug.js";
 import { worktreeTab, move } from "./actions.js";
 import { keyOf } from "./lib/worktrees/worktrees-git.js";
+
+const caption = (t, text, aside) => h_flex().mb(6).items_center().child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child(text)).when(Boolean(aside), (el) => el.child(aside));
+
+const suggestions = (t, id, items, onPick) => v_flex().id(`${id}-wheel`).on_scroll_wheel((_e, cx) => cx.stop_propagation())
+  .child(v_flex().id(id).max_h(260).overflow_y_scroll().p(4).rounded(RADIUS.menu).border_1().border_color(t.input).bg(t.popover).shadow_lg()
+    .children(items.length ? items.map((it, n) => row(`${id}-${n}`, { icon: it.icon, title: it.mono ? div().font_family(mono()).child(it.label) : it.label, meta: it.hint, onClick: (_e, cx) => onPick(it, cx) }).flex_shrink_0())
+      : [div().px(8).py(6).text_size(TEXT.body).text_color(t.dim).child("Nothing matches")]));
 
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 
@@ -29,7 +40,7 @@ export class AddWorktree {
     this.repos = spaceRepos();
     this.target = this.repos.find((r) => r.space.id === p.space) ?? this.repos.find((r) => r.main === p.main) ?? this.repos[0] ?? null;
     this.source = "jira";
-    this.opened = null;            // which select is open: space | method | base | branch
+    this.opened = null;            // which suggestion list is open: base | branch
     this.saved = {};
     this.method = "git";
     this.refs = null;              // base candidates: local and origin/* branches
@@ -96,68 +107,71 @@ export class AddWorktree {
     closeOverlay(props()?.overlay);
   }
 
-  render(t, k) {
+  render(t, cx) {
+    const c = colors();
+    if (this.pendingReload) { this.pendingReload = false; this.reload(cx); }
     const m = methodOf(this.saved, this.method), methods = methodsOf(this.saved), star = defaultMethodId(this.saved);
     const taken = new Set((shared("worktrees.index")?.[this.target?.main] ?? []).map((w) => w.branch));
     const filter = (q, names) => names.filter((n) => !q || n.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
-    const branchIcon = (c) => svg("assets/icons/git-branch.svg").size(13).text_color(c);
+    const branchIcon = () => icon("git-branch", { color: t.dim });
     const name = this.nameInput.value().trim();
     const nameBad = this.source !== "branch" && name ? nameError(m, name) : null;
+    const input = (state) => Input.new(state).w_full().text_color(t.foreground);
 
     const sourceBody = this.source === "branch"
-      ? v_flex().relative().child(field(t, "wa-existing", this.branchSearch, { monospace: true }))
-        .when(this.opened === "branch" && !this.existing, (el) => el.child(list(t, "wa-existing-list",
+      ? v_flex().relative().child(field("wa-existing", input(this.branchSearch), { monospace: true }))
+        .when(this.opened === "branch" && !this.existing, (el) => el.child(suggestions(t, "wa-existing-list",
           filter(this.branchSearch.value().trim(), (this.refs ?? []).map((r) => r.replace(/^origin\//, "")).filter((r, i, all) => all.indexOf(r) === i && !taken.has(r)))
-            .map((r) => ({ id: r, label: r, mono: true, icon: branchIcon(t.dim) })),
+            .map((r) => ({ id: r, label: r, mono: true, icon: branchIcon() })),
           (it, cx) => { this.existing = it.id; this.branchSearch.set_value(it.id); this.opened = null; cx.notify(); }).mt(4)))
       : v_flex().gap(8)
         .when(this.source === "jira", (el) => {
           const q = this.taskSearch.value().trim().toLowerCase();
           const shown = (this.tasks ?? []).filter((x) => !q || x.key.toLowerCase().includes(q) || x.summary.toLowerCase().includes(q)).slice(0, 6);
-          return el.child(field(t, "wa-task", this.taskSearch))
-            .child(this.taskError ? h_flex().gap(8).items_center().child(k.text("meta", this.taskError, 11.5))
-                .child(k.button("wa-retry", "Retry", (_e, cx) => { this.taskError = null; this.tasks = null; cx.notify(); cx.spawn(async (cx) => { await this.loadTasks(); cx.notify(); }); }, { kind: "ghost" })) : this.tasks === null ? k.text("meta", "Loading your tasks…", 11.5)
-              : list(t, "wa-tasks", shown.map((x) => ({ id: x.key, label: x.summary, hint: x.status,
-                icon: div().w(84).flex_none().font_family(mono()).text_size(11.5).text_color(t.muted).child(x.key) })),
+          return el.child(field("wa-task", input(this.taskSearch), { icon: "search" }))
+            .child(this.taskError ? failure(this.taskError, { retryLabel: "Retry", retry: (_e, cx) => { this.taskError = null; this.tasks = null; cx.notify(); cx.spawn(async (cx) => { await this.loadTasks(); cx.notify(); }); } })
+              : this.tasks === null ? loading("Loading your tasks…")
+              : suggestions(t, "wa-tasks", shown.map((x) => ({ id: x.key, label: x.summary, hint: x.status,
+                icon: div().w(84).flex_none().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).child(x.key) })),
               (it, cx) => { const task = this.tasks.find((x) => x.key === it.id); this.nameInput.set_value(`${task.key}-${slug(task.summary)}`); cx.notify(); }));
         })
-        .child(v_flex().child(label(t, "Branch name", m.pattern ? k.text("meta", m.patternHint || m.pattern, 11) : null))
-          .child(field(t, "wa-name", this.nameInput, { monospace: true, invalid: Boolean(nameBad) }))
-          .when(Boolean(nameBad), (el) => el.child(div().mt(4).child(k.text("danger", nameBad, 11.5)))));
+        .child(v_flex().child(caption(t, "Branch name", m.pattern ? div().text_size(TEXT.meta).text_color(t.dim).child(m.patternHint || m.pattern) : null))
+          .child(field("wa-name", input(this.nameInput), { monospace: true, invalid: nameBad })));
 
     const baseRow = v_flex().relative()
-      .child(label(t, "Base — an existing branch"))
-      .child(field(t, "wa-base", this.baseInput, { monospace: true, invalid: !this.base && this.refs !== null }))
-      .when(this.opened === "base" && !this.base, (el) => el.child(list(t, "wa-base-list",
-        filter(this.baseInput.value().trim(), this.refs ?? []).map((r) => ({ id: r, label: r, mono: true, icon: branchIcon(t.dim) })),
+      .child(caption(t, "Base — an existing branch"))
+      .child(field("wa-base", input(this.baseInput), { monospace: true, invalid: !this.base && this.refs !== null ? "pick one" : null }))
+      .when(this.opened === "base" && !this.base, (el) => el.child(suggestions(t, "wa-base-list",
+        filter(this.baseInput.value().trim(), this.refs ?? []).map((r) => ({ id: r, label: r, mono: true, icon: branchIcon() })),
         (it, cx) => { this.setBase(it.id); this.opened = null; cx.notify(); }).mt(4)));
 
     return v_flex().size_full().p(18).gap(14)
       .on_key_down((e, cx) => { if (e.keystroke === "cmd-enter") { cx.stop_propagation(); this.create(cx); } })
       .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(15).font_semibold().child(this.movePane ? "Move to a new worktree" : "Add worktree"))
-        .child(k.iconButton("wa-settings", "gear", "Workbench settings", () => this.openSettings())))
+        .child(iconButton("wa-settings", "settings", "Workbench settings", () => this.openSettings())))
       .child(v_flex().id("wa-body").flex_1().min_h(0).overflow_y_scroll().gap(14).children([
         h_flex().gap(10).items_start()
-          .child(v_flex().flex_1().child(label(t, "Space"))
-            .child(select(t, "wa-space", { open: this.opened === "space", onToggle: () => { this.opened = this.opened === "space" ? null : "space"; },
-              current: div().truncate().child(this.target ? this.target.space.name : "No git space"),
-              items: this.repos.map((r) => ({ id: r.space.id, label: r.space.name, hint: r.repo })),
-              onPick: (it, cx) => { this.target = this.repos.find((r) => r.space.id === it.id); this.refs = null; this.reload(cx); } })))
-          .child(v_flex().w(200).child(label(t, "Method"))
-            .child(select(t, "wa-method", { open: this.opened === "method", onToggle: () => { this.opened = this.opened === "method" ? null : "method"; },
-              current: div().truncate().child(`${m.id === star ? "★ " : ""}${m.name}`),
-              items: methods.map((x) => ({ id: x.id, label: `${x.id === star ? "★ " : ""}${x.name}`, hint: x.builtIn ? "built-in" : undefined })),
-              onPick: (it) => { this.method = it.id; } }))),
-        v_flex().gap(8).child(label(t, "Create from"))
-          .child(tabs(t, "wa-src", [["jira", "Jira"], ["branch", "Existing branch"], ["name", "Name"]], this.source, (v) => { this.source = v; this.opened = null; }))
+          .child(v_flex().flex_1().child(caption(t, "Space"))
+            .child(select("wa-space", this.target ? this.target.space.name : "No git space",
+              () => openMenu("wa-space-menu", this.repos.map((r) => ({ label: r.space.name, hint: r.repo, checked: r.space.id === this.target?.space.id,
+                onSelect: () => { this.target = r; this.pendingReload = true; } })), { placement: "below-start", width: 360 }),
+              { popover: "wa-space-menu", placeholder: !this.target })))
+          .child(v_flex().w(200).child(caption(t, "Method"))
+            .child(select("wa-method", m.name,
+              () => openMenu("wa-method-menu", methods.map((x) => ({ label: x.name, checked: x.id === this.method,
+                hint: [x.id === star && "default", x.builtIn && "built-in"].filter(Boolean).join(" · ") || undefined, onSelect: () => { this.method = x.id; } })),
+              { placement: "below-start", width: 240 }),
+              { popover: "wa-method-menu" }))),
+        v_flex().gap(8).child(caption(t, "Create from"))
+          .child(tabs("wa-src", [{ value: "jira", label: "Jira" }, { value: "branch", label: "Existing branch" }, { value: "name", label: "Name" }], this.source, (v, cx) => { this.source = v; this.opened = null; cx.notify(); }))
           .child(sourceBody),
         ...(this.source !== "branch" ? [baseRow] : []),
         ...(this.picker ? [this.picker.render(t, "wa-agent")] : []),
       ].map((el) => el.flex_shrink_0())))
-      .when(Boolean(this.error), (el) => el.child(k.text("danger", this.error, 12).flex_none()))
+      .when(Boolean(this.error), (el) => el.child(div().flex_none().text_size(TEXT.body).text_color(c.blocked).child(this.error)))
       .child(h_flex().flex_none().gap(8).justify_end()
-        .child(k.button("wa-cancel", "Cancel", () => this.close(), { kind: "ghost" }))
-        .child(k.button("wa-create", this.creating ? "Creating…" : this.movePane ? "Create & move  ⌘↵" : "Create worktree  ⌘↵", (_e, cx) => this.create(cx), { kind: "solid" })));
+        .child(button("wa-cancel", "Cancel", () => this.close(), { kind: "ghost" }))
+        .child(button("wa-create", this.creating ? "Creating…" : this.movePane ? "Create & move  ⌘↵" : "Create worktree  ⌘↵", (_e, cx) => this.create(cx), { kind: "primary" })));
   }
 
   openSettings() {

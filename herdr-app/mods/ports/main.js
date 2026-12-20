@@ -1,13 +1,14 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, settings, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
+import { props, theme, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
 import { Scanner, address, url } from "./scan.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
-import { legacyIcon } from "./lib/ui/legacy-icons.js";
+import { HEIGHT, RADIUS, TEXT, mono as monoFont } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { button, count, empty, iconButton } from "./lib/ui/controls.js";
 
 const KEY = "ports.data";
 const WIDTH = 440;
-const icon = (name) => legacyIcon("ports/icons", name);
 
 function spaceDirs() {
   const local = spaces().filter((s) => !s.machine);
@@ -96,14 +97,8 @@ export default withKit("ports", class Ports extends View {
     const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
     const other = view?.external.length ?? 0;
     return h_flex().id("ports-root").size_full().items_center().pl(2).bg(t.background).border_t(1).border_color(t.border)
-      .child(anchor(h_flex().id("ports-button").h(20).px(6).gap(5).items_center().rounded(5).cursor_pointer()
-        .text_size(11.5).text_color(inSpaces ? t.muted : t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip(view ? `Ports: ${inSpaces} in spaces · ${other} other` : "Ports")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()), "ports")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.open(view); })
-        .child(svg(icon("plug")).size(13))
-        .child(div().font_family(settings().font ?? "JetBrains Mono").child(String(inSpaces))));
+      .child(button("ports-button", String(inSpaces), (_e, cx) => { cx.stop_propagation(); this.open(view); },
+        { kind: "ghost", size: "sm", icon: "plug", tip: view ? `Ports: ${inSpaces} in spaces · ${other} other` : "Ports", popover: "ports" }));
   }
 
   open(view) {
@@ -113,25 +108,22 @@ export default withKit("ports", class Ports extends View {
   }
 
   list(t, view) {
-    const mono = settings().font ?? "JetBrains Mono";
+    const mono = monoFont();
     const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
-    return v_flex().id("ports-popup").size_full().bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("ports-popup").size_full().bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
       .child(h_flex().h(44).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().size(24).flex().items_center().justify_center().rounded(6).bg(t.raised).text_color(t.accent).child(svg(icon("plug")).size(13)))
-        .child(div().font_semibold().text_size(13).child("Ports"))
+        .child(div().size(HEIGHT.sm).flex().items_center().justify_center().rounded(RADIUS.control).bg(t.raised).text_color(t.accent).child(icon("plug")))
+        .child(div().font_semibold().text_size(TEXT.title).child("Ports"))
         .child(div().flex_1())
-        .child(div().text_size(11).text_color(t.dim).child(view ? `${inSpaces} in spaces · ${view.external.length} other` : "Scanning…")))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).child(view ? `${inSpaces} in spaces · ${view.external.length} other` : "Scanning…")))
       .child(v_flex().id("ports-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(6).py(6)
-        .when(Boolean(view) && !view.groups.length, (el) => el.child(this.empty(t)))
+        .when(Boolean(view) && !view.groups.length, (el) => el.child(this.empty()))
         .children(view ? view.groups.map((g) => this.section(t, mono, g)) : [])
         .when(Boolean(view?.external.length), (el) => el.child(this.externalSection(t, mono, view.external))));
   }
 
-  empty(t) {
-    return v_flex().py(22).gap(6).items_center().text_color(t.dim)
-      .child(svg(icon("plug")).size(20))
-      .child(div().text_size(12.5).text_color(t.muted).child("No servers running in your spaces"))
-      .child(div().text_size(11).child("Start a dev server and it shows up here"));
+  empty() {
+    return empty({ icon: "plug", title: "No servers running in your spaces", text: "Start a dev server and it shows up here" });
   }
 
   section(t, mono, g) {
@@ -140,79 +132,69 @@ export default withKit("ports", class Ports extends View {
       .child(h_flex().h(34).px(8).gap(8).items_center()
         .child(div().size(7).flex_none().rounded(4).bg(s.active ? t.accent : t.dim))
         .child(div().min_w(0).truncate().font_semibold().child(s.name))
-        .when(Boolean(s.branch) && s.branch !== s.name, (el) => el.child(div().min_w(0).truncate().font_family(mono).text_size(11).text_color(t.dim).child(s.branch)))
+        .when(Boolean(s.branch) && s.branch !== s.name, (el) => el.child(div().min_w(0).truncate().font_family(mono).text_size(TEXT.meta).text_color(t.dim).child(s.branch)))
         .child(div().flex_1())
-        .child(this.action(t, `go-${s.id}`, "folder-open", s.active ? "Current space" : "Go to space", (_e, cx) => {
+        .child(this.action(`go-${s.id}`, "folder-open", s.active ? "Current space" : "Go to space", (_e, cx) => {
           run("space.select", { id: s.id });
           closeOverlay(props()?.overlay);
-        }))
-        .child(div().min_w(18).h(18).px(5).flex().items_center().justify_center().rounded(9).bg(t.raised)
-          .text_size(10.5).text_color(t.muted).font_family(mono).child(String(g.ports.length))))
+        }, undefined))
+        .child(count(g.ports.length)))
       .children(g.ports.map((p) => this.row(t, mono, p)));
   }
 
   externalSection(t, mono, ports) {
     const open = this.showExternal;
     return v_flex().mt(4).pt(4).border_t(1).border_color(t.border)
-      .child(h_flex().id("external-toggle").h(34).px(8).gap(8).items_center().rounded(7).cursor_pointer().text_color(t.muted)
+      .child(h_flex().id("external-toggle").h(34).px(8).gap(8).items_center().rounded(RADIUS.control).cursor_pointer().text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => {
           this.showExternal = !open;
           localStorage.setItem("ports.external", this.showExternal ? "1" : "0");
           cx.notify();
         })
-        .child(svg(icon(open ? "chevron-down" : "chevron-right")).size(13))
+        .child(icon(open ? "chevron-down" : "chevron-right"))
         .child(div().child("Other processes"))
         .child(div().flex_1())
-        .child(div().text_size(11).font_family(mono).text_color(t.dim).child(String(ports.length))))
+        .child(count(ports.length)))
       .when(open, (el) => el.children(ports.map((p) => this.row(t, mono, p, true))));
   }
 
   row(t, mono, p, external = false) {
     const hovered = this.hover === p.key;
     const confirming = this.confirm?.key === p.key && Date.now() - this.confirm.at < 4000;
-    return h_flex().id(`row-${p.key}`).h(44).px(8).gap(12).items_center().rounded(8)
+    return h_flex().id(`row-${p.key}`).h(44).px(8).gap(12).items_center().rounded(RADIUS.menu)
       .when(hovered, (el) => el.bg(t.hover))
       .on_hover((h, cx) => {
         if (h) this.hover = p.key;
         else if (this.hover === p.key) this.hover = null;
         cx.notify();
       })
-      .child(div().w(52).flex_none().font_family(mono).font_semibold().text_size(13)
+      .child(div().w(52).flex_none().font_family(mono).font_semibold().text_size(TEXT.title)
         .text_color(external ? t.muted : t.foreground).child(String(p.port)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(6).items_center().min_w(0)
           .child(div().min_w(0).truncate().text_color(external ? t.muted : t.foreground).child(p.name))
-          .when(Boolean(p.via), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(p.via))))
-        .child(div().min_w(0).truncate().font_family(mono).text_size(11).text_color(t.dim).child(address(p))))
+          .when(Boolean(p.via), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(p.via))))
+        .child(div().min_w(0).truncate().font_family(mono).text_size(TEXT.meta).text_color(t.dim).child(address(p))))
       .when(hovered || confirming, (el) => el.child(h_flex().flex_none().gap(2).items_center()
-        .child(this.action(t, `open-${p.key}`, "external-link", `Open ${url(p)}`, (_e, cx) => cx.open_url(url(p))))
-        .child(this.action(t, `copy-${p.key}`, this.copied === p.key ? "check" : "copy", `Copy ${address(p)}`, (_e, cx) => {
+        .child(this.action(`open-${p.key}`, "external-link", `Open ${url(p)}`, (_e, cx) => cx.open_url(url(p))))
+        .child(this.action(`copy-${p.key}`, this.copied === p.key ? "check" : "copy", `Copy ${address(p)}`, (_e, cx) => {
           cx.write_to_clipboard(address(p));
           this.copied = p.key;
           cx.timer.after(1500, (cx) => { if (this.copied === p.key) this.copied = null; cx.notify(); });
           cx.notify();
-        }, this.copied === p.key ? t.working ?? t.accent : null))
+        }, this.copied === p.key ? t.working : undefined))
         .child(confirming
-          ? h_flex().id(`kill-${p.key}`).h(24).px(8).gap(5).items_center().rounded(6).cursor_pointer()
-            .bg(t.ansi1).text_color(t.background).text_size(11).font_medium()
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => this.kill(p, cx))
-            .child(svg(icon("trash")).size(12)).child("Stop")
-          : this.action(t, `ask-${p.key}`, "trash", `Stop ${p.name} (pid ${p.pid})`, (_e, cx) => {
+          ? button(`kill-${p.key}`, "Stop", (_e, cx) => this.kill(p, cx), { kind: "danger", size: "sm", icon: "trash-2" })
+          : this.action(`ask-${p.key}`, "trash-2", `Stop ${p.name} (pid ${p.pid})`, (_e, cx) => {
             this.confirm = { key: p.key, at: Date.now() };
             cx.timer.after(4000, (cx) => cx.notify());
             cx.notify();
-          }, null, t.ansi1))));
+          }, undefined))));
   }
 
-  action(t, id, name, label, onClick, tone = null, hoverTone = null) {
-    return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-      .text_color(tone ?? t.muted).hover((s) => s.bg(t.raised).text_color(hoverTone ?? t.foreground))
-      .tooltip(label)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); })
-      .child(svg(icon(name)).size(13));
+  action(id, name, label, onClick, tone) {
+    return iconButton(id, name, label, onClick, { size: "sm", tone });
   }
 
   kill(p, cx) {

@@ -6,7 +6,24 @@ import { withKit } from "./lib/ui/popover.js";
 import { HEIGHT, ICON, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { ICON_NAMES } from "./lib/ui/icon-names.js";
-import { button, count, empty, failure, field, iconButton, loading, pill, row, section, segments, select, tabs, tag } from "./lib/ui/controls.js";
+import {
+  button,
+  checkbox,
+  count,
+  empty,
+  fact,
+  failure,
+  field,
+  iconButton,
+  loading,
+  pill,
+  row,
+  section,
+  segments,
+  select,
+  tabs,
+  tag,
+} from "./lib/ui/controls.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { confirm, prompt } from "./lib/ui/dialog.js";
 
@@ -19,6 +36,7 @@ class Gallery extends View {
     this.branch = BRANCHES[0];
     this.hideMerged = true;
     this.folded = false;
+    this.checks = { a: 1, b: 0, c: 2 };
     this.answer = "—";
     this.search = InputState.new({ placeholder: "Search tasks…" });
     this.name = InputState.new({ value: "feature/bad name" });
@@ -52,6 +70,7 @@ class Gallery extends View {
           .child(this.block(t, "Fields · select", this.fields(t)))
           .child(this.block(t, "Menus and popovers — a second press on the same control closes it", this.menus(t)))
           .child(this.block(t, "Dialogs", this.dialogs(t)))
+          .child(this.block(t, "Checkbox · facts", this.checks_(t)))
           .child(this.block(t, "Section · rows", this.rows(t)))
           .child(this.block(t, "Empty · loading · failure", this.states(t)))
           .child(this.block(t, `Icons (${ICON_NAMES.length}) — assets/icons, node tools/icons.mjs add <name>`, this.icons(t))),
@@ -298,6 +317,31 @@ class Gallery extends View {
         ),
       )
       .child(div().text_size(TEXT.body).text_color(t.muted).child(`answer: ${this.answer}`));
+  }
+
+  checks_(t) {
+    const toggle = (key) => (_e, cx) => {
+      this.checks[key] = this.checks[key] === 1 ? 0 : 1;
+      cx.notify();
+    };
+    return v_flex()
+      .gap(12)
+      .max_w(420)
+      .child(
+        h_flex()
+          .gap(14)
+          .items_center()
+          .child(checkbox("cb-a", this.checks.a, toggle("a"), { tip: "On" }))
+          .child(checkbox("cb-b", this.checks.b, toggle("b"), { tip: "Off" }))
+          .child(checkbox("cb-c", this.checks.c, toggle("c"), { tip: "Partly" }))
+          .child(div().text_size(TEXT.body).text_color(t.muted).child("on · off · partly (some of a group)")),
+      )
+      .child(
+        v_flex()
+          .child(fact("fa-status", "Status", pill("In review", "accent")))
+          .child(fact("fa-branch", "Branch", tag("master", { icon: "git-branch", mono: true })))
+          .child(fact("fa-open", "Pull request", "RR-9481 skeleton stabilization", { onClick: () => {}, go: "Review" })),
+      );
   }
 
   rows(t) {

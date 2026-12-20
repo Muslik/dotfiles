@@ -1,7 +1,10 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, settings, closeOverlay, openOverlay, exec, panes, spaces, run, checking } from "herdr";
-import { ui, icon } from "./lib/ui/ui.js";
+import { props, theme, closeOverlay, openOverlay, exec, panes, spaces, run, checking } from "herdr";
+import { withKit } from "./lib/ui/popover.js";
+import { TEXT, mono } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { button } from "./lib/ui/controls.js";
 import { lossOf, inside } from "./lib/worktrees/worktrees-git.js";
 import { loadSaved } from "./actions.js";
 import { AddWorktree } from "./add.js";
@@ -12,7 +15,7 @@ import { methodOf, fill } from "./lib/config/workbench-config.js";
 
 // Worktrees as tabs of a project's space: the Add / Remove worktree dialogs and the agent launch dialog, opened with
 // openOverlay({ mod: "worktrees", props: { view } }). Their menus are the kit's, opened from lib/worktrees.
-export default class Worktrees extends View {
+export default withKit("worktrees", class Worktrees extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.view = p.view ?? "add";
@@ -29,10 +32,9 @@ export default class Worktrees extends View {
 
   render(cx) {
     const t = theme();
-    this.k = ui(t, settings().font ?? "JetBrains Mono");
-    const body = this.view === "launch" ? this.launchView(t) : this.view === "remove" ? this.removeView(t) : this.add.render(t, this.k);
+    const body = this.view === "launch" ? this.launchView(t) : this.view === "remove" ? this.removeView(t) : this.add.render(t, cx);
     return v_flex().id("worktrees").size_full().track_focus(this.handle).bg(t.background)
-      .text_color(t.foreground).text_size(12.5)
+      .text_color(t.foreground).text_size(TEXT.body)
       .on_key_down((e, cx) => {
         if (e.key === "escape") { cx.stop_propagation(); this.close(); }
       })
@@ -54,8 +56,8 @@ export default class Worktrees extends View {
       .child(this.picker.render(t, "la"))
       .child(div().flex_1())
       .child(h_flex().gap(8).justify_end()
-        .child(this.k.button("la-settings", "Agent settings…", () => { this.close(); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "agents" } }); }, { kind: "ghost" }))
-        .child(this.k.button("la-go", "Launch  ↵", () => go(), { kind: "solid" })));
+        .child(button("la-settings", "Agent settings…", () => { this.close(); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "agents" } }); }, { kind: "ghost" }))
+        .child(button("la-go", "Launch  ↵", () => go(), { kind: "primary" })));
   }
 
   // ---- remove
@@ -75,27 +77,28 @@ export default class Worktrees extends View {
   }
 
   removeView(t) {
-    const p = props() ?? {}, r = this.rm, k = this.k;
+    const p = props() ?? {}, r = this.rm;
     const tabs = this.tabsIn(p.path), loss = r.loss;
     const risky = loss && (loss.changed || loss.unpushed);
-    const facts = !loss ? [k.text("meta", "Checking…", 12)] : [
-      k.text(loss.changed ? "danger" : "secondary", loss.changed ? `${loss.changed} uncommitted file${loss.changed > 1 ? "s" : ""} will be lost` : "No uncommitted changes", 12),
-      k.text(loss.unpushed ? "danger" : "secondary", loss.unpushed ? `${loss.unpushed} commit${loss.unpushed > 1 ? "s" : ""} on no remote (kept on the branch)` : "Everything is pushed", 12),
-      k.text(tabs.length ? "danger" : "secondary", tabs.length ? `Open in ${tabs.length} tab${tabs.length > 1 ? "s" : ""}: ${tabs.map((tb) => tb.name).join(", ")} — they will be closed` : "No terminals in it", 12),
+    const fact = (bad, text) => div().text_size(TEXT.body).text_color(bad ? t.blocked : t.muted).child(text);
+    const facts = !loss ? [div().text_size(TEXT.body).text_color(t.dim).child("Checking…")] : [
+      fact(loss.changed, loss.changed ? `${loss.changed} uncommitted file${loss.changed > 1 ? "s" : ""} will be lost` : "No uncommitted changes"),
+      fact(loss.unpushed, loss.unpushed ? `${loss.unpushed} commit${loss.unpushed > 1 ? "s" : ""} on no remote (kept on the branch)` : "Everything is pushed"),
+      fact(tabs.length, tabs.length ? `Open in ${tabs.length} tab${tabs.length > 1 ? "s" : ""}: ${tabs.map((tb) => tb.name).join(", ")} — they will be closed` : "No terminals in it"),
     ];
     return v_flex().size_full().p(18).gap(12)
       .child(v_flex().gap(4).child(div().text_size(14).font_semibold().child("Remove worktree"))
-        .child(h_flex().gap(6).items_center().child(svg("assets/icons/git-branch.svg").size(13).text_color(t.dim))
-          .child(div().font_family(settings().font ?? "JetBrains Mono").text_size(12).child(p.branch)))
-        .child(k.text("meta", p.path, 11)))
+        .child(h_flex().gap(6).items_center().child(icon("git-branch", { color: t.dim }))
+          .child(div().font_family(mono()).text_size(TEXT.body).child(p.branch)))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).child(p.path)))
       .child(v_flex().gap(6).children(facts))
-      .child(k.text("meta", "The branch stays.", 11.5))
+      .child(div().text_size(TEXT.meta).text_color(t.dim).child("The branch stays."))
       .child(div().flex_1())
-      .when(Boolean(r.error), (el) => el.child(div().whitespace_normal().child(k.text("danger", r.error, 12))))
+      .when(Boolean(r.error), (el) => el.child(div().whitespace_normal().text_size(TEXT.body).text_color(t.blocked).child(r.error)))
       .child(h_flex().gap(8).justify_end()
-        .child(k.button("wr-cancel", "Cancel", () => this.close(), { kind: "ghost" }))
-        .child(k.button("wr-go", r.busy ? "Removing…" : risky ? "Remove anyway" : "Remove", (_e, cx) => this.remove(Boolean(risky), tabs, cx),
-          { kind: "solid", disabled: !loss || r.busy })));
+        .child(button("wr-cancel", "Cancel", () => this.close(), { kind: "ghost" }))
+        .child(button("wr-go", r.busy ? "Removing…" : risky ? "Remove anyway" : "Remove", (_e, cx) => this.remove(Boolean(risky), tabs, cx),
+          { kind: risky ? "danger" : "primary", disabled: !loss || r.busy })));
   }
 
   remove(force, tabs, cx) {
@@ -116,5 +119,4 @@ export default class Worktrees extends View {
       cx.notify();
     });
   }
-}
-
+});

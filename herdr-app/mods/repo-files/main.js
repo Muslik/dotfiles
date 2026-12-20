@@ -1,14 +1,14 @@
 // Files: the focused pane's folder as a lazy tree with its git state (branch, ahead/behind, what changed, +/−),
 // file dates and a search over every file. As a pane (props.file) it is a read-only viewer of one file.
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, shared, setShared, checking, home } from "herdr";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
-import { iconButton } from "./lib/ui/controls.js";
-import { legacyIcon } from "./lib/ui/legacy-icons.js";
+import { empty, field, iconButton, loading } from "./lib/ui/controls.js";
+import { ICON, RADIUS, TEXT } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
 
-const icon = (name) => legacyIcon("repo-files/icons", name);
 const OPTIONS = "repo-files.options";
 const options = () => ({ hidden: true, changed: false, collapseAt: 0, ...(shared(OPTIONS) ?? {}) });
 const setOption = (patch) => setShared(OPTIONS, { ...options(), ...patch });
@@ -408,24 +408,16 @@ export default withKit("repo-files", class Files extends View {
     return { M: t.ansi3, U: t.ansi4, D: t.ansi1, C: t.ansi1, add: t.ansi4, del: t.ansi1 };
   }
 
-  iconButton(t, id, name, label, onClick, size = 24) {
-    return div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-      .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(label)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); })
-      .child(svg(icon(name)).size(13));
-  }
-
   diffstat(t, add, del) {
     const c = this.colors(t);
-    return h_flex().flex_none().gap(5).text_size(10.5).font_family(settings().font_family)
+    return h_flex().flex_none().gap(5).text_size(TEXT.meta).font_family(settings().font_family)
       .when(add > 0, el => el.child(div().text_color(c.add).child(`+${add}`)))
       .when(del > 0, el => el.child(div().text_color(c.del).child(`−${del}`)));
   }
 
   statusMark(t, st) {
     const c = this.colors(t);
-    return div().w(12).flex_none().flex().justify_center().text_size(11).font_semibold().font_family(settings().font_family)
+    return div().w(12).flex_none().flex().justify_center().text_size(TEXT.meta).font_semibold().font_family(settings().font_family)
       .when(Boolean(st), el => el.text_color(c[st]).child(st === "C" ? "!" : st));
   }
 
@@ -434,11 +426,11 @@ export default withKit("repo-files", class Files extends View {
     const tail = h_flex().flex_none().gap(8).items_center();
     if (hovered && state?.st !== "D") {
       tail.child(h_flex().gap(2)
-        .child(this.iconButton(t, `${id}-split`, "split", "Open on the right", () => this.openRight(abs), 22))
-        .child(this.iconButton(t, `${id}-copy`, "copy", "Copy path", (_e, cx) => cx.write_to_clipboard(abs), 22)));
+        .child(iconButton(`${id}-split`, "columns-2", "Open on the right", () => this.openRight(abs), { size: "sm" }))
+        .child(iconButton(`${id}-copy`, "copy", "Copy path", (_e, cx) => cx.write_to_clipboard(abs), { size: "sm" })));
     } else {
       if (state && (state.add || state.del)) tail.child(this.diffstat(t, state.add, state.del));
-      if (mtime) tail.child(div().min_w(38).text_right().text_size(11).text_color(t.dim).child(when(mtime)));
+      if (mtime) tail.child(div().min_w(38).text_right().text_size(TEXT.meta).text_color(t.dim).child(when(mtime)));
     }
     return tail.child(this.statusMark(t, state?.st));
   }
@@ -468,15 +460,15 @@ export default withKit("repo-files", class Files extends View {
       const state = entry.dir ? null : this.stateOf(abs), folderSt = entry.dir ? this.repo?.folders.get(abs) : null;
       if (opts.changed && !(state || folderSt)) continue;
       const open = this.folders.has(path), hovered = this.hover === id, deleted = entry.deleted || state?.st === "D";
-      const row = h_flex().id(id).h(26).flex_none().pl(6 + depth * 14).pr(6).gap(6).items_center().rounded(7).cursor_pointer()
+      const row = h_flex().id(id).h(26).flex_none().pl(6 + depth * 14).pr(6).gap(6).items_center().rounded(RADIUS.control).cursor_pointer()
         .when(hovered, el => el.bg(t.hover))
         .on_click((_e, cx) => entry.dir ? this.toggle(path, cx, entry.deleted) : !deleted && this.show(path, cx))
-        .child(entry.dir ? svg(icon(`chevron-${open ? "down" : "right"}`)).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(icon(entry.dir ? "folder" : "file")).size(14).flex_none().text_color(folderSt ? c[folderSt] : t.muted))
+        .child(entry.dir ? icon(`chevron-${open ? "down" : "right"}`, { size: ICON.sm, color: t.dim }) : div().w(12).flex_none())
+        .child(icon(entry.dir ? "folder" : "file", { color: folderSt ? c[folderSt] : t.muted }))
         .child(div().flex_1().min_w(0).truncate().when(deleted, el => el.text_color(t.dim).line_through()).child(entry.name))
         .child(entry.dir
           ? h_flex().flex_none().gap(8).items_center()
-            .when(Boolean(entry.mtime) && !folderSt, el => el.child(div().min_w(38).text_right().text_size(11).text_color(t.dim).child(when(entry.mtime))))
+            .when(Boolean(entry.mtime) && !folderSt, el => el.child(div().min_w(38).text_right().text_size(TEXT.meta).text_color(t.dim).child(when(entry.mtime))))
             .child(div().w(12).flex_none().flex().justify_center().when(Boolean(folderSt), el => el.child(div().size(6).rounded(3).bg(c[folderSt]))))
           : this.fileTail(t, id, abs, state, entry.mtime, hovered));
       out.push(this.hoverable(row, id));
@@ -497,25 +489,25 @@ export default withKit("repo-files", class Files extends View {
   resultRows(t, opts, cx) {
     this.loadAll(cx);
     if (!this.allFiles) {
-      return [div().p(8).text_size(12).text_color(t.dim).child("Listing files…")];
+      return [loading("Listing files…")];
     }
     const { hits, total } = this.search(opts.hidden), q = this.query.length;
     this.hits = hits;
     this.at = Math.min(this.at, Math.max(0, hits.length - 1));
     this.dateResults(hits, cx);
-    if (!hits.length) return [div().p(8).text_size(12).text_color(t.dim).child(this.searchError ?? "No files match")];
+    if (!hits.length) return [empty({ icon: "search", title: this.searchError ?? "No files match" })];
     return hits.map((hit, n) => {
       const abs = under(this.root, hit.path), id = `hit-${hit.path}`, name = hit.path.slice(hit.slash), dir = hit.path.slice(0, Math.max(0, hit.slash - 1));
-      const row = h_flex().id(id).h(38).flex_none().pl(8).pr(6).gap(7).items_center().rounded(7).cursor_pointer()
+      const row = h_flex().id(id).h(38).flex_none().pl(8).pr(6).gap(7).items_center().rounded(RADIUS.control).cursor_pointer()
         .when(n === this.at || this.hover === id, el => el.bg(t.hover))
         .on_click((_e, cx) => this.show(hit.path, cx))
-        .child(svg(icon("file")).size(14).flex_none().text_color(t.muted))
+        .child(icon("file", { color: t.muted }))
         .child(v_flex().flex_1().min_w(0)
           .child(this.marked(t, name, hit.rank < 2 && hit.at >= 0 ? hit.at - hit.slash : -1, q, t.foreground))
-          .when(Boolean(dir), el => el.child(div().text_size(11).child(this.marked(t, dir, hit.rank === 2 ? hit.at : -1, q, t.dim)))))
+          .when(Boolean(dir), el => el.child(div().text_size(TEXT.meta).child(this.marked(t, dir, hit.rank === 2 ? hit.at : -1, q, t.dim)))))
         .child(this.fileTail(t, id, abs, this.stateOf(abs), this.dated.get(hit.path), this.hover === id));
       return this.hoverable(row, id);
-    }).concat(total > hits.length ? [div().p(8).text_size(11).text_color(t.dim).child(`${total - hits.length} more · type more to narrow`)] : []);
+    }).concat(total > hits.length ? [div().p(8).text_size(TEXT.meta).text_color(t.dim).child(`${total - hits.length} more · type more to narrow`)] : []);
   }
 
   repoBlock(t) {
@@ -524,9 +516,9 @@ export default withKit("repo-files", class Files extends View {
     if (!r) {
       const shown = this.root.startsWith(home()) ? "~" + this.root.slice(home().length) : this.root;
       return v_flex().px(14).pt(2).pb(10).gap(4)
-        .child(h_flex().gap(7).items_center().child(svg(icon("folder")).size(14).flex_none().text_color(t.muted))
-          .child(div().min_w(0).truncate().text_size(13).font_semibold().child(base(this.root) || this.root)))
-        .child(div().text_size(11).text_color(t.dim).truncate().child(this.loading && !this.entries.size ? shown : `${shown} · not a git repository`));
+        .child(h_flex().gap(7).items_center().child(icon("folder", { color: t.muted }))
+          .child(div().min_w(0).truncate().text_size(TEXT.title).font_semibold().child(base(this.root) || this.root)))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).truncate().child(this.loading && !this.entries.size ? shown : `${shown} · not a git repository`));
     }
     const sub = r.sub;
     const branch = r.branch && r.branch !== "(detached)" ? r.branch : (r.oid ?? "").slice(0, 7) || "no commits";
@@ -534,19 +526,19 @@ export default withKit("repo-files", class Files extends View {
     const legend = [["M", "modified"], ["U", "new"], ["D", "deleted"]].filter(([k]) => r.count[k]);
     return v_flex().px(14).pt(2).pb(10)
       .child(h_flex().gap(7).items_center().min_w(0)
-        .child(svg(icon("folder-git")).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_none().text_size(13).font_semibold().child(r.name))
-        .when(Boolean(sub), el => el.child(div().min_w(0).truncate().text_size(12).text_color(t.dim).child(`/ ${sub}`))))
-      .child(h_flex().mt(4).gap(5).items_center().text_size(11).text_color(t.dim)
-        .child(svg(icon("branch")).size(11).flex_none())
+        .child(icon("folder-git-2", { color: t.muted }))
+        .child(div().flex_none().text_size(TEXT.title).font_semibold().child(r.name))
+        .when(Boolean(sub), el => el.child(div().min_w(0).truncate().text_size(TEXT.body).text_color(t.dim).child(`/ ${sub}`))))
+      .child(h_flex().mt(4).gap(5).items_center().text_size(TEXT.meta).text_color(t.dim)
+        .child(icon("git-branch", { size: ICON.sm }))
         .child(div().min_w(0).truncate().font_family(mono).text_color(t.muted).child(branch))
         .when(r.ahead > 0, el => el.child(h_flex().ml(4).flex_none().gap(2).items_center().text_color(t.muted).tooltip(`${r.ahead} to push`)
-          .child(svg(icon("up")).size(11).text_color(c.add)).child(String(r.ahead))))
+          .child(icon("arrow-up", { size: ICON.sm, color: c.add })).child(String(r.ahead))))
         .when(r.behind > 0, el => el.child(h_flex().ml(4).flex_none().gap(2).items_center().text_color(t.muted).tooltip(`${r.behind} to pull`)
-          .child(svg(icon("down")).size(11).text_color(c.M)).child(String(r.behind)))))
+          .child(icon("arrow-down", { size: ICON.sm, color: c.M })).child(String(r.behind)))))
       .when(changed > 0, el => el
         .child(h_flex().mt(10).h(3).gap(2).children(legend.map(([k]) => div().h_full().flex_basis(0).flex_grow(r.count[k]).rounded(2).bg(c[k]))))
-        .child(h_flex().mt(7).gap(10).items_center().text_size(11).text_color(t.muted)
+        .child(h_flex().mt(7).gap(10).items_center().text_size(TEXT.meta).text_color(t.muted)
           .children(legend.map(([k, label]) => h_flex().flex_none().gap(5).items_center().child(div().size(6).rounded(3).bg(c[k])).child(`${r.count[k]} ${label}`)))
           .child(div().flex_1())
           .child(this.diffstat(t, r.add, r.del))));
@@ -564,13 +556,10 @@ export default withKit("repo-files", class Files extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().flex_1().min_w(0).h(28).pl(8).pr(4).gap(7).items_center().rounded(7).border_1()
-        .border_color(this.typing ? t.accent : t.input).bg(t.background)
-        .child(svg(icon("search")).size(13).flex_none().text_color(t.dim))
-        .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground))
-        .when(Boolean(this.query), el => el.child(this.iconButton(t, "files-clear", "x", "Clear", (_e, cx) => {
-          this.input.set_value(""); this.query = ""; cx.notify();
-        }, 18))))
+      .child(div().flex_1().min_w(0).child(field("files-search", Input.new(this.input).w_full().text_color(t.foreground), { icon: "search", focused: Boolean(this.typing) })))
+      .when(Boolean(this.query), el => el.child(iconButton("files-clear", "x", "Clear", (_e, cx) => {
+        this.input.set_value(""); this.query = ""; cx.notify();
+      }, { size: "sm" })))
       .child(iconButton("files-more", "ellipsis", "View options", () => this.viewOptions(), { popover: "files-options" }));
   }
 
@@ -586,11 +575,11 @@ export default withKit("repo-files", class Files extends View {
   renderPane(t) {
     const { path } = this.pane, font = settings(), slash = path.lastIndexOf("/");
     const dir = path.slice(0, slash), shown = dir.startsWith(home()) ? "~" + dir.slice(home().length) : dir;
-    return v_flex().id("file-pane").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("file-pane").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(TEXT.body)
       .child(h_flex().h(30).flex_none().px(12).gap(7).items_center().border_b(1).border_color(t.border)
-        .child(svg(icon("file")).size(13).flex_none().text_color(t.muted))
+        .child(icon("file", { color: t.muted }))
         .child(div().flex_none().font_medium().child(path.slice(slash + 1)))
-        .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(shown)))
+        .child(div().min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(shown)))
       .child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…"));
@@ -613,28 +602,28 @@ export default withKit("repo-files", class Files extends View {
     const bare = props()?.bare === true;
     const searching = Boolean(this.query) && !this.file;
     const list = searching ? this.resultRows(t, opts, cx) : this.file ? [] : this.rows("", 0, [], t, opts);
-    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
-      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
+    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(TEXT.body)
+      .when(!bare, el => el.rounded(RADIUS.dialog).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().pl(14).pr(8).gap(6).items_center()
-        .when(Boolean(this.file), el => el.pl(8).child(this.iconButton(t, "files-back", "back", "Back to the files", (_e, cx) => { this.show(null); cx.notify(); })))
+        .when(Boolean(this.file), el => el.pl(8).child(iconButton("files-back", "chevron-left", "Back to the files", (_e, cx) => { this.show(null); cx.notify(); }, { size: "sm" })))
         .child(div().flex_none().font_medium().child(this.file ? base(this.file) : "Files"))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.file && this.file.includes("/") ? this.file.slice(0, this.file.lastIndexOf("/")) : ""))
-        .when(!this.file, el => el.child(this.iconButton(t, "files-refresh", "refresh", "Refresh", (_e, cx) => {
+        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(this.file && this.file.includes("/") ? this.file.slice(0, this.file.lastIndexOf("/")) : ""))
+        .when(!this.file, el => el.child(iconButton("files-refresh", "refresh-cw", "Refresh", (_e, cx) => {
           if (this.context) this.context.catchUp = true;
           this.refresh(cx);
-        }))))
+        }, { size: "sm" }))))
       .when(!this.file, el => el
         .child(this.repoBlock(t) ?? div())
         .child(this.searchRow(t))
-        .when(searching, el => el.child(h_flex().px(14).pt(6).pb(4).justify_between().border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
+        .when(searching, el => el.child(h_flex().px(14).pt(6).pb(4).justify_between().border_t(1).border_color(t.border).text_size(TEXT.meta).text_color(t.dim)
           .child(this.found && this.allFiles ? `${this.found.total} ${this.found.total === 1 ? "file" : "files"}` : "")
           .child("↑↓ ⏎ open · esc clear")))
         .child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().px(6).py(4)
           .when(!searching, el => el.border_t(1).border_color(t.border))
           .children(list)
-          .when(!searching && (Boolean(this.error) || !list.length), el => el.child(div().p(8).text_size(12).text_color(t.dim)
-            .child(this.error || (this.loading ? "Loading files…" : !this.root ? "No folder" : opts.changed ? "No changes here" : "No files"))))
-          .when(!searching && this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+          .when(!searching && (Boolean(this.error) || !list.length), el => el.child(this.loading && !this.error ? loading("Loading files…")
+            : empty({ icon: this.error ? "circle-alert" : "folder", title: this.error || (!this.root ? "No folder" : opts.changed ? "No changes here" : "No files") })))
+          .when(!searching && this.limited, el => el.child(div().p(8).text_size(TEXT.meta).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(div().h(1).flex_none().bg(t.border)).child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));

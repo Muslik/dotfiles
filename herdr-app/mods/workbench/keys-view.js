@@ -1,6 +1,8 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { keys as liveKeys, settings } from "herdr";
+import { keys as liveKeys } from "herdr";
+import { HEIGHT, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { button, field, iconButton, segments } from "./lib/ui/controls.js";
 import { readJson, updateJson, writeJson } from "./lib/config/workbench-config.js";
 import { PANELS, panelList } from "./lib/panels/panels.js";
 import { DEFAULT_PREFIX, DIGITS, actions, chord, norm, prefix, pretty } from "./lib/panels/keymap.js";
@@ -245,8 +247,8 @@ export class KeysView {
 
   cap(t, id, key, recording, onClick) {
     const on = recording && this.recording;
-    return div().id(id).min_w(46).h(24).px(8).flex_none().flex().items_center().justify_center().rounded(6).border_1().cursor_pointer()
-      .border_color(on ? t.accent : t.input).bg(t.raised).text_color(on ? t.accent : key ? t.foreground : t.dim).font_family(settings().font ?? "JetBrains Mono").text_size(11.5)
+    return div().id(id).min_w(46).h(HEIGHT.sm).px(8).flex_none().flex().items_center().justify_center().rounded(RADIUS.control).border_1().cursor_pointer()
+      .border_color(on ? t.accent : t.input).bg(t.raised).text_color(on ? t.accent : key ? t.foreground : t.dim).font_family(mono()).text_size(TEXT.meta)
       .hover((s) => s.border_color(t.accent)).tooltip(on ? "Esc cancels, ⌫ removes the key" : "Click, then press the new key").on_click(onClick)
       .child(on ? (this.recording.ready ? "press keys…" : "…") : pretty(key));
   }
@@ -255,29 +257,27 @@ export class KeysView {
   afterCap(t, id, key, withPrefix = false) {
     const on = this.recording?.kind === "after" && this.recording.id === id;
     return h_flex().gap(5).items_center().flex_none()
-      .when(withPrefix, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(pretty(this.prefix))))
+      .when(withPrefix, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(pretty(this.prefix))))
       .child(this.cap(t, `wk-after-${id}`, key, on, (_e, cx) => cx.spawn((cx) => this.record({ kind: "after", id }, cx))));
   }
 
-  conflictBar(t, k) {
+  conflictBar(t) {
     const c = this.conflict;
     if (!c) return div();
-    return h_flex().px(12).py(8).gap(8).items_center().rounded(8).bg(`${t.ansi3}1a`)
-      .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).child(`${pretty(c.key)} is already “${c.other.label}”. Replace it? That one is left without a key.`))
-      .child(k.button("wk-keep", "Keep", (_e, cx) => { this.conflict = null; cx.notify(); }, { kind: "ghost" }))
-      .child(k.button("wk-replace", "Replace", (_e, cx) => this.replace(cx), { kind: "solid" }));
+    return h_flex().px(12).py(8).gap(8).items_center().rounded(RADIUS.menu).bg(tint(t.ansi3, 0.1))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(TEXT.body).child(`${pretty(c.key)} is already “${c.other.label}”. Replace it? That one is left without a key.`))
+      .child(button("wk-keep", "Keep", (_e, cx) => { this.conflict = null; cx.notify(); }, { kind: "ghost" }))
+      .child(button("wk-replace", "Replace", (_e, cx) => this.replace(cx), { kind: "primary" }));
   }
 
-  render(t, k, panels, heading) {
+  render(t, panels, heading) {
     const q = this.filter.value().trim().toLowerCase(), hit = (label, key) => !q || label.toLowerCase().includes(q) || pretty(key).toLowerCase().includes(q);
-    const seg = h_flex().p(2).gap(2).flex_none().rounded(7).border_1().border_color(t.input).children([["after", "After prefix"], ["direct", "Direct"]].map(([v, label]) =>
-      div().id(`wk-mode-${v}`).px(10).py(4).rounded(5).cursor_pointer().text_size(11.5).when(this.mode === v, (el) => el.bg(t.raised).text_color(t.foreground)).when(this.mode !== v, (el) => el.text_color(t.muted))
-        .on_click((_e, cx) => { this.mode = v; this.conflict = null; cx.notify(); }).child(label)));
-    const back = (id, onClick) => k.iconButton(id, "refresh", "Back to the usual key", onClick);
+    const seg = segments("wk-mode", [{ value: "after", label: "After prefix" }, { value: "direct", label: "Direct" }], this.mode, (v, cx) => { this.mode = v; this.conflict = null; cx.notify(); });
+    const back = (id, onClick) => iconButton(id, "rotate-ccw", "Back to the usual key", onClick);
     const line = (id, label, aside, cap, reset) => h_flex().id(id).h(38).px(12).gap(10).items_center().border_t(1).border_color(t.border)
-      .child(div().flex_1().min_w(0).truncate().child(label)).when(Boolean(aside), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(aside))).child(cap).child(reset ?? div().w(26).flex_none());
-    const box = (title, rows) => v_flex().rounded(10).border_1().border_color(t.border).bg(t.chrome ?? t.background).overflow_hidden()
-      .child(div().px(12).py(7).text_size(10.5).text_color(t.dim).child(title.toUpperCase())).children(rows);
+      .child(div().flex_1().min_w(0).truncate().child(label)).when(Boolean(aside), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(aside))).child(cap).child(reset ?? div().w(26).flex_none());
+    const box = (title, rows) => v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).overflow_hidden()
+      .child(div().px(12).py(7).text_size(TEXT.meta).text_color(t.dim).child(title.toUpperCase())).children(rows);
 
     let boxes;
     if (this.mode === "after") {
@@ -286,9 +286,9 @@ export class KeysView {
       boxes = GROUPS.filter((g) => g !== "My commands").map((g) => [g, [
         ...all.filter((a) => a.group === g).map((a) => line(`wk-${a.id}`, a.label, null, this.afterCap(t, a.id, a.key),
           a.key === a.standard ? null : back(`wk-back-${a.id}`, (_e, cx) => this.usual(a, panels, cx)))),
-        ...digits.filter((d) => d[2] === g).map(([key, label]) => line(`wk-d-${key}`, label, "always", div().min_w(46).flex_none().text_center().text_size(11.5).text_color(t.dim).child(key.replace("ctrl-", "⌃").replace("shift-", "⇧")))),
+        ...digits.filter((d) => d[2] === g).map(([key, label]) => line(`wk-d-${key}`, label, "always", div().min_w(46).flex_none().text_center().text_size(TEXT.meta).text_color(t.dim).child(key.replace("ctrl-", "⌃").replace("shift-", "⇧")))),
       ]]).filter(([, rows]) => rows.length).map(([g, rows]) => box(g, rows));
-      boxes.push(this.commandsBox(t, k, panels, box));
+      boxes.push(this.commandsBox(t, panels, box));
     } else {
       const all = this.rows(panels).filter((x) => hit(x.label, x.key));
       boxes = ["Panels", "Tabs", "Panes", "Spaces", "Agents", "Terminal", "Other"].map((g) => [g, all.filter((x) => x.group === g && x.action !== "prefix-keys.open")]).filter(([, rows]) => rows.length)
@@ -304,25 +304,23 @@ export class KeysView {
         .child(h_flex().gap(8).items_center().flex_none().child(div().text_color(t.muted).child("Prefix"))
           .child(this.cap(t, "wk-prefix", this.prefix, this.recording?.kind === "prefix", (_e, cx) => cx.spawn((cx) => this.record({ kind: "prefix" }, cx))))))
       .child(h_flex().gap(8).items_center().child(seg)
-        .child(h_flex().flex_1().min_w(0).h(30).px(9).gap(7).items_center().rounded(7).border_1().border_color(t.input)
-          .child(svg("assets/icons/search.svg").size(12).flex_none().text_color(t.dim)).child(Input.new(this.filter).flex_1().min_w(0).text_size(12).text_color(t.foreground))))
-      .child(this.conflictBar(t, k))
-      .when(Boolean(this.note), (el) => el.child(div().text_size(12).text_color(t.ansi3).whitespace_normal().child(this.note)))
+        .child(div().flex_1().min_w(0).child(field("wk-filter", Input.new(this.filter).w_full().text_color(t.foreground), { icon: "search" }))))
+      .child(this.conflictBar(t))
+      .when(Boolean(this.note), (el) => el.child(div().text_size(TEXT.body).text_color(t.ansi3).whitespace_normal().child(this.note)))
       .children(boxes);
   }
 
   // Own commands: typed into the terminal, by a key after the prefix or from the terminal's right-click menu.
-  commandsBox(t, k, panels, box) {
-    const mono = settings().font ?? "JetBrains Mono", all = actions(this.draft(panels));
-    const field = (id, input, w) => div().id(id).h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.input).bg(t.raised).cursor_text().map((el) => w ? el.w(w).flex_none() : el.flex_1().min_w(0))
-      .font_family(mono).text_size(11.5).child(Input.new(input).w_full().text_color(t.foreground));
+  commandsBox(t, panels, box) {
+    const all = actions(this.draft(panels));
     return box("My commands", [
-      ...this.commands.map((c) => h_flex().id(`wk-c-${c.id}`).h(42).px(12).gap(8).items_center().border_t(1).border_color(t.border)
-        .child(field(`wk-cn-${c.id}`, c.name, 130)).child(field(`wk-cc-${c.id}`, c.command, null))
+      ...this.commands.map((c) => h_flex().id(`wk-c-${c.id}`).h(46).px(12).gap(8).items_center().border_t(1).border_color(t.border)
+        .child(div().w(130).flex_none().child(field(`wk-cn-${c.id}`, Input.new(c.name).w_full().text_color(t.foreground), { monospace: true })))
+        .child(div().flex_1().min_w(0).child(field(`wk-cc-${c.id}`, Input.new(c.command).w_full().text_color(t.foreground), { monospace: true })))
         .child(this.afterCap(t, `command-${c.id}`, all.find((a) => a.id === `command-${c.id}`)?.key ?? null))
-        .child(k.iconButton(`wk-cx-${c.id}`, "x", "Remove", (_e, cx) => { this.commands = this.commands.filter((x) => x !== c); delete this.keys[`command-${c.id}`]; cx.notify(); }))),
-      h_flex().id("wk-c-add").h(36).px(12).items_center().border_t(1).border_color(t.border).cursor_pointer().text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { this.commands.push(this.command()); cx.notify(); }).child("+ Add a command (also in the terminal's right-click menu)"),
+        .child(iconButton(`wk-cx-${c.id}`, "x", "Remove", (_e, cx) => { this.commands = this.commands.filter((x) => x !== c); delete this.keys[`command-${c.id}`]; cx.notify(); }))),
+      div().px(8).py(6).border_t(1).border_color(t.border)
+        .child(button("wk-c-add", "Add a command (also in the terminal's right-click menu)", (_e, cx) => { this.commands.push(this.command()); cx.notify(); }, { kind: "ghost", icon: "plus" })),
     ]);
   }
 }

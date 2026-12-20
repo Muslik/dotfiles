@@ -1,5 +1,9 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { withKit } from "./lib/ui/popover.js";
+import { TEXT } from "./lib/ui/tokens.js";
+import { button, field } from "./lib/ui/controls.js";
+import { menuState, menuView } from "./lib/ui/menu.js";
 import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, shared, setShared, props, closeOverlay, openOverlay, theme, checking, window } from "herdr";
 
 // Work / Personal for every space, published for the sidebar and for any mod:
@@ -385,9 +389,11 @@ class Contexts {
   }
 }
 
-export default class ContextsMod extends View {
+export default withKit("contexts", class ContextsMod extends View {
   init(_props, cx) {
     this.sortMenu = props()?.sortMenu === true;
+    this.focus = cx.focus_handle();
+    if (this.sortMenu && !checking()) this.focus.focus();
     if ("sectionEdit" in (props() ?? {})) {
       this.sectionEdit = props().sectionEdit;
       const label = this.sectionEdit ? shared("contexts.config")?.contexts?.[this.sectionEdit]?.label ?? "" : "";
@@ -413,26 +419,20 @@ export default class ContextsMod extends View {
   render(cx) {
     const t = theme();
     if (this.nameInput) {
-      return v_flex().id("ctx-edit").size_full().p(16).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).track_focus(this.handle)
+      return v_flex().id("ctx-edit").size_full().p(16).gap(12).bg(t.popover).text_color(t.foreground).text_size(TEXT.body).track_focus(this.handle)
         .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props()?.overlay); } })
         .child(div().text_size(14).font_semibold().child(this.sectionEdit ? "Rename section" : "New section"))
-        .child(div().id("ctx-name").h(32).px(10).flex().items_center().rounded(7).border_1().border_color(t.input).bg(t.raised).cursor_text()
-          .child(Input.new(this.nameInput).w_full().text_color(t.foreground)))
+        .child(field("ctx-name", Input.new(this.nameInput).w_full().text_color(t.foreground), { focused: true }))
         .child(h_flex().gap(8).justify_end()
-          .child(div().id("ctx-cancel").px(11).h(28).flex().items_center().rounded(7).cursor_pointer().text_color(t.muted).hover((st) => st.text_color(t.foreground))
-            .on_click(() => closeOverlay(props()?.overlay)).child("Cancel"))
-          .child(div().id("ctx-save").px(11).h(28).flex().items_center().rounded(7).cursor_pointer().bg(t.solid).text_color(t.solid_foreground).font_medium()
-            .on_click(() => this.saveName()).child(this.sectionEdit ? "Rename" : "Add")));
+          .child(button("ctx-cancel", "Cancel", () => closeOverlay(props()?.overlay), { kind: "ghost" }))
+          .child(button("ctx-save", this.sectionEdit ? "Rename" : "Add", () => this.saveName(), { kind: "primary" })));
     }
     if (!this.sortMenu) return div();
     // The agents list's grouping menu, with "Grouped by context" next to the shipped two.
     const current = shared("agents.sort") ?? "priority";
-    return v_flex().id("contexts-sort").w_full().p(5).bg(t.popover).text_size(12.8).children(SORTS.map((s) =>
-      h_flex().id(`sort-${s.id}`).h(30).px(8).gap(9).items_center().rounded(7).cursor_pointer()
-        .text_color(t.foreground).hover((st) => st.bg(t.hover))
-        .on_click(() => { setShared("agents.sort", s.id); closeOverlay(props()?.overlay); })
-        .child(svg(`assets/icons/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().child(s.label))
-        .when(current === s.id, (el) => el.child(svg("assets/icons/check.svg").size(13).text_color(t.accent)))));
+    const items = SORTS.map((s) => ({ label: s.label, icon: s.icon, checked: current === s.id, onSelect: () => setShared("agents.sort", s.id) }));
+    this.menu ??= menuState(items);
+    this.menu.pages[0].items = items;
+    return div().w_full().child(menuView("sort", this.menu, () => closeOverlay(props()?.overlay), undefined, this.focus));
   }
-}
+});
