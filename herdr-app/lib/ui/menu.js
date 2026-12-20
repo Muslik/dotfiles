@@ -49,17 +49,25 @@ export function menuHeight(items, title) {
  *   at: a right-click's position, for a context menu
  */
 export function openMenu(key, items, { title, placement = "below-end", width = MENU.width, at } = {}) {
-  /** @type {{ pages: { title?: string, items: MenuItem[] }[], armed: number | null }} */
-  const state = { pages: [{ title, items }], armed: null };
+  const state = menuState(items, title);
   return togglePopover(key, ({ close }) => menuView(key, state, close), { width, height: menuHeight(items, title), placement, at });
 }
 
 /**
- * @param {string} key
- * @param {{ pages: { title?: string, items: MenuItem[] }[], armed: number | null }} state
+ * A menu drawn by a mod that is itself the popup (Herdr opened it: a terminal menu). Keep `state` on the view
+ * (`this.menu ??= menuState(items)`) so pages and armed rows survive redraws.
+ * @param {MenuItem[]} items
+ * @param {string} [title]
+ */
+export const menuState = (items, title) => ({ pages: [{ title, items }], armed: /** @type {number | null} */ (null) });
+
+/**
+ * Draws a menu; `close` is called before an item's onSelect runs.
+ * @param {string} key unique ids for its rows
+ * @param {{ pages: { title?: string, items: MenuItem[] }[], armed: number | null }} state from menuState()
  * @param {() => void} close
  */
-function menuView(key, state, close) {
+export function menuView(key, state, close) {
   const t = colors();
   const page = state.pages[state.pages.length - 1];
   const nested = state.pages.length > 1;
@@ -175,3 +183,12 @@ function menuRow(key, it, n, armed, iconColumn, choose) {
         .when(Boolean(it.items), (/** @type {any} */ el) => el.child(icon("chevron-right", { size: ICON.sm, color: t.dim }))),
     );
 }
+
+/**
+ * A context menu at a right-click: `on_mouse_down("right", (e) => contextMenu("row-7", e, items))`.
+ * @param {string} key
+ * @param {{ position?: { x: number, y: number } }} event the right press
+ * @param {MenuItem[]} items
+ * @param {{ title?: string, width?: number }} [options]
+ */
+export const contextMenu = (key, event, items, options = {}) => openMenu(key, items, { ...options, at: event.position, placement: "pointer" });

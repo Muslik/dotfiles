@@ -153,11 +153,13 @@ export function place(placement, bounds, { width, height }, zoom) {
  * Opens popover `key` from its control, or closes it when it is open: the control's press toggles it.
  * @param {string} key one per control (a row's menu: include the row's id)
  * @param {PopoverContent} content draws the popover; `close()` closes it
- * @param {{ width: number, height: number, placement?: Placement, at?: { x: number, y: number } }} options
- *   at: a point in window pixels (a right-click's position) instead of a control
+ * @param {{ width: number, height: number, placement?: Placement, at?: { x: number, y: number }, setup?: (cx: any) => any, onClose?: () => void }} options
+ *   at: a point in window pixels (a right-click's position) instead of a control ·
+ *   setup: runs in the popup's copy before it draws (input states are made here, not in render); its result is `api.state` ·
+ *   onClose: after it closed, however it closed
  * @returns {boolean} whether it opened
  */
-export function togglePopover(key, content, { width, height, placement = "below-end", at }) {
+export function togglePopover(key, content, { width, height, placement = "below-end", at, setup, onClose }) {
   const kit = registry();
   if (kit.open.has(key)) {
     closeOverlay(/** @type {string} */ (kit.open.get(key)));
@@ -169,6 +171,8 @@ export function togglePopover(key, content, { width, height, placement = "below-
   const fresh = kit.anchor && kit.anchor.key === key && Date.now() - kit.anchor.at < 2000 ? kit.anchor.bounds : null;
   const spot = at ? { x: Math.round(at.x / zoom), y: Math.round(at.y / zoom) } : place(placement, fresh, { width, height }, zoom);
   kit.content.set(key, content);
+  if (setup) kit.setup.set(key, setup);
+  if (onClose) kit.onClose.set(key, onClose);
   kit.open.set(key, openOverlay({ mod: /** @type {string} */ (mod), kind: "popup", width, height, at: spot, props: { kit: "popover", key } }));
   return true;
 }
