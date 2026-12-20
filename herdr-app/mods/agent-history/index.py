@@ -16,56 +16,27 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import unquote
 
-HOME = os.path.expanduser("~")
-CACHE = os.environ.get("AGENT_HISTORY_CACHE") or f"{HOME}/.config/herdr-app/data/agent-history.json"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib" / "py"))
+import agents  # noqa: E402
+from agents import codex_lines, codex_log, database, first_value, last_value  # noqa: E402
+
+HOME = agents.home()
+CACHE = os.environ.get("AGENT_HISTORY_CACHE") or f"{agents.app_home()}/data/agent-history.json"
 VERSION = 3
-CODEX, OPENCODE = f"{HOME}/.codex/state_5.sqlite", f"{HOME}/.local/share/opencode/opencode.db"
+CODEX, OPENCODE = agents.codex_state_db(), f"{HOME}/.local/share/opencode/opencode.db"
 
 
 def one_line(text, limit=240):
     return " ".join((text or "").split())[:limit]
 
 
-def database(path, query, args=(), extra=""):
-    if not os.path.exists(path):
-        return []
-    # While its program opens or closes it, a database can refuse a reader: then it is read as the file is. A failure is
-    # said, never taken for "no sessions".
-    for how in ("mode=ro", "mode=ro&immutable=1"):
-        try:
-            db = sqlite3.connect(f"file:{path}?{how}{extra}", uri=True, timeout=3)
-            db.row_factory = sqlite3.Row
-            try:
-                return [dict(r) for r in db.execute(query, args)]
-            finally:
-                db.close()
-        except sqlite3.Error as e:
-            failed = e
-    raise RuntimeError(f"can't read {path}: {failed}")
-
-
 # ---- Claude Code: ~/.claude/projects/<folder>/<id>.jsonl, subagents in <id>/subagents
-
-def last_value(data, key):
-    mark = b'"%s":"' % key
-    at = data.rfind(mark)
-    m = re.compile(rb'"((?:[^"\\]|\\.)*)"').match(data, at + len(mark) - 1) if at >= 0 else None
-    try:
-        return json.loads(m.group(0)) if m else None
-    except ValueError:
-        return None
-
-
-def first_value(data, key):
-    m = re.search(rb'"%s":("(?:[^"\\]|\\.)*")' % key, data)
-    return json.loads(m.group(1)) if m else None
-
 
 def claude_turn(line):
     """(who, text) of a transcript line a person would call a message."""
@@ -99,7 +70,7 @@ def turns_from_end(lines, limit):
 
 
 def claude_files():
-    return glob.glob(f"{HOME}/.claude/projects/*/*.jsonl")
+    return agents.claude_transcripts()
 
 
 def message_count(data):
@@ -123,7 +94,7 @@ def claude_session(path):
     if not title:
         title = next((t[1] for t in map(claude_turn, data[:400000].split(b"\n")) if t and t[0] == "you"), "")
     return {"title": one_line(title, 120), "who": last[0][0] if last else "", "text": one_line(last[0][1]) if last else "",
-            "msgs": message_count(data), "subagents": len(glob.glob(glob.escape(path[:-6]) + "/subagents/*.jsonl")),
+            "msgs": message_count(data), "subagents": len(agents.claude_subagent_logs(path)),
             "model": last_value(data, b"model"), "branch": last_value(data, b"gitBranch"), "cwd": last_value(data, b"cwd") or "", "start": first_value(data, b"cwd") or ""}
 
 
@@ -207,16 +178,7 @@ def running(agent, sid):
 
 def live_claude():
     """Session id -> { status, terminal } of the Claude processes that run now; terminal: its address when it is in this Herdr."""
-    out = {}
-    for f in glob.glob(f"{HOME}/.claude/sessions/*.json"):
-        try:
-            with open(f) as h:
-                d = json.load(h)
-            os.kill(d["pid"], 0)
-            out[d["sessionId"]] = {"status": d.get("status"), "terminal": terminal_of(d["pid"])}
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    return out
+    return {d["sessionId"]: {"status": d.get("status"), "terminal": terminal_of(d["pid"])} for d in agents.claude_live_sessions()}
 
 
 def claude():
@@ -252,10 +214,10 @@ def claude():
 def claude_path(sid):
     if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", sid):
         raise SystemExit("not a session id")
-    found = glob.glob(f"{HOME}/.claude/projects/*/{sid}.jsonl")
-    if not found:
+    path = agents.claude_transcript(sid)
+    if not path:
         raise SystemExit("this session's log is gone")
-    return found[0]
+    return path
 
 
 def claude_detail(sid):
@@ -264,7 +226,7 @@ def claude_detail(sid):
         lines = h.read().split(b"\n")
     first = next((t[1] for t in map(claude_turn, lines) if t and t[0] == "you"), "")
     subs = []
-    for f in sorted(glob.glob(glob.escape(path[:-6]) + "/subagents/*.jsonl"), key=os.path.getmtime, reverse=True):
+    for f in sorted(agents.claude_subagent_logs(path), key=os.path.getmtime, reverse=True):
         meta = {}
         try:
             with open(f[:-6] + ".meta.json") as h:
@@ -294,27 +256,6 @@ def codex():
         yield {"agent": "codex", "id": r["id"], "at": r["at"], "log": codex_log(r["rollout_path"]), "live": None, "archived": bool(r["archived"]),
                "title": one_line(r["title"], 120), "who": "you", "text": one_line(r["preview"]), "msgs": None, "subagents": children.get(r["id"], 0),
                "model": r["model"], "branch": r["git_branch"], "cwd": r["cwd"] or ""}
-
-
-def codex_log(path):
-    if not path:
-        return None
-    moved = path.replace("/sessions/", "/archived_sessions/")
-    flat = f"{HOME}/.codex/archived_sessions/{os.path.basename(path)}"
-    return next((p for p in (path, f"{path}.zst", moved, f"{moved}.zst", flat, f"{flat}.zst") if os.path.exists(p)), None)
-
-
-def codex_lines(path):
-    if not path:
-        return []
-    if path.endswith(".zst"):
-        zstd = shutil.which("zstd") or "/opt/homebrew/bin/zstd"
-        try:
-            return subprocess.run([zstd, "-dc", path], capture_output=True).stdout.split(b"\n")
-        except OSError:
-            return []
-    with open(path, "rb") as h:
-        return h.read().split(b"\n")
 
 
 def codex_turns(lines):

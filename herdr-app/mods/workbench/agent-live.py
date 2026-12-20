@@ -16,7 +16,6 @@ per session in ~/.cache/herdr-sidebar). Codex: the rollout file each codex proce
 Only reads, except its own state files. HOME can point elsewhere (tests).
 """
 import calendar
-import glob
 import hashlib
 import json
 import os
@@ -24,9 +23,14 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-HOME = os.path.expanduser("~")
-APP = os.environ.get("HERDR_APP_HOME") or f"{HOME}/.config/herdr-app"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib" / "py"))
+import agents  # noqa: E402
+from agents import read_json, tail_lines  # noqa: E402
+
+HOME = agents.home()
+APP = agents.app_home()
 STATE = os.environ.get("AGENT_LIVE_STATE") or f"{HOME}/.cache/herdr-sidebar"
 VERSION = 2
 SLICE = 32 * 1024 * 1024
@@ -46,14 +50,6 @@ def iso_ms(text):
     return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) * 1000 + int(float(m.group(2) or 0) * 1000)
 
 
-def read_json(path):
-    try:
-        with open(path) as h:
-            return json.load(h)
-    except (OSError, ValueError):
-        return None
-
-
 def environments(pids):
     """pid -> HC_TERMINAL_ID of each process, from one ps run."""
     if not pids:
@@ -68,14 +64,6 @@ def environments(pids):
     return found
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except (OSError, TypeError):
-        return False
-
-
 def model_name(mid):
     """claude-opus-5-5 -> Opus 5.5; gpt-6.1-sol stays as it is."""
     m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$", mid or "")
@@ -87,19 +75,6 @@ def model_name(mid):
 
 
 # ---- a transcript's tail: the last reply and its usage
-
-def tail_lines(path, size=1024 * 1024):
-    try:
-        with open(path, "rb") as h:
-            h.seek(0, 2)
-            end = h.tell()
-            h.seek(max(0, end - size))
-            data = h.read()
-    except OSError:
-        return []
-    lines = data.split(b"\n")
-    return lines[1:] if end > size else lines
-
 
 def last_reply(path):
     """(timestamp ms, model id, usage) of the newest main-chain reply."""
@@ -268,7 +243,7 @@ def claude_tasks(path, sid, since):
 
 def subagents(path, ended):
     out, now = [], time.time()
-    for f in glob.glob(glob.escape(path[:-6]) + "/subagents/*.jsonl"):
+    for f in agents.claude_subagent_logs(path):
         meta = read_json(f[:-6] + ".meta.json") or {}
         aid = os.path.basename(f)[6:-6] if os.path.basename(f).startswith("agent-") else os.path.basename(f)[:-6]
         try:
@@ -284,11 +259,7 @@ def subagents(path, ended):
 
 
 def claude():
-    sessions = []
-    for f in glob.glob(f"{HOME}/.claude/sessions/*.json"):
-        d = read_json(f)
-        if isinstance(d, dict) and isinstance(d.get("pid"), int) and d.get("sessionId") and d.get("kind", "interactive") == "interactive" and alive(d["pid"]):
-            sessions.append(d)
+    sessions = agents.claude_live_sessions(interactive_only=True)
     sessions.sort(key=lambda d: d.get("startedAt") or 0)
     where = environments([d["pid"] for d in sessions])
     out = {}
@@ -306,7 +277,7 @@ def claude():
 def claude_info(d):
     sid = d["sessionId"]
     snap = read_json(f"{APP}/data/agents-live/{sid}.json") or {}
-    path = snap.get("transcript_path") or next(iter(glob.glob(f"{HOME}/.claude/projects/*/{glob.escape(sid)}.jsonl")), None)
+    path = snap.get("transcript_path") or agents.claude_transcript(sid)
     reply_at, mid, usage = last_reply(path) if path else (None, None, None)
     info = {"agent": "claude", "session": sid, "model": model_name(mid), "effort": None, "ctx": None, "tokens": None, "window": None,
             "replyAt": reply_at, "cacheUntil": None, "tasks": []}
@@ -351,8 +322,7 @@ def codex():
     where = environments(pids)
     out = {}
     for pid, terminal in where.items():
-        opened = subprocess.run(["lsof", "-a", "-p", str(pid), "-Fn"], capture_output=True, text=True, errors="replace").stdout.splitlines()
-        rollout = next((x[1:] for x in opened if x.startswith("n") and "/.codex/sessions/" in x and x.endswith(".jsonl")), None)
+        rollout = agents.codex_open_rollout(pid)
         if rollout:
             out[terminal] = codex_info(rollout)
     return out
@@ -445,7 +415,7 @@ def main(argv):
         sid = argv[1]
         if not re.fullmatch(r"[0-9A-Za-z-]{8,64}", sid):
             raise SystemExit("not a session id")
-        path = next(iter(glob.glob(f"{HOME}/.claude/projects/*/{sid}.jsonl")), None)
+        path = agents.claude_transcript(sid)
         sys.stdout.write(reply_text(path) if path else "")
         return
     if argv[:1] == ["follow"] and len(argv) == 2:

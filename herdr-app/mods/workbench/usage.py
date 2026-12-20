@@ -8,16 +8,20 @@ When a CLI doesn't answer: claude falls back to what ~/.claude/hooks/usage-write
 codex to the last rate_limits in its newest session file.
 Each window: used percent, when it resets (epoch seconds), and when it was read ("at").
 """
-import glob
 import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
-APP = os.path.expanduser(os.environ.get("HERDR_APP_HOME", "~/.config/herdr-app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib" / "py"))
+import agents  # noqa: E402
+
+APP = agents.app_home()
 FNM_DEFAULT = os.path.expanduser("~/.local/share/fnm/aliases/default/bin")
 
 
@@ -128,23 +132,9 @@ def claude_saved():
 
 
 def codex_saved():
-    def mtime(path):
-        try:
-            return os.path.getmtime(path)
-        except OSError:
-            return 0
-
-    files = glob.glob(os.path.expanduser("~/.codex/sessions/*/*/*/*.jsonl*"))
-    for path in sorted(files, key=mtime, reverse=True)[:5]:
-        try:
-            if path.endswith(".zst"):
-                text = subprocess.run(["zstd", "-dc", path], capture_output=True, text=True, timeout=10).stdout
-            else:
-                with open(path) as f:
-                    text = f.read()
-        except (OSError, subprocess.SubprocessError):
-            continue
-        for line in reversed(text.splitlines()):
+    for path in agents.codex_session_files(packed=True)[:5]:
+        for raw in reversed(agents.codex_lines(path)):
+            line = raw.decode("utf-8", errors="replace")
             if '"rate_limits"' not in line:
                 continue
             try:
@@ -160,7 +150,7 @@ def codex_saved():
                 if w and w.get("used_percent") is not None:
                     windows.append({"label": label, "used": float(w["used_percent"]), "resets_at": w.get("resets_at")})
             if windows:
-                return {"at": int(mtime(path)), "windows": windows}
+                return {"at": int(os.path.getmtime(path)), "windows": windows}
     return None
 
 
