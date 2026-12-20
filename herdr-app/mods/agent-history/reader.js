@@ -1,14 +1,15 @@
-import { div, svg, image } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, EditorState, Editor } from "gpui-base";
 import { exec, notify, shared, setShared, openOverlay, settings, appHome, writeTextFile } from "herdr";
 import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
-import { mono } from "./lib/ui/widgets.js";
 import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
-import { anchor } from "./lib/ui/popover.js";
 import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
-import { legacyIcon } from "./lib/ui/legacy-icons.js";
+import { HEIGHT, ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { anchor } from "./lib/ui/popover.js";
+import { button, count, empty, failure, iconButton, loading, pill, segments, tag } from "./lib/ui/controls.js";
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
 // pictures, the annotation toolbar, notes on what you select (popups in note.js), and the decision button that changes
@@ -18,7 +19,6 @@ import { legacyIcon } from "./lib/ui/legacy-icons.js";
 // version shows as changes. The browser does the rest.
 
 const MODES = "reader.modes", ANSWERS = "inbox.answers", EDITS = "inbox.edits", VIEW = "reader.view", PROSE = "Geist";
-const tint = (c, a) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? `${c}${a}` : c;
 const short = (s, n = 90) => { const one = String(s ?? "").replace(/\s+/g, " ").trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
 const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 
@@ -296,7 +296,7 @@ export class Reader {
   close(cx) {
     if (this.item.mode === "plan" || !this.doc || this.closed) return this.onBack?.(cx);
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
-    if (n) return openNote({ review: this.item.id, items: [{ icon: "close", text: `Close, discard ${n} unsent`, sub: "The agent is told the review was closed", action: "dismiss", color: "ansi1" }] }, "decide", { at: this.pointer });
+    if (n) return openNote({ review: this.item.id, items: [{ icon: "x", text: `Close, discard ${n} unsent`, sub: "The agent is told the review was closed", action: "dismiss", color: "ansi1" }] }, "decide", { at: this.pointer });
     this.dismiss(cx);
   }
 
@@ -349,13 +349,13 @@ export class Reader {
       { icon: "send", text: plan ? "Request changes…" : "Send feedback…", sub: "Write overall feedback, sent as a change request", note: true, action: "changes" },
     ];
     const busy = Boolean(this.busy);
-    return stop(h_flex().id("rd-decide").flex_none().h(30).rounded(7).overflow_hidden().bg(good ? t.done : t.accent).text_color(t.accent_foreground).text_size(13).font_semibold()
+    return stop(h_flex().id("rd-decide").flex_none().h(HEIGHT.md).rounded(RADIUS.control).overflow_hidden().bg(good ? t.done : t.accent).text_color(t.accent_foreground).text_size(TEXT.body).font_semibold()
       .when(busy, (el) => el.opacity(0.6))
-      .child(h_flex().id("rd-decide-main").h_full().px(12).gap(6).items_center().when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.send(action, cx)))
-        .child(svg(legacyIcon("agent-history/icons", good ? "check" : "send")).size(14)).child(busy ? "Sending…" : label))
-      .child(h_flex().id("rd-decide-more").h_full().px(7).items_center().border_l(1).border_color(tint(t.background, "40")).when(!busy, (el) => anchor(stop(el.cursor_pointer().hover((s) => s.opacity(0.88))), "rd-decide")
+      .child(h_flex().id("rd-decide-main").h_full().px(11).gap(6).items_center().when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.send(action, cx)))
+        .child(icon(good ? "check" : "send")).child(busy ? "Sending…" : label))
+      .child(h_flex().id("rd-decide-more").h_full().px(7).items_center().border_l(1).border_color(tint(t.background, 0.25)).when(!busy, (el) => anchor(stop(el.cursor_pointer().hover((s) => s.opacity(0.88))), "rd-decide")
         .on_click((_e, cx) => { cx.stop_propagation(); openNote({ review: this.item.id, items }, "decide", { key: "rd-decide" }); }))
-        .child(svg(legacyIcon("agent-history/icons", "chevron-down")).size(14))));
+        .child(icon("chevron-down"))));
   }
 
   // ---- drawing
@@ -363,64 +363,44 @@ export class Reader {
   get modes() { return { input: "select", mode: "markup", ...(shared(MODES) ?? {}) }; }
   setMode(key, value) { setShared(MODES, { ...this.modes, [key]: value }); }
 
-  button(t, id, text, kind, onClick, disabled = false) {
-    const strong = kind === "primary";
-    return stop(div().id(id).h(30).px(12).flex().flex_none().items_center().rounded(7).text_size(13).font_medium()
-      .when(strong, (el) => el.bg(t.accent).text_color(t.accent_foreground))
-      .when(!strong, (el) => el.border_1().border_color(t.input).text_color(t.foreground))
-      .when(disabled, (el) => el.opacity(0.5))
-      .when(!disabled, (el) => el.cursor_pointer().hover((s) => strong ? s.opacity(0.88) : s.bg(t.hover)).on_click(onClick))
-      .child(text));
-  }
-
-  // A 30 px square with a 16 px icon; active ones sit on the background like Plannotator's.
-  iconButton(t, id, icon, tip, onClick, { active = false, text = null } = {}) {
-    return stop(h_flex().id(id).h(30).when(!text, (el) => el.w(30).justify_center()).when(Boolean(text), (el) => el.px(9).gap(6))
-      .flex_none().items_center().rounded(7).cursor_pointer().text_size(13)
-      .text_color(active ? t.foreground : t.muted).when(active, (el) => el.bg(t.selected))
-      .hover((s) => s.bg(active ? t.selected : t.hover).text_color(t.foreground))
-      .tooltip(tip).on_click(onClick)
-      .child(svg(legacyIcon("agent-history/icons", icon)).size(16).flex_none())
-      .when(Boolean(text), (el) => el.child(text)));
-  }
-
-  chip(t, text, color) {
-    return div().h(20).px(7).flex().flex_none().items_center().rounded(5).bg(t.raised).font_family(mono()).text_size(11).text_color(color ?? t.muted).child(text);
-  }
 
   // Plannotator's toolbar: icons, the chosen one with its word too. One line at any width.
   toolbar(t) {
-    const { input, mode } = this.modes, words = this.docWidth >= 380, group = () => h_flex().flex_none().gap(2).p(3).rounded(9).border_1().border_color(t.border).bg(t.surface);
-    const pick = (id, icon, tip, key, value, word) => this.iconButton(t, id, icon, tip, () => this.setMode(key, value), { active: this.modes[key] === value, text: words && this.modes[key] === value ? word : null });
+    const words = this.docWidth >= 380, group = () => h_flex().flex_none().gap(2).p(2).rounded(RADIUS.menu).border_1().border_color(t.border).bg(t.surface);
+    // The chosen tool shows its word too (when there is room): a kit button in the pressed look, else an icon button.
+    const pick = (id, name, tip, key, value, word) => {
+      const on = this.modes[key] === value, act = () => this.setMode(key, value);
+      return on && words ? button(id, word, act, { kind: "ghost", icon: name, tip }).bg(t.selected).text_color(t.foreground) : iconButton(id, name, tip, act, { on });
+    };
     return h_flex().id("rd-tools").flex_none().px(this.wide ? 20 : 12).py(8).gap(8).items_center().overflow_hidden()
       .on_mouse_down("left", (e) => { this.pointer = e.position; })
       .child(group()
-        .child(pick("rd-in-select", "select", "Select text", "input", "select", "Select"))
-        .child(pick("rd-in-pin", "pinpoint", "Pinpoint: click a whole block", "input", "pinpoint", "Pinpoint")))
+        .child(pick("rd-in-select", "text-cursor-input", "Select text", "input", "select", "Select"))
+        .child(pick("rd-in-pin", "crosshair", "Pinpoint: click a whole block", "input", "pinpoint", "Pinpoint")))
       .child(group()
-        .child(pick("rd-m-markup", "markup", "Markup: pick what to do with the selection", "mode", "markup", "Markup"))
-        .child(pick("rd-m-comment", "comment", "Comment right away", "mode", "comment", "Comment"))
-        .child(pick("rd-m-redline", "redline", "Redline: mark for removal", "mode", "redline", "Redline"))
-        .child(pick("rd-m-label", "label", "Quick label", "mode", "label", "Label")))
+        .child(pick("rd-m-markup", "pencil", "Markup: pick what to do with the selection", "mode", "markup", "Markup"))
+        .child(pick("rd-m-comment", "message-square", "Comment right away", "mode", "comment", "Comment"))
+        .child(pick("rd-m-redline", "strikethrough", "Redline: mark for removal", "mode", "redline", "Redline"))
+        .child(pick("rd-m-label", "tag", "Quick label", "mode", "label", "Label")))
       .when(this.previous != null && this.docWidth >= 560, (el) => el.child(this.sinceLast(t)))
       .child(div().flex_1())
       .when(Boolean(this.questions?.length) && this.docWidth >= 480, (el) => el.child(this.progress(t)))
       .child(h_flex().flex_none().gap(2)
-        .child(anchor(this.iconButton(t, "rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, "attach", { key: "rd-images" }), { active: this.attached.length > 0 }), "rd-images"))
-        .child(anchor(this.iconButton(t, "rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, "global", { key: "rd-global" })), "rd-global"))
-        .child(this.iconButton(t, "rd-copy", "copy", "Copy the document", () => this.copy())));
+        .child(iconButton("rd-images", "image", "Attach pictures", () => openNote({ review: this.item.id }, "attach", { key: "rd-images" }), { on: this.attached.length > 0, popover: "rd-images" }))
+        .child(iconButton("rd-global", "globe", "Global comment", () => openNote({ review: this.item.id }, "global", { key: "rd-global" }), { popover: "rd-global" }))
+        .child(iconButton("rd-copy", "copy", "Copy the document", () => this.copy())));
   }
 
   picture(t, b, k) {
     const got = this.images[b.image.src], max = Math.max(120, Math.min(this.wide ? 820 : 9999, this.docWidth - (this.wide ? 80 : 40)));
     if (!got || got.error) return div().id(`rd-img-${k}`).h(120).flex().items_center().justify_center().rounded(8).border_1().border_color(t.border).bg(t.surface)
-      .px(12).text_size(12).text_color(t.dim).whitespace_normal().text_center().child(got?.error ? `${b.image.alt || "Picture"}: ${got.error}` : "Loading picture…");
+      .px(12).text_size(TEXT.body).text_color(t.dim).whitespace_normal().text_center().child(got?.error ? `${b.image.alt || "Picture"}: ${got.error}` : "Loading picture…");
     const w = Math.min(max, got.width), h = Math.round(w * got.height / got.width);
     return v_flex().id(`rd-img-${k}`).gap(4)
       .child(div().id(`rd-img-open-${k}`).rounded(8).overflow_hidden().border_1().border_color(t.border).w(w).h(h).cursor_pointer()
         .on_click(() => openOverlay({ kind: "window", key: "plan-picture", mod: "agent-history", props: { view: "picture", path: got.path, width: got.width, height: got.height, alt: b.image.alt }, width: 0.9, height: 0.9 }))
         .child(image(got.path).w(w).h(h)))
-      .when(Boolean(b.image.alt), (el) => el.child(div().text_size(12).text_color(t.dim).child(b.image.alt)));
+      .when(Boolean(b.image.alt), (el) => el.child(div().text_size(TEXT.body).text_color(t.dim).child(b.image.alt)));
   }
 
   block(t, b, k) {
@@ -431,13 +411,12 @@ export class Reader {
     const wrap = (el) => div().id(`rd-b-${k}`).flex_shrink_0().px(this.wide ? 40 : 20).pt(pinning ? Math.max(top, 4) + 16 : top).when(this.wide && !this.view.wide, (x) => x.max_w(872))
       .on_mouse_up("left", (e) => { this.pointer = { x: e.position.x / z(), y: e.position.y / z() }; })
       .child(!pinning ? el : div().id(`rd-pin-${k}`).relative().mx(-6).px(5).py(2).rounded(6).border_1().cursor_pointer()
-        .border_color(hot ? t.accent : "#00000000").when(hot, (x) => x.bg(tint(t.accent, "14")))
+        .border_color(hot ? t.accent : tint(t.background, 0)).when(hot, (x) => x.bg(tint(t.accent, 0.08)))
         .on_hover((on, cx) => { if (on) this.hovered = k; else if (this.hovered === k) this.hovered = null; cx.notify(); })
         .on_mouse_down("left", () => { this.pressed = k; })
         .on_mouse_up("left", (e, cx) => { if (this.pressed !== k) return; this.pressed = null; this.pin(b, { x: e.position.x / z(), y: e.position.y / z() }, cx); })
         .child(el)
-        .when(hot, (x) => x.child(div().absolute().top(-20).left(5).h(17).px(6).flex().items_center().rounded(5).bg(t.accent)
-          .font_family(mono()).text_size(10.5).text_color(t.accent_foreground).child(blockLabel(b, 28)))));
+        .when(hot, (x) => x.child(div().absolute().top(-20).left(5).child(pill(blockLabel(b, 28), "accent")))));
     if (b.kind === "image") return wrap(this.picture(t, b, k));
     const q = b.kind === "question" && (this.questions ?? []).find((x) => x.line > b.line && x.line <= b.endLine);
     if (q) return wrap(this.form(t, q));
@@ -445,14 +424,14 @@ export class Reader {
     let view = TextView.markdown(`rd-md-${this.item.id}-${k}`, b.text).selectable(!pinning)
       .on_selection_change((sel, cx) => this.select(sel, b, cx));
     const mark = (a, z, color) => { if (z > b.start && a < end) view = view.highlight_range(Math.max(a, b.start) - b.start, Math.min(z, end) - b.start, color); };
-    for (const n of this.notes) mark(n.start, n.end, n.type === "DELETION" ? tint(t.ansi1 ?? t.blocked, "40") : tint(t.accent, "40"));
+    for (const n of this.notes) mark(n.start, n.end, n.type === "DELETION" ? tint(t.ansi1 ?? t.blocked, 0.25) : tint(t.accent, 0.25));
     return wrap(div().font_family(PROSE).text_size(14.5).line_height(1.6).child(view));
   }
 
   // A `:::question` block as a form, as Plannotator draws it: the choices to pick, or a field; a note under it.
   form(t, q) {
     const a = this.answers[q.key] ?? {}, multi = q.kind === "multi", picked = new Set(a.selected ?? []);
-    const field = (id, value, placeholder, onMake) => stop(div().id(id).px(10).py(7).rounded(8).border_1().border_color(this.fields?.[id] ? t.accent : t.input).bg(t.background).cursor_text().text_size(13)
+    const field = (id, value, placeholder, onMake) => stop(div().id(id).px(10).py(7).rounded(RADIUS.control).border_1().border_color(this.fields?.[id] ? t.accent : t.input).bg(t.surface).cursor_text().text_size(TEXT.title)
       .when(Boolean(this.fields?.[id]), (el) => el.child(Textarea.new(this.fields[id]).w_full().text_color(t.foreground)))
       .when(!this.fields?.[id], (el) => el.text_color(value ? t.foreground : t.dim).on_click((_e, cx) => { onMake(); cx.notify(); }).child(value || placeholder)));
     const make = (id, value, placeholder, save) => () => {
@@ -464,24 +443,24 @@ export class Reader {
       st.on("blur", (_e, cx) => { if (this.fields[id] === st) { delete this.fields[id]; (this.spentFields ??= []).push(st); cx.notify(); } });
       st.focus();
     };
-    return v_flex().id(`rd-q-${q.key}`).p(14).gap(8).rounded(10).border_1().border_color(this.answered(q) ? tint(t.accent, "88") : t.input).bg(t.surface).font_family(PROSE)
+    return v_flex().id(`rd-q-${q.key}`).p(14).gap(8).rounded(10).border_1().border_color(this.answered(q) ? tint(t.accent, 0.53) : t.input).bg(t.surface).font_family(PROSE)
       .child(div().text_size(15).font_semibold().whitespace_normal().child(q.prompt))
       .when(Boolean(q.context?.trim()), (el) => el.child(div().text_size(13).text_color(t.muted).child(TextView.markdown(`rd-qc-${q.key}`, q.context))))
       .when(q.kind !== "text", (el) => el.child(v_flex().gap(4).children(q.choices.map((c, i) => {
         const on = picked.has(c.label) || c.settled;
         return h_flex().id(`rd-qo-${q.key}-${i}`).px(10).py(8).gap(10).items_start().rounded(8).border_1()
-          .border_color(on ? t.accent : "#00000000").when(on, (x) => x.bg(tint(t.accent, "1a")))
+          .border_color(on ? t.accent : tint(t.background, 0)).when(on, (x) => x.bg(tint(t.accent, 0.1)))
           .when(!c.settled, (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
             const next = multi ? (picked.has(c.label) ? [...picked].filter((l) => l !== c.label) : [...picked, c.label]) : picked.has(c.label) ? [] : [c.label];
             this.setAnswer(q.key, { selected: next });
             cx.notify();
           }))
           .child(div().mt(3).size(15).flex_none().rounded(multi ? 4 : 8).border_1().border_color(on ? t.accent : t.input).when(on, (x) => x.bg(t.accent))
-            .when(on, (x) => x.child(svg(legacyIcon("agent-history/icons", "check")).size(13).text_color(t.accent_foreground))))
+            .when(on, (x) => x.flex().items_center().justify_center().child(icon("check", { size: ICON.sm, color: t.accent_foreground }))))
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(h_flex().gap(8).items_center().child(div().text_size(14).whitespace_normal().child(c.label))
-              .when(c.recommended, (x) => x.child(div().h(18).px(6).flex().items_center().rounded(5).bg(tint(t.done, "26")).text_size(11).text_color(t.done).child("recommended")))
-              .when(c.settled, (x) => x.child(div().text_size(11).text_color(t.dim).child("decided"))))
+              .when(c.recommended, (x) => x.child(pill("recommended", "done")))
+              .when(c.settled, (x) => x.child(div().text_size(TEXT.meta).text_color(t.dim).child("decided"))))
             .when(Boolean(c.description), (x) => x.child(div().text_size(12.5).text_color(t.dim).whitespace_normal().child(c.description))));
       }))))
       .when(q.kind === "text", (el) => el.child(field(`a-${q.key}`, a.text, "Your answer…", make(`a-${q.key}`, a.text, "Your answer…", (v) => this.setAnswer(q.key, { text: v })))))
@@ -491,7 +470,7 @@ export class Reader {
   // "+18 / −4 since last review", in the toolbar when there is an earlier version; a click shows the changes.
   sinceLast(t) {
     const d = memoDiff(this.previous, this.doc.original), add = d.filter((x) => x.kind === "add").length, del = d.filter((x) => x.kind === "del").length;
-    return h_flex().id("rd-since").flex_none().h(22).px(7).gap(4).items_center().rounded(6).cursor_pointer().bg(t.surface).text_size(11.5)
+    return h_flex().id("rd-since").flex_none().h(HEIGHT.sm).px(8).gap(4).items_center().rounded(RADIUS.control).cursor_pointer().bg(t.surface).text_size(TEXT.meta)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.changes = this.changes === "version" ? false : "version"; cx.notify(); })
       .child(div().text_color(t.done).child(`+${add}`)).child(div().text_color(t.dim).child("/")).child(div().text_color(t.ansi1 ?? t.blocked).child(`−${del}`))
       .child(div().text_color(t.dim).child("since last review"));
@@ -500,7 +479,7 @@ export class Reader {
   // "2/3 answered", in the toolbar of a document with questions.
   progress(t) {
     const qs = this.questions ?? [], done = qs.filter((q) => this.answered(q)).length, all = done === qs.length;
-    return h_flex().id("rd-progress").flex_none().child(h_flex().h(26).px(10).gap(6).items_center().rounded(13).border_1().border_color(t.border).text_size(12.5)
+    return h_flex().id("rd-progress").flex_none().child(h_flex().h(HEIGHT.sm).px(10).gap(6).items_center().rounded(HEIGHT.sm / 2).border_1().border_color(t.border).text_size(TEXT.body)
       .child(div().size(12).rounded(6).border_2().border_color(all ? t.done : t.dim).when(all, (x) => x.bg(t.done)))
       .child(div().text_color(t.foreground).child(`${done}/${qs.length}`)).child(div().text_color(t.dim).child("answered")));
   }
@@ -512,9 +491,9 @@ export class Reader {
   }
 
   diffView(t) {
-    const color = { add: tint(t.done, "26"), del: tint(t.blocked, "26") }, sign = { add: "+", del: "−", same: " " };
+    const color = { add: tint(t.done, 0.15), del: tint(t.blocked, 0.15) }, sign = { add: "+", del: "−", same: " " };
     return v_flex().px(this.wide ? 40 : 20).py(12).font_family(mono()).text_size(12.5)
-      .child(div().pb(8).text_size(12).text_color(t.dim).font_family(PROSE).child(this.changes === "edit" ? "Your edit" : "Changes since the last version"))
+      .child(div().pb(8).text_size(TEXT.body).text_color(t.dim).font_family(PROSE).child(this.changes === "edit" ? "Your edit" : "Changes since the last version"))
       .children(this.diff.map((d, i) =>
       h_flex().id(`rd-diff-${i}`).flex_shrink_0().when(d.kind !== "same", (el) => el.bg(color[d.kind]))
         .child(div().w(16).flex_none().text_color(d.kind === "add" ? t.done : d.kind === "del" ? t.blocked : t.dim).child(sign[d.kind]))
@@ -523,11 +502,8 @@ export class Reader {
 
   // The scrolled area's children: the blocks themselves, so the outline can scroll to one.
   document(t) {
-    if (this.closed) return [v_flex().pt(40).px(16).gap(4).items_center().text_size(13).text_color(t.dim)
-      .child(div().text_color(t.muted).child("This review is closed.")).child("It was decided elsewhere, or the agent stopped waiting.")];
-    if (!this.doc) return [v_flex().pt(40).px(16).gap(8).items_center().text_size(13).text_color(t.dim)
-      .child(this.error ? div().whitespace_normal().text_center().child(this.error) : div().child("Loading…"))
-      .when(Boolean(this.error), (el) => el.child(this.button(t, "rd-open", "Open in browser", "plain", () => this.browser())))];
+    if (this.closed) return [div().pt(18).child(empty({ icon: "circle-check", title: "This review is closed.", text: "It was decided elsewhere, or the agent stopped waiting." }))];
+    if (!this.doc) return [div().pt(18).child(this.error ? failure(this.error, { retry: () => this.browser(), retryLabel: "Open in browser" }) : loading("Loading…"))];
     if (this.diff) return [this.diffView(t)];
     return this.parts.map((b, k) => this.block(t, b, k));
   }
@@ -541,13 +517,13 @@ export class Reader {
     return v_flex().id(`rd-card-${i}`).flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
       .when(at >= 0, (el) => el.cursor_pointer().hover((s) => s.border_color(t.input)).on_click((_e, cx) => { this.changes = false; if (!this.split) this.side = null; this.scroll.scroll_to_item(at); cx.notify(); }))
       .child(h_flex().gap(6).items_center()
-        .child(div().text_size(12).font_semibold().text_color(kind[1]).child(kind[0]))
+        .child(div().text_size(TEXT.body).font_semibold().text_color(kind[1]).child(kind[0]))
         .child(div().flex_1())
-        .child(this.iconButton(t, `rd-card-x-${i}`, "close", "Drop this note", (_e, cx) => { this.notes = this.notes.filter((_, j) => j !== i); cx.notify(); })))
-      .when(n.type !== "GLOBAL_COMMENT", (el) => el.child(div().text_size(12.5).text_color(t.dim).child(`“${short(n.originalText, 120)}”`)))
+        .child(iconButton(`rd-card-x-${i}`, "x", "Drop this note", (_e, cx) => { this.notes = this.notes.filter((_, j) => j !== i); cx.notify(); }, { size: "sm" })))
+      .when(n.type !== "GLOBAL_COMMENT", (el) => el.child(div().text_size(TEXT.body).text_color(t.dim).child(`“${short(n.originalText, 120)}”`)))
       .when(Boolean(n.text), (el) => el.child(div().whitespace_normal().child(n.text)))
-      .when(Boolean(n.images?.length), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(t.dim)
-        .child(svg(legacyIcon("agent-history/icons", "image")).size(12)).child(n.images.map((x) => x.name).join(", "))));
+      .when(Boolean(n.images?.length), (el) => el.child(h_flex().gap(5).items_center().text_size(TEXT.body).text_color(t.dim)
+        .child(icon("image", { size: ICON.sm })).child(n.images.map((x) => x.name).join(", "))));
   }
 
   // The person's edit as Plannotator shows it: where, +added / −removed, Diff, and what happens with it.
@@ -555,19 +531,18 @@ export class Reader {
     const e = this.edit, d = memoDiff(e.base, e.text), add = d.filter((x) => x.kind === "add").length, del = d.filter((x) => x.kind === "del").length;
     return v_flex().id("rd-edits").flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
       .child(h_flex().gap(8).items_center()
-        .child(div().text_size(12).font_semibold().text_color(t.accent).child("Edits"))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(e.path ?? "this document"))
-        .child(div().text_size(12).text_color(t.done).child(`+${add}`)).child(div().text_size(12).text_color(t.ansi1 ?? t.blocked).child(`−${del}`))
-        .child(h_flex().id("rd-edits-diff").h(24).px(8).items_center().rounded(6).cursor_pointer().text_size(12).text_color(this.changes === "edit" ? t.foreground : t.muted)
-          .when(this.changes === "edit", (x) => x.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.changes = this.changes === "edit" ? false : "edit"; if (!this.split) this.side = null; cx.notify(); }).child("Diff"))
-        .child(this.iconButton(t, "rd-edits-x", "close", e.path ? "Forget the edit (the file stays as saved)" : "Drop the edit", (_e, cx) => { this.edit = null; if (!e.path) this.apply(e.base, cx); cx.notify(); })))
-      .child(div().text_size(12).text_color(t.dim).child(e.path ? "Saved to disk; sent with feedback as context." : "Sent to the agent as the exact changes to make."));
+        .child(div().text_size(TEXT.body).font_semibold().text_color(t.accent).child("Edits"))
+        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.body).text_color(t.dim).child(e.path ?? "this document"))
+        .child(div().text_size(TEXT.body).text_color(t.done).child(`+${add}`)).child(div().text_size(TEXT.body).text_color(t.ansi1 ?? t.blocked).child(`−${del}`))
+        .child(button("rd-edits-diff", "Diff", (_e, cx) => { this.changes = this.changes === "edit" ? false : "edit"; if (!this.split) this.side = null; cx.notify(); }, { kind: "ghost", size: "sm" })
+          .when(this.changes === "edit", (x) => x.bg(t.selected).text_color(t.foreground)))
+        .child(iconButton("rd-edits-x", "x", e.path ? "Forget the edit (the file stays as saved)" : "Drop the edit", (_e, cx) => { this.edit = null; if (!e.path) this.apply(e.base, cx); cx.notify(); }, { size: "sm" })))
+      .child(div().text_size(TEXT.body).text_color(t.dim).child(e.path ? "Saved to disk; sent with feedback as context." : "Sent to the agent as the exact changes to make."));
   }
 
   notesTab(t) {
     const notes = this.notes;
-    if (!notes.length && !this.edit && !this.attached.length && !(this.questions ?? []).some((q) => this.answered(q))) return v_flex().flex_1().pt(48).px(20).gap(4).items_center().text_size(13).text_color(t.dim)
-      .child(div().text_color(t.muted).child("No annotations yet")).child("Select text to annotate");
+    if (!notes.length && !this.edit && !this.attached.length && !(this.questions ?? []).some((q) => this.answered(q))) return v_flex().flex_1().pt(26).child(empty({ icon: "message-square", title: "No annotations yet", text: "Select text to annotate" }));
     return v_flex().id("rd-cards").flex_1().min_h(0).overflow_y_scroll().py(10).gap(8)
       .when(Boolean(this.edit), (el) => el.child(this.editCard(t)))
       .children(notes.map((n, i) => this.card(t, n, i)))
@@ -575,39 +550,37 @@ export class Reader {
         const a = this.answers[q.key], at = this.parts.findIndex((b) => b.kind === "question" && q.line > b.line && q.line <= b.endLine);
         return v_flex().id(`rd-ans-card-${q.key}`).flex_shrink_0().mx(10).p(10).gap(4).rounded(9).border_1().border_color(t.border).bg(t.surface).font_family(PROSE).text_size(13)
           .cursor_pointer().hover((s) => s.border_color(t.input)).on_click((_e, cx) => { if (!this.split) this.side = null; if (at >= 0) this.scroll.scroll_to_item(at); cx.notify(); })
-          .child(div().text_size(12).font_semibold().text_color(t.accent).child("Answer"))
-          .child(div().text_size(12.5).text_color(t.dim).child(q.prompt))
+          .child(div().text_size(TEXT.body).font_semibold().text_color(t.accent).child("Answer"))
+          .child(div().text_size(TEXT.body).text_color(t.dim).child(q.prompt))
           .child(div().whitespace_normal().child([...(a.selected ?? []), a.text?.trim()].filter(Boolean).join(", ")))
-          .when(Boolean(a.note?.trim()), (el) => el.child(div().text_size(12.5).text_color(t.muted).child(`Note: ${a.note.trim()}`)));
+          .when(Boolean(a.note?.trim()), (el) => el.child(div().text_size(TEXT.body).text_color(t.muted).child(`Note: ${a.note.trim()}`)));
       }))
-      .when(this.attached.length > 0, (el) => el.child(v_flex().mx(10).p(10).gap(6).rounded(9).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
-        .child(div().text_size(12).font_semibold().text_color(t.muted).child("Images"))
+      .when(this.attached.length > 0, (el) => el.child(v_flex().mx(10).p(10).gap(6).rounded(9).border_1().border_color(t.border).bg(t.surface).text_size(TEXT.body)
+        .child(div().text_size(TEXT.body).font_semibold().text_color(t.muted).child("Images"))
         .children(this.attached.map((a, i) => h_flex().id(`rd-att-${i}`).gap(6).items_center()
-          .child(svg(legacyIcon("agent-history/icons", "image")).size(13).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(a.name))
-          .child(this.iconButton(t, `rd-att-x-${i}`, "close", "Remove", (_e, cx) => { this.attached = this.attached.filter((_, j) => j !== i); cx.notify(); }))))));
+          .child(icon("image", { color: t.muted })).child(div().flex_1().min_w(0).truncate().child(a.name))
+          .child(iconButton(`rd-att-x-${i}`, "x", "Remove", (_e, cx) => { this.attached = this.attached.filter((_, j) => j !== i); cx.notify(); }, { size: "sm" }))))));
   }
 
   // Questions and answers; the field at the bottom asks about the whole document.
   aiTab(t, cx) {
     const list = thread(this.item.id);
-    const field = stop(div().id("rd-ai-field").mx(10).mb(10).px(10).py(8).rounded(8).border_1().border_color(this.aiInput ? t.accent : t.input).bg(t.surface).cursor_text()
-      .when(Boolean(this.aiInput), (el) => el.child(Textarea.new(this.aiInput).w_full().text_size(13).text_color(t.foreground)))
-      .when(!this.aiInput, (el) => el.text_size(13).text_color(t.dim).on_click((_e, cx) => { this.askField(); cx.notify(); }).child("Ask about this document…")));
+    const field = stop(div().id("rd-ai-field").mx(10).mb(10).px(10).py(8).rounded(RADIUS.control).border_1().border_color(this.aiInput ? t.accent : t.input).bg(t.surface).cursor_text()
+      .when(Boolean(this.aiInput), (el) => el.child(Textarea.new(this.aiInput).w_full().text_size(TEXT.title).text_color(t.foreground)))
+      .when(!this.aiInput, (el) => el.text_size(TEXT.title).text_color(t.dim).on_click((_e, cx) => { this.askField(); cx.notify(); }).child("Ask about this document…")));
     return v_flex().flex_1().min_h(0)
       .child(list.length ? v_flex().id("rd-thread").flex_1().min_h(0).overflow_y_scroll().py(10).gap(12).children(list.map((q, i) =>
         v_flex().id(`rd-q-${i}`).flex_shrink_0().mx(12).gap(6).font_family(PROSE).text_size(13)
           .when(Boolean(q.scope), (el) => el.child(v_flex().gap(3)
-            .child(div().text_size(10.5).font_semibold().text_color(t.accent).child("SELECTION"))
-            .child(div().pl(8).border_l_2().border_color(t.border).text_size(12).text_color(t.dim).child(short(q.scope.text, 160)))))
+            .child(div().text_size(TEXT.meta).font_semibold().text_color(t.accent).child("SELECTION"))
+            .child(div().pl(8).border_l_2().border_color(t.border).text_size(TEXT.body).text_color(t.dim).child(short(q.scope.text, 160)))))
           .child(div().whitespace_normal().font_medium().child(q.question))
           .child(q.state === "asking" ? div().text_color(t.dim).child("Thinking…")
             : q.error ? div().p(8).rounded(8).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1 ?? t.blocked).child(q.error)
             : TextView.markdown(`rd-ans-${q.id}`, q.answer ?? "").selectable(true))))
-        : v_flex().flex_1().pt(48).px(20).gap(6).items_center().text_size(13).text_color(t.dim)
-          .child(svg(legacyIcon("agent-history/icons", "sparkles")).size(18).text_color(t.muted))
-          .child(div().whitespace_normal().text_center().child("Select text and click Ask AI in its comment, or ask a general question below.")))
+        : v_flex().flex_1().pt(26).child(empty({ icon: "sparkles", title: "No questions yet", text: "Select text and click Ask AI in its comment, or ask a general question below." })))
       .child(v_flex().flex_none().pt(6).gap(6).border_t(1).border_color(t.border)
-        .child(h_flex().px(12).gap(6).items_center().text_size(12).text_color(t.dim).child(svg(legacyIcon("agent-history/icons", "comment")).size(12)).child(this.label ?? "AI"))
+        .child(h_flex().px(12).gap(6).items_center().text_size(TEXT.body).text_color(t.dim).child(icon("message-square", { size: ICON.sm })).child(this.label ?? "AI"))
         .child(field));
   }
 
@@ -626,16 +599,12 @@ export class Reader {
   }
 
   sidePanel(t, cx) {
-    const tab = (id, icon, text, count) => h_flex().id(`rd-tab-${id}`).h(28).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13)
-      .when(this.side === id, (el) => el.bg(t.selected).text_color(t.foreground)).when(this.side !== id, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.side = id; cx.notify(); })
-      .when(Boolean(icon), (el) => el.child(svg(legacyIcon("agent-history/icons", icon)).size(14))).child(text)
-      .when(count > 0, (el) => el.child(div().h(17).px(6).flex().items_center().rounded(9).bg(t.raised).text_size(11).text_color(t.muted).child(String(count))));
+    const notes = this.notes.length + (this.questions ?? []).filter((q) => this.answered(q)).length, asked = thread(this.item.id).length;
     return v_flex().id("rd-side").size_full().min_h(0).bg(t.background)
       .child(h_flex().flex_none().px(10).py(8).gap(4).items_center().border_b(1).border_color(t.border)
-        .child(tab("notes", null, "Annotations", this.notes.length + (this.questions ?? []).filter((q) => this.answered(q)).length)).child(tab("ai", "sparkles", "AI", thread(this.item.id).length))
+        .child(segments("rd-tab", [{ value: "notes", label: "Annotations", count: notes || undefined }, { value: "ai", label: "AI", icon: "sparkles", count: asked || undefined }], this.side, (v, cx) => { this.side = v; cx.notify(); }))
         .child(div().flex_1())
-        .child(this.iconButton(t, "rd-side-x", "close", this.split ? "Hide" : "Back to the document", (_e, cx) => { this.side = null; cx.notify(); })))
+        .child(iconButton("rd-side-x", "x", this.split ? "Hide" : "Back to the document", (_e, cx) => { this.side = null; cx.notify(); })))
       .child(this.side === "ai" ? this.aiTab(t, cx) : this.notesTab(t));
   }
 
@@ -643,9 +612,9 @@ export class Reader {
 
   outline(t) {
     return v_flex().id("rd-outline").w(220).flex_none().h_full().overflow_y_scroll().py(12).px(8).gap(1).border_r(1).border_color(t.border)
-      .child(div().px(8).pb(6).text_size(11).font_medium().text_color(t.dim).child("OUTLINE"))
+      .child(div().px(8).pb(6).text_size(TEXT.meta).font_medium().text_color(t.dim).child("OUTLINE"))
       .children(this.parts.map((b, k) => [b, k]).filter(([b]) => b.kind === "heading").map(([b, k]) =>
-        stop(div().id(`rd-ol-${k}`).pl(8 + (b.level - 1) * 10).pr(6).py(4).rounded(6).truncate().cursor_pointer().font_family(PROSE).text_size(13)
+        stop(div().id(`rd-ol-${k}`).pl(8 + (b.level - 1) * 10).pr(6).py(4).rounded(RADIUS.control).truncate().cursor_pointer().font_family(PROSE).text_size(TEXT.title)
           .text_color(b.level === 1 ? t.foreground : t.muted).hover((x) => x.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { this.changes = false; this.scroll.scroll_to_item(k); cx.notify(); }).child(b.heading))));
   }
@@ -654,46 +623,41 @@ export class Reader {
   viewButtons(t) {
     const v = this.view;
     if (this.editing) return h_flex().flex_none().gap(6)
-      .child(h_flex().id("rd-edit-cancel").h(30).px(10).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.finishEdit(false, cx)).child("Cancel"))
-      .child(h_flex().id("rd-edit-done").h(30).px(12).items_center().rounded(7).cursor_pointer().bg(t.accent).text_color(t.accent_foreground).text_size(13).font_medium()
-        .hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.finishEdit(true, cx)).child(this.filePath ? "Save" : "Done"));
+      .child(button("rd-edit-cancel", "Cancel", (_e, cx) => this.finishEdit(false, cx), { kind: "ghost" }))
+      .child(button("rd-edit-done", this.filePath ? "Save" : "Done", (_e, cx) => this.finishEdit(true, cx), { kind: "primary" }));
     return h_flex().flex_none().gap(2).pr(6).mr(2).border_r(1).border_color(t.border)
-      .when(this.wide, (el) => el.child(this.iconButton(t, "rd-v-wide", "wide", v.wide ? "Narrow the text" : "Wide: the text fills the window", () => this.setView("wide"), { active: v.wide })))
-      .child(this.iconButton(t, "rd-v-focus", "focus", v.focus ? "Leave Focus" : "Focus: only the text", () => this.setView("focus"), { active: v.focus }))
-      .child(this.iconButton(t, "rd-v-edit", "edit", this.filePath ? "Edit the file (saved to disk)" : "Edit the document (sent as an edit)", (_e, cx) => { this.changes = false; this.startEdit(); cx.notify(); }, { active: Boolean(this.edit) }))
-      .when(this.previous != null, (el) => el.child(this.iconButton(t, "rd-changes-toggle", "changes", "Changes since the last version", (_e, cx) => { this.changes = this.changes === "version" ? false : "version"; cx.notify(); }, { active: this.changes === "version" })));
+      .when(this.wide, (el) => el.child(iconButton("rd-v-wide", "move-horizontal", v.wide ? "Narrow the text" : "Wide: the text fills the window", () => this.setView("wide"), { on: v.wide })))
+      .child(iconButton("rd-v-focus", "focus", v.focus ? "Leave Focus" : "Focus: only the text", () => this.setView("focus"), { on: v.focus }))
+      .child(iconButton("rd-v-edit", "pencil", this.filePath ? "Edit the file (saved to disk)" : "Edit the document (sent as an edit)", (_e, cx) => { this.changes = false; this.startEdit(); cx.notify(); }, { on: Boolean(this.edit) }))
+      .when(this.previous != null, (el) => el.child(iconButton("rd-changes-toggle", "git-compare", "Changes since the last version", (_e, cx) => { this.changes = this.changes === "version" ? false : "version"; cx.notify(); }, { on: this.changes === "version" })));
   }
 
   sideButtons(t) {
     const n = this.notes.length, toggle = (id) => (_e, cx) => { this.side = this.side === id ? null : id; cx.notify(); };
     return h_flex().flex_none().gap(2)
-      .child(h_flex().relative().child(this.iconButton(t, "rd-show-notes", "comment", "Annotations", toggle("notes"), { active: this.side === "notes" }))
-        .when(n > 0, (el) => el.child(div().absolute().top(-3).right(-3).h(15).min_w(15).px(4).flex().items_center().justify_center().rounded(8)
-          .bg(t.accent).text_size(10).text_color(t.accent_foreground).child(String(n)))))
-      .child(this.iconButton(t, "rd-show-ai", "sparkles", "AI", toggle("ai"), { active: this.side === "ai" }));
+      .child(h_flex().relative().child(iconButton("rd-show-notes", "message-square", "Annotations", toggle("notes"), { on: this.side === "notes" }))
+        .when(n > 0, (el) => el.child(div().absolute().top(-5).right(-5).child(count(n)))))
+      .child(iconButton("rd-show-ai", "sparkles", "AI", toggle("ai"), { on: this.side === "ai" }));
   }
 
   head(t, ready) {
     const it = this.item;
     return v_flex().id("rd-head").flex_none().border_b(1).border_color(t.border).on_mouse_down("left", (e) => { this.pointer = e.position; })
       .child(h_flex().px(8).py(8).gap(6).items_center()
-        .when(Boolean(this.onBack) && !this.wide && !this.pane, (el) => el.child(this.iconButton(t, "rd-back", "back", "Back to the Inbox", (_e, cx) => this.onBack(cx))))
+        .when(Boolean(this.onBack) && !this.wide && !this.pane, (el) => el.child(iconButton("rd-back", "arrow-left", "Back to the Inbox", (_e, cx) => this.onBack(cx))))
         .child(div().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))
-        .child(this.chip(t, it.tag))
+        .child(tag(it.tag, { mono: true }))
         .child(div().flex_1())
         .when(ready, (el) => el.child(this.viewButtons(t)))
         .when(this.wide && ready, (el) => el
           // Only the window goes: the review keeps waiting (in its pane, or in Needs you).
-          .when(Boolean(this.onBack), (x) => x.child(this.iconButton(t, "rd-hide", "minimize", "Hide the window: the review keeps waiting", (_e, cx) => this.onBack(cx))))
-          .child(h_flex().id("rd-close").h(30).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
-            .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer")
-            .on_click((_e, cx) => this.close(cx)).child(svg(legacyIcon("agent-history/icons", "close")).size(14)).child("Close"))
+          .when(Boolean(this.onBack), (x) => x.child(iconButton("rd-hide", "minimize-2", "Hide the window: the review keeps waiting", (_e, cx) => this.onBack(cx))))
+          .child(button("rd-close", "Close", (_e, cx) => this.close(cx), { kind: "ghost", icon: "x", tip: this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer" }))
           .child(this.decision(t)))
         .when(ready && !this.view.focus, (el) => el.child(this.sideButtons(t)))
-        .when(!this.wide && ready, (el) => el.child(this.iconButton(t, "rd-expand", "expand", "Open in a window", () => this.expand())))
-        .child(this.iconButton(t, "rd-browser", "browser", "Open in the browser", () => this.browser())))
-      .when(Boolean(it.sub) && !this.wide, (el) => el.child(div().px(16).pb(6).mt(-4).truncate().font_family(mono()).text_size(11.5).text_color(t.dim).child(it.sub)))
+        .when(!this.wide && ready, (el) => el.child(iconButton("rd-expand", "maximize-2", "Open in a window", () => this.expand())))
+        .child(iconButton("rd-browser", "external-link", "Open in the browser", () => this.browser())))
+      .when(Boolean(it.sub) && !this.wide, (el) => el.child(div().px(16).pb(6).mt(-4).truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(it.sub)))
       .when(ready && !this.changes && !this.editing && !this.view.focus && !(this.side && !this.split), (el) => el.child(this.toolbar(t)));
   }
 
@@ -701,12 +665,10 @@ export class Reader {
   footer(t) {
     const n = this.notes.length;
     return v_flex().flex_none().px(12).py(10).gap(6).border_t(1).border_color(t.border)
-      .when(Boolean(this.error), (el) => el.child(div().whitespace_normal().text_size(12).text_color(t.blocked).child(this.error)))
+      .when(Boolean(this.error), (el) => el.child(div().whitespace_normal().text_size(TEXT.body).text_color(t.blocked).child(this.error)))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(n ? `${n} note${n > 1 ? "s" : ""}` : ""))
-        .child(h_flex().id("rd-close").h(30).px(10).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer")
-          .on_click((_e, cx) => this.close(cx)).child(this.busy === "close" ? "Closing…" : "Close"))
+        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.body).text_color(t.dim).child(n ? `${n} note${n > 1 ? "s" : ""}` : ""))
+        .child(button("rd-close", this.busy === "close" ? "Closing…" : "Close", (_e, cx) => this.close(cx), { kind: "ghost", tip: this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer" }))
         .child(this.decision(t)));
   }
 
@@ -725,7 +687,7 @@ export class Reader {
         .when(ready && Boolean(this.side) && !this.view.focus, (el) => el.child(div().w(320).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx)))))
       .when(ready, (el) => el.child(this.footer(t)));
     return measure(v_flex().id("reader").size_full().min_h(0).bg(t.background).text_color(t.foreground)).child(this.head(t, ready))
-      .when(Boolean(this.error) && ready, (el) => el.child(div().px(16).py(6).whitespace_normal().text_size(12).text_color(t.blocked).border_b(1).border_color(t.border).child(this.error)))
+      .when(Boolean(this.error) && ready, (el) => el.child(div().px(16).py(6).whitespace_normal().text_size(TEXT.body).text_color(t.blocked).border_b(1).border_color(t.border).child(this.error)))
       .child(h_flex().flex_1().min_h(0)
         .when(ready && !this.view.focus && this.parts.some((b) => b.kind === "heading"), (el) => el.child(this.outline(t)))
         .child(page)

@@ -2,24 +2,21 @@ import { View, div } from "gpui-kit";
 import { props, theme, checking, shared, closeOverlay, run, focused, panes } from "herdr";
 import { reviewPane } from "./lib/panels/panels.js";
 import { HistoryPanel } from "./history.js";
-import { Handoff, Rename, owners } from "./dialogs.js";
 import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS } from "./inbox.js";
 import { Reader } from "./reader.js";
 import { pictureView } from "./images.js";
 import { withKit } from "./lib/ui/popover.js";
+import { TEXT } from "./lib/ui/tokens.js";
 
 // The Agents panel: past and running agent sessions (Claude Code, Codex, OpenCode, Cursor) and the Inbox of what waits
 // for you. Props: none, the panel · { watch: true } the headless Inbox keeper (inbox.js) ·
-// { view: "rename" | "handoff", owner } its dialogs; those reach the panel through owners ·
 // { view: "reader", id } a Plannotator review in a pane of its agent's tab or a window (reader.js) · { view: "picture", path, width, height } a picture at full size.
-// Its menus and popovers (History, the reader's notes) are the kit's.
+// Its menus, popovers and dialogs (History, Rename, Hand off, the reader's notes) are the kit's.
 export default withKit("agent-history", class AgentHistory extends View {
   init(_props, cx) {
-    const p = props() ?? {}, owner = owners.get(p.owner);
+    const p = props() ?? {};
     if ((p.watch || !p.view) && !checking()) listen(cx);
     if (p.watch) this.watch = new InboxWatch(cx);
-    else if (p.view === "handoff") this.dialog = owner && new Handoff(cx, owner, p.session);
-    else if (p.view === "rename") this.dialog = owner && new Rename(cx, owner, p.session);
     else if (p.view === "picture") this.picture = p;
     else if (p.view === "reader") {
       // In a window (⤢) or as a pane in its agent's tab (openReview); the pane closes itself once the review is done.
@@ -59,9 +56,8 @@ export default withKit("agent-history", class AgentHistory extends View {
     // Floated as a window (panels.js floatPane): presses stay in the reader, only the bar above drags the window.
     if (this.reader) return p.floating ? div().id("rd-float").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(this.reader.render(t, cx)) : this.reader.render(t, cx);
     if (this.picture) return pictureView(t, this.picture, this.size, () => closeOverlay(props()?.overlay), (size, cx) => { this.size = size; cx.notify(); });
-    if (this.gone) return div().id("rd-gone").size_full().p(20).bg(t.background).text_color(t.dim).text_size(12.5).cursor_pointer()
+    if (this.gone) return div().id("rd-gone").size_full().p(20).bg(t.background).text_color(t.dim).text_size(TEXT.body).cursor_pointer()
       .on_click(() => this.gone()).child("This review is closed. Click to close.");
-    if (this.dialog) return this.dialog.render(t, cx);
     return div();
   }
 });

@@ -1,33 +1,25 @@
-import { div, svg, image } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import { settings, agents, run, notify, window, checking, nextCommand, exec, home } from "herdr";
 import { NAMES, agentFor, archive, canFork, goTo, keyOf, loadDetail, loadSessions, openLog, paneOf, readable, remove, resume, resumeArgv, searchAll, toTrash } from "./sessions.js";
 import { shellLine } from "./lib/config/workbench-config.js";
-import { openDialog, owners } from "./dialogs.js";
+import { handoff, renameSession } from "./dialogs.js";
 import { openMenu, contextMenu } from "./lib/ui/menu.js";
-import { anchor } from "./lib/ui/popover.js";
 import { locate } from "./lib/worktrees/worktrees-entry.js";
 import { gitSource, panelShown, takeFocus } from "./lib/panels/panels.js";
 import { inboxWatched, showInbox } from "./inbox.js";
-import { legacyIcon } from "./lib/ui/legacy-icons.js";
+import { ICON, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { icon, programIcon } from "./lib/ui/icons.js";
+import { button, count, empty, failure, field, iconButton, loading, segments, tag } from "./lib/ui/controls.js";
 
 const ROW = 120, HEAD = 34, DAY = 86400000, NARROW = 430, TURNS = 3;
-const TEXT = "Geist"; // sessions are prose: the app's own proportional font, whatever the rest uses
-const glyph = (name) => legacyIcon("workspace-chrome", name), own = (name) => legacyIcon("agent-history/icons", name);
+const PROSE = "Geist"; // sessions are prose: the app's own proportional font, whatever the rest uses
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function ago(at) {
   const m = Math.floor((Date.now() - at) / 60000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : m < 43200 ? `${Math.floor(m / 1440)}d` : `${Math.floor(m / 43200)}mo`;
-}
-
-export function button(t, id, label, onClick, { solid = false, ghost = false, disabled = false, tip = null, icon = null } = {}) {
-  return h_flex().id(id).h(27).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .when(solid && !disabled, (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background).font_medium()).when((!solid || disabled) && !ghost, (el) => el.bg(t.raised))
-    .when(!solid || disabled, (el) => el.text_color(disabled ? t.dim : ghost ? t.muted : t.foreground)).when(Boolean(tip), (el) => el.tooltip(tip))
-    .when(!disabled, (el) => el.cursor_pointer().hover((s) => solid ? s.opacity(0.9) : s.bg(t.hover)).on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); }))
-    .when(Boolean(icon), (el) => el.child(svg(icon).size(13).flex_none())).child(label);
 }
 
 export class HistoryPanel {
@@ -55,7 +47,6 @@ export class HistoryPanel {
     this.filter.on("focus", () => { this.typing = true; });
     this.filter.on("blur", () => { this.typing = false; });
     if (checking()) return;
-    owners.set(this.id, this);
     for (const key of Object.keys(NAMES)) cx.spawn(async (cx) => { this.icons[key] = await agentFor(key).catch(() => null); cx.notify(); });
     this.load(cx);
     cx.spawn(async (cx) => {
@@ -75,9 +66,7 @@ export class HistoryPanel {
     });
   }
 
-  close() {
-    owners.delete(this.id);
-  }
+  close() {}
 
   // Menus and dialogs close with what they start: it runs as the panel's own task.
   act(fn) { this.todo.push(fn); }
@@ -199,8 +188,8 @@ export class HistoryPanel {
       here ? { label: "Go to its tab", icon: "terminal", run: () => goTo(s) } : { label: "Resume", icon: "play", disabled: live, hint: live ? "running elsewhere" : "", run: (cx) => this.resume(s, {}, cx) },
       { label: "Resume in a new tab", icon: "plus", disabled: live, run: (cx) => this.resume(s, { newTab: true }, cx) },
       { label: "Fork as a new session", icon: "git-branch", disabled: !canFork(s), run: (cx) => this.resume(s, { fork: true, newTab: true }, cx) },
-      { label: "Hand off to another agent…", icon: "bot", disabled: !readable(s), run: () => openDialog(this, "handoff", s) },
-      { label: "Rename…", icon: "square-pen", separated: true, run: () => openDialog(this, "rename", s) },
+      { label: "Hand off to another agent…", icon: "bot", disabled: !readable(s), run: () => handoff(this, s) },
+      { label: "Rename…", icon: "square-pen", separated: true, run: () => renameSession(this, s) },
       { label: "Copy resume command", icon: "copy", run: (cx) => cx.spawn(async (cx) => cx.write_to_clipboard(await this.command(s))) },
       { label: "Copy session ID", icon: "copy", run: copy(s.id) },
       ...(s.log ? [{ label: "Open log", icon: "file-text", run: () => openLog(s.log) }, { label: "Reveal log in Finder", icon: "folder-open", run: () => exec("open", ["-R", s.log]) }] : []),
@@ -219,7 +208,7 @@ export class HistoryPanel {
       ...[["project", "Group by project"], ["date", "Group by date"]].map(([by, label]) => ({ label, checked: this.by === by, run: (cx) => { this.by = by; localStorage.setItem("by", by); cx.notify(); } })),
       { label: "Fold all", icon: "chevron-right", run: (cx) => { for (const key of this.groups ?? []) this.folded.add(key); this.keepFolded(); cx.notify(); } },
       { label: "Unfold all", icon: "chevron-down", run: (cx) => { this.folded.clear(); this.keepFolded(); cx.notify(); } },
-      ...[[null, "All"], ...Object.entries(NAMES).filter(([k]) => found.has(k))].map(([key, label], i) => ({ label, separated: i === 0, checked: this.agent === key, hint: String((this.list ?? []).filter((s) => !key || s.agent === key).length), run: (cx) => { this.agent = key; cx.notify(); } })),
+      ...[[null, "All"], ...Object.entries(NAMES).filter(([k]) => found.has(k))].map(([key, label], i) => ({ label, lead: key ? programIcon(this.icons[key]) : undefined, separated: i === 0, checked: this.agent === key, hint: String((this.list ?? []).filter((s) => !key || s.agent === key).length), run: (cx) => { this.agent = key; cx.notify(); } })),
       { label: "Archive older than 30 days", icon: "archive", separated: true, disabled: !old.length || this.archived, hint: old.length ? String(old.length) : "", confirm: `Archive ${plural(old.length, "session")}?`,
         run: (cx) => this.change(async (cx) => {
           let skipped = 0;
@@ -235,11 +224,6 @@ export class HistoryPanel {
   stretch() {
     const y = this.scroll.offset().y, seen = this.scroll.viewport_size().height || 900;
     return [Math.floor((y - 400) / 200) * 200, Math.ceil((y + seen + 400) / 200) * 200];
-  }
-
-  mark(t, key, size = 13) {
-    const a = this.icons[key];
-    return a?.icon ? (a.tint ? svg(a.icon).size(size).flex_none().text_color(t.foreground) : image(a.icon).size(size).flex_none()) : div().size(size).flex_none();
   }
 
   meta(s) {
@@ -263,10 +247,10 @@ export class HistoryPanel {
     const open = !r.folded;
     return h_flex().id(`ah-${r.key}`).h(HEAD).w_full().px(12).gap(7).items_center().bg(t.surface).border_b(1).border_color(t.border).cursor_pointer().hover((x) => x.bg(t.hover)).tooltip(r.tip)
       .on_click((_e, cx) => { if (open) this.folded.add(r.key); else this.folded.delete(r.key); this.keepFolded(); cx.notify(); })
-      .child(svg(glyph(open ? "chevron-down" : "chevron-right")).size(13).flex_none().text_color(t.dim))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().child(r.label))
-      .when(r.open > 0, (el) => el.child(h_flex().gap(4).flex_none().items_center().text_size(11).text_color(t.dim).child(div().size(6).rounded(3).bg(t.ansi2)).child(String(r.open))))
-      .child(div().h(18).min_w(22).px(6).flex_none().flex().items_center().justify_center().rounded(9).bg(`${t.foreground}12`).text_size(10.5).text_color(t.muted).child(String(r.n)));
+      .child(icon(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim }))
+      .child(div().flex_1().min_w(0).truncate().text_size(TEXT.title).font_medium().child(r.label))
+      .when(r.open > 0, (el) => el.child(h_flex().gap(4).flex_none().items_center().text_size(TEXT.meta).text_color(t.dim).child(div().size(6).rounded(3).bg(t.ansi2)).child(String(r.open))))
+      .child(count(r.n));
   }
 
   keepFolded() { localStorage.setItem("folded", JSON.stringify([...this.folded])); }
@@ -279,58 +263,53 @@ export class HistoryPanel {
 
   row(t, s) {
     const key = keyOf(s), open = this.open === key, hover = this.hover === key, status = agents().find((a) => a.address === s.live?.terminal)?.status ?? (s.live ? (s.live.status === "busy" ? "working" : "idle") : null);
-    const small = (id, icon, tip, act) => div().id(`${id}-${key}`).size(22).flex_none().flex().items_center().justify_center().rounded(5).text_color(t.muted).tooltip(tip).cursor_pointer().hover((x) => x.bg(t.raised).text_color(t.foreground))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(svg(icon).size(13));
+    const small = (id, name, tip, act, popover) => iconButton(`${id}-${key}`, name, tip, (_e, cx) => act(cx), { size: "sm", popover });
     return v_flex().id(`as-${key}`).w_full().border_b(1).border_color(t.border).when(open, (el) => el.bg(t.surface))
       .on_hover((h, cx) => { this.hover = h ? key : this.hover === key ? null : this.hover; cx.notify(); })
       .child(v_flex().id(`as-h-${key}`).when(!open, (el) => el.h(ROW - 1).hover((x) => x.bg(t.surface))).px(14).py(10).gap(4).cursor_pointer()
         .on_click((_e, cx) => { this.handle.focus(); this.toggle(s, cx); }).on_mouse_down("right", (e, cx) => { cx.stop_propagation(); contextMenu(`as-ctx-${key}`, e, this.menuItems(s), { width: 270 }); })
         .child(h_flex().h(22).gap(6).items_center()
           .when(Boolean(status), (el) => el.child(div().id(`as-dot-${key}`).size(7).flex_none().rounded(4).bg(status === "idle" ? t.ansi2 : t[status] ?? t.ansi2).tooltip(`${status === "idle" ? "Open" : status[0].toUpperCase() + status.slice(1)}${paneOf(s) ? "" : " · in another app"}`)))
-          .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(s.title))
-          .when((hover || open) && !s.live, (el) => el.child(small("as-r", own("play"), "Resume", (cx) => this.resume(s, {}, cx))))
-          .when((hover || open) && readable(s), (el) => el.child(small("as-f", own("to-agent"), "Hand off to another agent", () => openDialog(this, "handoff", s))))
-          .child(svg(glyph(open ? "chevron-down" : "chevron-right")).size(13).flex_none().text_color(t.dim))
-          .child(anchor(small("as-m", "assets/icons/ellipsis.svg", "More", () => openMenu(`as-m-${key}`, this.menuItems(s), { width: 270 })), `as-m-${key}`)))
-        .when(!open, (el) => el.child(h_flex().h(34).items_start().text_size(12).text_color(t.muted)
+          .child(div().flex_1().min_w(0).truncate().text_size(TEXT.title).font_medium().child(s.title))
+          .when((hover || open) && !s.live, (el) => el.child(small("as-r", "play", "Resume", (cx) => this.resume(s, {}, cx))))
+          .when((hover || open) && readable(s), (el) => el.child(small("as-f", "bot-message-square", "Hand off to another agent", () => handoff(this, s))))
+          .child(icon(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim }))
+          .child(small("as-m", "ellipsis", "More", () => openMenu(`as-m-${key}`, this.menuItems(s), { width: 270 }), `as-m-${key}`)))
+        .when(!open, (el) => el.child(h_flex().h(34).items_start().text_size(TEXT.body).text_color(t.muted)
           .child(this.clamp(s.text ? `${s.who === "you" ? "You" : "Agent"}: ${tidy(s.text)}` : "No messages", 2, 34))))
-        .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim).child(this.mark(t, s.agent)).child(div().flex_1().min_w(0).truncate().child(this.meta(s))))
-        .when(!open, (el) => el.child(h_flex().h(20).items_center().child(h_flex().h(18).max_w("100%").px(6).gap(5).items_center().rounded(5).bg(`${t.foreground}0f`).text_size(10.5).text_color(t.muted)
-          .child(svg(s.branch ? glyph("git-branch") : own("folder-open")).size(10).flex_none().text_color(t.dim)).child(div().min_w(0).truncate().child(this.place(s).name || "no folder"))))))
+        .child(h_flex().gap(6).items_center().text_size(TEXT.meta).text_color(t.dim).child(programIcon(this.icons[s.agent], ICON.sm)).child(div().flex_1().min_w(0).truncate().child(this.meta(s))))
+        .when(!open, (el) => el.child(h_flex().h(20).items_center().child(tag(this.place(s).name || "no folder", { icon: s.branch ? "git-branch" : "folder-open" }).flex_shrink().max_w("100%").overflow_hidden()))))
       .when(open, (el) => el.child(this.card(t, s)));
   }
 
   card(t, s) {
     const d = this.details.get(keyOf(s)), live = Boolean(s.live), here = Boolean(paneOf(s)), place = this.place(s);
-    const section = (icon, label) => h_flex().pt(8).gap(7).items_center().text_size(10.5).font_medium().text_color(t.dim).child(svg(own(icon)).size(12)).child(label);
-    const box = (id) => v_flex().id(id).px(11).py(9).gap(5).rounded(8).bg(`${t.foreground}08`).border_1().border_color(`${t.foreground}0d`);
-    const small = (id, icon, label, tip, act) => h_flex().id(id).gap(4).items_center().cursor_pointer().text_color(t.dim).tooltip(tip).hover((x) => x.text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); act(cx); })
-      .child(svg(own(icon)).size(12)).when(Boolean(label), (el) => el.child(label));
+    const section = (name, label) => h_flex().pt(8).gap(7).items_center().text_size(TEXT.meta).font_medium().text_color(t.dim).child(icon(name, { size: ICON.sm })).child(label);
+    const box = (id) => v_flex().id(id).px(11).py(9).gap(5).rounded(8).bg(tint(t.foreground, 0.03)).border_1().border_color(tint(t.foreground, 0.05));
     const says = (id, who, text, lines, aside = null) => box(id)
-      .child(h_flex().items_center().text_size(10).font_medium().text_color(t.dim).child(div().flex_1().child(who)).when(Boolean(aside), (el) => el.child(aside)))
-      .child(this.clamp(tidy(text), lines, 78).text_size(12).text_color(t.muted));
-    const chip = (text) => div().px(6).h(18).flex().items_center().flex_none().rounded(5).bg(`${t.foreground}0f`).text_size(10.5).text_color(t.muted).child(text);
-    const data = d?.data, body = !d ? [div().p(6).text_color(t.dim).child("Loading…")] : d.error ? [div().p(6).whitespace_normal().text_color(t.ansi1).child(d.error)] : [
-      ...(data.first ? [section("prompt", "FIRST PROMPT"), says("ac-first", "YOU", data.first, 8, small("ac-copy", "copy", "Copy", "Copy the whole prompt", (cx) => cx.write_to_clipboard(data.first)))] : []),
-      ...(data.turns.length ? [section("turns", "LATEST TURNS"), ...data.turns.slice(-TURNS).map(([who, text], i) => says(`ac-t-${i}`, who === "you" ? "YOU" : "AGENT", text, 4))] : []),
+      .child(h_flex().items_center().text_size(TEXT.meta).font_medium().text_color(t.dim).child(div().flex_1().child(who)).when(Boolean(aside), (el) => el.child(aside)))
+      .child(this.clamp(tidy(text), lines, 78).text_size(TEXT.body).text_color(t.muted));
+    const data = d?.data, body = !d ? [loading("Loading…")] : d.error ? [failure(d.error)] : [
+      ...(data.first ? [section("square-terminal", "FIRST PROMPT"), says("ac-first", "YOU", data.first, 8, button("ac-copy", "Copy", (_e, cx) => cx.write_to_clipboard(data.first), { kind: "ghost", size: "sm", icon: "copy", tip: "Copy the whole prompt" }))] : []),
+      ...(data.turns.length ? [section("messages-square", "LATEST TURNS"), ...data.turns.slice(-TURNS).map(([who, text], i) => says(`ac-t-${i}`, who === "you" ? "YOU" : "AGENT", text, 4))] : []),
       ...(data.subagents.length ? [section("bot", `SUBAGENTS (${data.subagents.length})`), ...data.subagents.slice(0, 12).map((x, i) => box(`ac-s-${i}`)
-        .child(h_flex().gap(7).items_center().text_size(12).child(x.done ? svg(own("done")).size(12).flex_none().text_color(t.ansi2) : div().size(8).mx(2).flex_none().rounded(4).border_2().border_color(t.ansi3))
-          .child(div().flex_1().min_w(0).truncate().child(x.title)).when(Boolean(x.log), (el) => el.child(small(`ac-sl-${i}`, "log", null, "Open its log", () => openLog(x.log)))))
-        .child(h_flex().gap(7).items_center().child(chip(x.kind)).when(x.msgs != null, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${x.msgs} msgs`)))))] : []),
-      ...(data.subagents.length > 12 ? [div().px(2).text_size(11).text_color(t.dim).child(`and ${data.subagents.length - 12} more`)] : []),
-      ...(!data.first && !data.turns.length ? [div().p(6).whitespace_normal().text_color(t.dim).child(!readable(s) ? `${NAMES[s.agent]} keeps its messages in a format of its own, so only Resume works here.` : "No messages to show")] : []),
+        .child(h_flex().gap(7).items_center().text_size(TEXT.body).child(x.done ? icon("circle-check", { size: ICON.sm, color: t.ansi2 }) : div().size(8).mx(2).flex_none().rounded(4).border_2().border_color(t.ansi3))
+          .child(div().flex_1().min_w(0).truncate().child(x.title)).when(Boolean(x.log), (el) => el.child(iconButton(`ac-sl-${i}`, "scroll-text", "Open its log", () => openLog(x.log), { size: "sm" }))))
+        .child(h_flex().gap(7).items_center().child(tag(x.kind)).when(x.msgs != null, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`${x.msgs} msgs`)))))] : []),
+      ...(data.subagents.length > 12 ? [div().px(2).text_size(TEXT.meta).text_color(t.dim).child(`and ${data.subagents.length - 12} more`)] : []),
+      ...(!data.first && !data.turns.length ? [empty({ icon: "messages-square", title: "No messages to show", text: !readable(s) ? `${NAMES[s.agent]} keeps its messages in a format of its own, so only Resume works here.` : undefined })] : []),
     ];
     const path = s.cwd.startsWith(home()) ? `~${s.cwd.slice(home().length)}` : s.cwd;
     return v_flex().id(`ac-${keyOf(s)}`).mx(12).mb(14).px(11).pt(10).pb(12).gap(7).rounded(10).border_1().border_color(t.border)
       .child(h_flex().flex_wrap().gap(6)
-        .child(here ? button(t, "ac-go", "Go to its tab", () => goTo(s), { solid: true, icon: glyph("terminal") }) : button(t, "ac-resume", live ? "Running elsewhere" : "Resume", (_e, cx) => this.resume(s, {}, cx), { solid: true, disabled: live, icon: own("play"), tip: live ? "Open in another app: fork it to go on here" : "In its own worktree" }))
-        .when(!live, (el) => el.child(button(t, "ac-tab", "New tab", (_e, cx) => this.resume(s, { newTab: true }, cx), { icon: glyph("plus") })))
-        .when(canFork(s), (el) => el.child(button(t, "ac-fork", "Fork", (_e, cx) => this.resume(s, { fork: true, newTab: true }, cx), { icon: glyph("git-branch"), tip: "A copy with the same history" })))
-        .when(readable(s), (el) => el.child(button(t, "ac-hand", "Hand off", () => openDialog(this, "handoff", s), { icon: own("to-agent"), tip: "Another agent goes on from here" })))
-        .when(Boolean(s.log), (el) => el.child(button(t, "ac-log", "View log", () => openLog(s.log), { ghost: true, icon: own("log") }))))
+        .child(here ? button("ac-go", "Go to its tab", () => goTo(s), { kind: "primary", icon: "terminal" }) : button("ac-resume", live ? "Running elsewhere" : "Resume", (_e, cx) => this.resume(s, {}, cx), { kind: "primary", disabled: live, icon: "play", tip: live ? "Open in another app: fork it to go on here" : "In its own worktree" }))
+        .when(!live, (el) => el.child(button("ac-tab", "New tab", (_e, cx) => this.resume(s, { newTab: true }, cx), { icon: "plus" })))
+        .when(canFork(s), (el) => el.child(button("ac-fork", "Fork", (_e, cx) => this.resume(s, { fork: true, newTab: true }, cx), { icon: "git-branch", tip: "A copy with the same history" })))
+        .when(readable(s), (el) => el.child(button("ac-hand", "Hand off", () => handoff(this, s), { icon: "bot-message-square", tip: "Another agent goes on from here" })))
+        .when(Boolean(s.log), (el) => el.child(button("ac-log", "View log", () => openLog(s.log), { kind: "ghost", icon: "scroll-text" }))))
       .children(body)
-      .when(Boolean(s.cwd), (el) => el.child(section("folder-open", "WORKTREE")).child(h_flex().px(2).gap(7).items_center().text_size(12).when(place.here, (x) => x.child(chip("current"))).child(div().min_w(0).truncate().text_color(t.muted).child(place.name)))
-        .child(div().px(2).truncate().font_family(this.mono).text_size(11).text_color(t.dim).child(path)));
+      .when(Boolean(s.cwd), (el) => el.child(section("folder-open", "WORKTREE")).child(h_flex().px(2).gap(7).items_center().text_size(TEXT.body).when(place.here, (x) => x.child(tag("current"))).child(div().min_w(0).truncate().text_color(t.muted).child(place.name)))
+        .child(div().px(2).truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(path)));
   }
 
   key(e, cx) {
@@ -351,9 +330,6 @@ export class HistoryPanel {
     const rows = this.sessions(), c = this.counts ?? { active: 0, archived: 0 }, [from, to] = this.stretch();
     this.drawn = `${from}|${to}`;
     this.drawnFor = this.folder();
-    this.mono = settings().font ?? "JetBrains Mono";
-    const icon = (id, name, tip, act) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).tooltip(tip)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => act(cx)).child(svg(name).size(14));
     const drawn = [];
     this.at = new Map();
     let top = 0, gap = 0;
@@ -369,8 +345,11 @@ export class HistoryPanel {
       top += h;
     }
     flush();
-    const note = this.list === null ? (this.error ? "" : "Reading the sessions…") : rows.length ? "" : this.matches ? `No session says “${this.matches.text}”` : this.filter.value().trim() ? "Nothing here. ↵ looks inside the sessions" : this.archived ? "The archive is empty" : `No sessions in this ${this.scope}`;
-    return v_flex().id("agent-history").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).font_family(TEXT).text_size(12.5).track_focus(this.handle)
+    const note = this.list === null ? (this.error ? null : loading("Reading the sessions…")) : rows.length ? null
+      : this.matches ? empty({ icon: "search", title: `No session says “${this.matches.text}”` })
+      : this.filter.value().trim() ? empty({ icon: "search", title: "Nothing here. ↵ looks inside the sessions" })
+      : this.archived ? empty({ icon: "archive", title: "The archive is empty" }) : empty({ icon: "messages-square", title: `No sessions in this ${this.scope}` });
+    return v_flex().id("agent-history").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).font_family(PROSE).text_size(TEXT.body).track_focus(this.handle)
       .on_size_change((size, cx) => {
         const width = size.width / (settings().zoom ?? 1), changed = Math.abs(width - (this.width ?? 0)) > 8;
         this.width = width;
@@ -379,21 +358,18 @@ export class HistoryPanel {
      .on_key_down((e, cx) => this.key(e, cx))
       .child(v_flex().flex_none().px(12).pt(8).pb(10).gap(9).border_b(1).border_color(t.border)
         .child(h_flex().gap(4).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(this.list ? `${(this.listed ?? []).length} of ${this.list.length} sessions` : ""))
-          .child(h_flex().id("ah-arch").h(26).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(12).text_color(this.archived ? t.accent : t.muted).hover((x) => x.bg(t.hover)).tooltip(this.archived ? "Back to the others" : "Show the archive")
-            .on_click((_e, cx) => { this.archived = !this.archived; this.shownFor = null; cx.notify(); }).child(svg(glyph("archive")).size(13)).child(this.archived ? "Archive" : String(c.archived)))
-          .child(anchor(icon("ah-filter", own("filter"), this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu()), "ah-filter").when(Boolean(this.agent), (el) => el.text_color(t.accent)))
-          .child(icon("ah-refresh", "assets/icons/refresh-cw.svg", "Look again", (cx) => this.load(cx))))
-        .child(h_flex().p(2).gap(2).rounded(8).bg(`${t.foreground}08`).children([["worktree", "Worktree"], ["project", "Project"], ["all", "All"]].map(([v, label]) =>
-          div().id(`ah-scope-${v}`).flex_1().h(26).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(12).when(this.scope === v, (el) => el.bg(t.selected).text_color(t.foreground).font_medium()).when(this.scope !== v, (el) => el.text_color(t.muted).hover((x) => x.text_color(t.foreground)))
-            .on_click((_e, cx) => { this.scope = v; this.shownFor = null; cx.notify(); }).child(label))))
-        .child(h_flex().h(30).px(9).gap(7).items_center().rounded(7).bg(`${t.foreground}08`).child(svg(glyph("search")).size(13).flex_none().text_color(t.dim))
-          .child(Input.new(this.filter).flex_1().min_w(0).text_size(12.5).text_color(t.foreground))
-          .when(Boolean(this.searching || this.matches), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(this.searching ? "Looking…" : "in whole sessions")))))
-      .when(Boolean(this.error || this.progress), (el) => el.child(h_flex().flex_none().px(14).py(7).gap(8).items_center().bg(`${this.error ? t.ansi1 : t.accent}17`)
-        .child(div().flex_1().min_w(0).whitespace_normal().child(this.error ?? this.progress)).when(Boolean(this.error), (x) => x.child(icon("ah-err", glyph("x"), "Dismiss", (cx) => { this.error = null; cx.notify(); })))))
+          .child(div().flex_1().min_w(0).truncate().text_size(TEXT.body).text_color(t.dim).child(this.list ? `${(this.listed ?? []).length} of ${this.list.length} sessions` : ""))
+          .child(button("ah-arch", this.archived ? "Archive" : String(c.archived), (_e, cx) => { this.archived = !this.archived; this.shownFor = null; cx.notify(); },
+            { kind: "ghost", size: "sm", icon: "archive", tip: this.archived ? "Back to the others" : "Show the archive" }).when(this.archived, (el) => el.text_color(t.accent)))
+          .child(iconButton("ah-filter", "filter", this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu(), { popover: "ah-filter", tone: this.agent ? t.accent : undefined }))
+          .child(iconButton("ah-refresh", "refresh-cw", "Look again", (_e, cx) => this.load(cx))))
+        .child(segments("ah-scope", [{ value: "worktree", label: "Worktree" }, { value: "project", label: "Project" }, { value: "all", label: "All" }], this.scope, (v, cx) => { this.scope = v; this.shownFor = null; cx.notify(); }))
+        .child(field("ah-search", Input.new(this.filter).w_full().text_color(t.foreground), { icon: "search" })
+          .when(Boolean(this.searching || this.matches), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(this.searching ? "Looking…" : "in whole sessions")))))
+      .when(Boolean(this.error || this.progress), (el) => el.child(h_flex().flex_none().px(14).py(7).gap(8).items_center().bg(tint(this.error ? t.blocked : t.accent, 0.09))
+        .child(div().flex_1().min_w(0).whitespace_normal().child(this.error ?? this.progress)).when(Boolean(this.error), (x) => x.child(iconButton("ah-err", "x", "Dismiss", (_e, cx) => { this.error = null; cx.notify(); }, { size: "sm" })))))
       .child(div().flex_1().min_h(0).relative().child(v_flex().id("ah-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(30).children(drawn)
-        .when(Boolean(note), (el) => el.child(div().p(16).text_color(t.dim).child(note)))).child(Scrollbar.vertical("ah-list").absolute().inset_0()));
+        .when(Boolean(note), (el) => el.child(note))).child(Scrollbar.vertical("ah-list").absolute().inset_0()));
   }
 }
 

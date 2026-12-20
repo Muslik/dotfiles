@@ -5,7 +5,9 @@ import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
-import { programIcon, segments, mono } from "./lib/ui/widgets.js";
+import { TEXT, mono } from "./lib/ui/tokens.js";
+import { programIcon } from "./lib/ui/icons.js";
+import { empty, pill, segments, tag } from "./lib/ui/controls.js";
 import { openReview, openSide, waiting } from "./lib/panels/panels.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { HistoryPanel } from "./history.js";
@@ -233,13 +235,10 @@ export class InboxPanel {
   mark(t, it) {
     if (it.kind === "review") {
       const text = it.tag === "diff" || it.tag === "html" ? `${it.tag} ↗` : it.tag;
-      if (it.tag === "diff") return div().id(`ib-web-${it.id}`).h(17).px(5).flex().items_center().rounded(4).border_1().border_color(t.border).font_family(mono()).text_size(10.5).text_color(t.muted)
-        .cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); browse(it); }).child(text);
-      return div().h(17).px(5).flex().items_center().rounded(4).border_1().border_color(t.border).font_family(mono()).text_size(10.5).text_color(t.muted).child(text);
+      if (it.tag === "diff") return div().id(`ib-web-${it.id}`).cursor_pointer().tooltip("Open in the browser").on_click((_e, cx) => { cx.stop_propagation(); browse(it); }).child(tag(text, { mono: true }));
+      return tag(text, { mono: true });
     }
-    const blocked = it.kind === "blocked";
-    return div().h(17).px(6).flex().items_center().rounded(4).text_size(10.5).font_medium()
-      .bg(blocked ? t.blocked : `${t.done}2e`).text_color(blocked ? t.background : t.done).child(blocked ? "Needs you" : "Done");
+    return it.kind === "blocked" ? pill("Needs you", "blocked") : pill("Done", "done");
   }
 
   row(t, it) {
@@ -247,12 +246,12 @@ export class InboxPanel {
     return h_flex().id(`ib-${it.id}`).flex_shrink_0().mx(6).px(10).py(7).gap(10).items_start().rounded(7).cursor_pointer()
       .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => { this.open(it); cx.notify(); })
-      .child(div().pt(2).flex_none().child(programIcon(programOf(it.terminal), 14, t)))
+      .child(div().pt(2).flex_none().child(programIcon(programOf(it.terminal))))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().truncate().text_size(13).font_medium().child(it.title))
-        .child(div().truncate().font_family(mono()).text_size(11).text_color(t.dim).child(it.sub)))
+        .child(div().truncate().text_size(TEXT.title).font_medium().child(it.title))
+        .child(div().truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(it.sub)))
       .child(v_flex().flex_none().items_end().gap(4).child(this.mark(t, it))
-        .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(age(it.since))));
+        .child(div().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(age(it.since))));
   }
 
   render(t, cx, items) {
@@ -260,9 +259,7 @@ export class InboxPanel {
     this.decided.refresh(cx, items.filter((i) => i.kind === "review").map((i) => i.id).join(","));
     return div().size_full().relative().child(v_flex().id("ib-list").absolute().inset_0().overflow_y_scroll().py(6).gap(2)
       .when(items.length > 0, (el) => el.children(items.map((it) => this.row(t, it))))
-      .when(!items.length, (el) => el.child(v_flex().flex_shrink_0().pt(40).pb(20).px(16).gap(4).items_center().text_size(12.5).text_color(t.dim)
-        .child(div().text_color(t.muted).child("Nothing is waiting."))
-        .child(div().whitespace_normal().text_center().child("Plannotator reviews and agents that need you show up here."))))
+      .when(!items.length, (el) => el.child(div().flex_shrink_0().pt(18).child(empty({ icon: "inbox", title: "Nothing is waiting.", text: "Plannotator reviews and agents that need you show up here." }))))
       .children(this.decided.section(t)));
   }
 }
@@ -272,8 +269,8 @@ export function agentsPanel(t, cx, history, inbox) {
   const items = shared(ITEMS) ?? [], n = waiting(items).length, part = shared(SEGMENT) === "inbox" ? "inbox" : "sessions";
   return v_flex().id("agents-panel").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground)
     .child(v_flex().flex_none().px(12).pt(9).pb(8).gap(8).border_b(1).border_color(t.border)
-      .child(h_flex().gap(8).items_baseline().child(div().text_size(13).font_semibold().child("Agents"))
-        .when(n > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${n} waiting`))))
-      .child(h_flex().child(segments(t, "ag-part", [["sessions", "Sessions"], ["inbox", n ? `Inbox ${n}` : "Inbox"]], part, (v) => setShared(SEGMENT, v)))))
+      .child(h_flex().gap(8).items_baseline().child(div().text_size(TEXT.title).font_semibold().child("Agents"))
+        .when(n > 0, (el) => el.child(div().text_size(TEXT.body).text_color(t.dim).child(`${n} waiting`))))
+      .child(h_flex().child(segments("ag-part", [{ value: "sessions", label: "Sessions" }, { value: "inbox", label: "Inbox", count: n || undefined }], part, (v) => setShared(SEGMENT, v)))))
     .child(v_flex().flex_1().min_h(0).child(part === "inbox" ? inbox.render(t, cx, items) : history.render(t, cx)));
 }
