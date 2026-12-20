@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, settings, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
 import { Scanner, address, url } from "./scan.js";
-import { toggleOverlay, overlayClosed } from "./lib/ui/toggle.js";
+import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
 
 const KEY = "ports.data";
 const WIDTH = 440;
@@ -48,9 +48,8 @@ function rootsOf(scanner) {
   return Object.fromEntries(scanner.roots);
 }
 
-export default class Ports extends View {
+export default withKit("ports", class Ports extends View {
   init(_props, cx) {
-    this.popup = props()?.view === "popup" || Boolean(props()?.overlay);
     this.scanner = new Scanner();
     this.data = shared(KEY) ?? null;
     this.hover = null;
@@ -59,13 +58,9 @@ export default class Ports extends View {
     this.showExternal = localStorage.getItem("ports.external") === "1";
     if (checking()) return;
     this.refresh(cx);
-    cx.timer.every(this.popup ? 2000 : 4000, (cx) => {
-      if (this.popup || window()?.visible !== false || (this.ticks = (this.ticks ?? 0) + 1) % 5 === 0) this.refresh(cx);
+    cx.timer.every(4000, (cx) => {
+      if (window()?.visible !== false || (this.ticks = (this.ticks ?? 0) + 1) % 5 === 0) this.refresh(cx);
     });
-  }
-
-  async close() {
-    if (this.popup) overlayClosed("ports");
   }
 
   refresh(cx) {
@@ -77,7 +72,7 @@ export default class Ports extends View {
         const ports = await this.scanner.scan([...dirs.values()].flatMap((s) => [...s]));
         this.data = { ports, roots: rootsOf(this.scanner) };
         const sig = ports.map((p) => `${p.key}@${p.root}`).join(",");
-        if (!this.popup && sig !== this.sig) {
+        if (sig !== this.sig) {
           this.sig = sig;
           setShared(KEY, this.data);
         }
@@ -93,18 +88,18 @@ export default class Ports extends View {
   render() {
     const t = theme();
     const view = this.data ? group(this.data.ports, this.data.roots) : null;
-    return this.popup ? this.list(t, view) : this.button(t, view);
+    return this.button(t, view);
   }
 
   button(t, view) {
     const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
     const other = view?.external.length ?? 0;
     return h_flex().id("ports-root").size_full().items_center().pl(2).bg(t.background).border_t(1).border_color(t.border)
-      .child(h_flex().id("ports-button").h(20).px(6).gap(5).items_center().rounded(5).cursor_pointer()
+      .child(anchor(h_flex().id("ports-button").h(20).px(6).gap(5).items_center().rounded(5).cursor_pointer()
         .text_size(11.5).text_color(inSpaces ? t.muted : t.dim)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip(view ? `Ports: ${inSpaces} in spaces · ${other} other` : "Ports")
-        .on_mouse_down("left", (e, cx) => { this.anchor = e.bounds ?? null; cx.stop_propagation(); })
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()), "ports")
         .on_click((_e, cx) => { cx.stop_propagation(); this.open(view); })
         .child(svg(icon("plug")).size(13))
         .child(div().font_family(settings().font ?? "JetBrains Mono").child(String(inSpaces))));
@@ -113,15 +108,13 @@ export default class Ports extends View {
   open(view) {
     const rows = view ? view.groups.reduce((n, g) => n + 38 + g.ports.length * 46, 0) + 40 + (this.showExternal ? view.external.length * 46 : 0) : 200;
     const height = Math.max(180, Math.min(600, 52 + rows + 12));
-    const a = this.anchor;
-    const at = a ? { x: Math.max(8, a.x + a.width - WIDTH + 6), y: Math.max(8, a.y + a.height / 2 - 13 - height - 4) } : "pointer";
-    toggleOverlay("ports", { mod: "ports", kind: "popup", width: WIDTH, height, at, props: { view: "popup", height } });
+    togglePopover("ports", () => this.list(theme(), this.data ? group(this.data.ports, this.data.roots) : null), { width: WIDTH, height, placement: "above-end" });
   }
 
   list(t, view) {
     const mono = settings().font ?? "JetBrains Mono";
     const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
-    return v_flex().id("ports-popup").w_full().when(Boolean(props()?.height), (el) => el.h(props().height)).when(!props()?.height, (el) => el.size_full()).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("ports-popup").size_full().bg(t.popover).text_color(t.foreground).text_size(12.5)
       .child(h_flex().h(44).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().size(24).flex().items_center().justify_center().rounded(6).bg(t.raised).text_color(t.accent).child(svg(icon("plug")).size(13)))
         .child(div().font_semibold().text_size(13).child("Ports"))
@@ -230,4 +223,4 @@ export default class Ports extends View {
     });
     cx.notify();
   }
-}
+});

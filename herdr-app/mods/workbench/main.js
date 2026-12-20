@@ -3,7 +3,8 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, shared, window } from "herdr";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./lib/ui/space-icons.js";
 import { ui, icon } from "./lib/ui/ui.js";
-import { toggleOverlay, overlayClosed } from "./lib/ui/toggle.js";
+import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
+import { button } from "./lib/ui/controls.js";
 import { readJson, updateJson, methodsOf, defaultMethodId, normalized, METHOD_FIELDS, EFFORTS, PERMISSIONS, REVIEWERS, agentPrefs, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
 
 import { panelList } from "./lib/panels/panels.js";
@@ -36,10 +37,23 @@ const line = (argv) => shellLine(argv);
 
 // Workbench settings: how worktrees are made, and the agents people start. Herdr's own Settings
 // can't host these (a mod adds only layout switches there), so they live in this window.
-export default class Workbench extends View {
+let settingsDialog = null;
+let settingsClosedAt = 0;
+
+function toggleSettings() {
+  if (settingsDialog) {
+    closeOverlay(settingsDialog);
+    settingsDialog = null;
+    return;
+  }
+  if (Date.now() - settingsClosedAt < 400) return;
+  settingsDialog = openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} });
+}
+
+export default withKit("workbench", class Workbench extends View {
   init(_props, cx) {
-    if (props()?.view === "space-icon") return this.initIcon(cx);
-    if (props()?.usage || props()?.view === "usage") return this.initUsage(cx);
+    if (props()?.view === "space-icon") return this.initIcon();
+    if (props()?.usage) return this.initUsage(cx);
     if (props()?.watch) return this.initWatch(cx);
     if (props()?.gear) return (this.gear = true);
     this.section = props()?.section ?? "worktrees";
@@ -69,8 +83,10 @@ export default class Workbench extends View {
   }
 
   async close() {
-    if (this.usageMode === "detail") overlayClosed("usage");
-    else if (props()?.overlay && !this.iconSpace) overlayClosed("settings");
+    if (settingsDialog && props()?.overlay === settingsDialog) {
+      settingsDialog = null;
+      settingsClosedAt = Date.now();
+    }
     if (this.keys?.recording) await clearRecording();
   }
 
@@ -87,8 +103,8 @@ export default class Workbench extends View {
     this.k = ui(t, settings().font ?? "JetBrains Mono");
     if (this.watching) return div();
     if (this.gear) return this.gearButton(t);
-    if (this.iconSpace) return this.iconView(t);
-    if (this.usageMode) return this.usageMode === "bar" ? this.usageBar(t) : this.usageDetail(t);
+    if (this.iconState) return this.iconView(t);
+    if (this.usageMode) return this.usageBar(t);
     return h_flex().id("workbench").size_full().track_focus(this.handle).bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_key_down((e, cx) => {
         if (this.keys?.onKey(e, this.panels.value(), cx)) return cx.stop_propagation();
@@ -243,60 +259,26 @@ export default class Workbench extends View {
     const rows = spaces().map((sp, n) => h_flex().px(12).py(8).gap(10).items_center().when(n > 0, (el) => el.border_t(1).border_color(t.border))
       .child(spaceTile(t, spaceIcon(sp.id), 22) ?? div().size(22).rounded(6).border_1().border_color(t.input))
       .child(div().flex_1().min_w(0).truncate().child(sp.name))
-      .child(this.k.button(`wb-sp-${sp.id}`, "Icon & colors…", () => openIconEditor(sp.id), { kind: "ghost" })));
+      .child(button(`wb-sp-${sp.id}`, "Icon & colors…", () => this.openIconEditor(sp.id), { kind: "ghost", popover: `space-icon-${sp.id}` })));
     return v_flex().gap(14)
       .child(this.heading("Spaces", "An icon (or your emoji) on a colored tile for each space, shown in the sidebar."))
       .child(v_flex().rounded(10).border_1().border_color(t.border).bg(t.chrome ?? t.background).children(rows));
   }
 
-  // ---- the icon editor (a popup of its own: props { view: "space-icon", space })
+  // ---- the icon editor (a popover from the space's button; Herdr's own callers open it with props { view: "space-icon", space })
 
-  initIcon(cx) {
-    this.iconSpace = props().space;
-    this.handle = cx.focus_handle();
-    this.mark = { icon: "code", fg: "background", bg: "ansi4", ...(spaceIcon(this.iconSpace) ?? {}) };
-    this.iconTab = this.mark.emoji ? "emoji" : "icon";
-    this.emoji = InputState.new({ value: this.mark.emoji ?? "", placeholder: "Paste an emoji" });
-    this.hex = { fg: InputState.new({ placeholder: "#hex" }), bg: InputState.new({ placeholder: "#hex" }) };
-    for (const [which, state] of Object.entries(this.hex)) state.on("change", (_e, cx) => {
-      const v = state.value().trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(v)) { this.mark[which] = v; cx.notify(); }
+  openIconEditor(spaceId) {
+    togglePopover(`space-icon-${spaceId}`, ({ close, state }) => iconEditorView(theme(), ui(theme(), settings().font ?? "JetBrains Mono"), state, close), {
+      width: 380, height: 420, placement: "below-end", setup: () => iconEditorState(spaceId),
     });
-    this.emoji.on("change", (_e, cx) => cx.notify());
-    if (!checking()) this.handle.focus();
+  }
+
+  initIcon() {
+    this.iconState = iconEditorState(props().space);
   }
 
   iconView(t) {
-    const k = this.k, sp = spaces().find((x) => x.id === this.iconSpace);
-    const mark = { ...this.mark, ...(this.iconTab === "emoji" ? { emoji: this.emoji.value().trim(), icon: null } : { emoji: null }) };
-    const swatches = (which) => h_flex().gap(6).items_center().flex_wrap()
-      .children(COLORS.map((c) => div().id(`ic-${which}-${c}`).size(20).rounded(5).cursor_pointer().bg(color(t, c)).border_2()
-        .border_color(this.mark[which] === c ? t.foreground : t.border).on_click((_e, cx) => { this.mark[which] = c; cx.notify(); })))
-      .child(div().id(`ic-hex-${which}`).w(84).h(24).px(6).flex().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised).cursor_text()
-        .text_size(11.5).child(Input.new(this.hex[which]).w_full().text_color(t.foreground)));
-    return v_flex().id("space-icon").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props()?.overlay); } })
-      .child(h_flex().gap(10).items_center().child(spaceTile(t, mark, 34) ?? div().size(34).rounded(9).border_1().border_color(t.input))
-        .child(v_flex().child(div().font_semibold().child(sp?.name ?? "Space")).child(k.text("meta", "Icon & colors", 11.5))))
-      .child(h_flex().gap(16).border_b(1).border_color(t.border).children([["icon", "Icon"], ["emoji", "Emoji"]].map(([v, label]) =>
-        div().id(`ic-tab-${v}`).pb(6).cursor_pointer().border_b_2().border_color(this.iconTab === v ? t.foreground : t.popover)
-          .text_color(this.iconTab === v ? t.foreground : t.muted).on_click((_e, cx) => { this.iconTab = v; cx.notify(); }).child(label))))
-      .when(this.iconTab === "icon", (el) => el.child(h_flex().flex_wrap().gap(6).children(SPACE_ICONS.map((name) =>
-        div().id(`ic-${name}`).size(30).rounded(7).flex().items_center().justify_center().cursor_pointer()
-          .when(this.mark.icon === name, (x) => x.bg(t.selected).border_1().border_color(t.muted)).when(this.mark.icon !== name, (x) => x.hover((s) => s.bg(t.hover)))
-          .on_click((_e, cx) => { this.mark.icon = name; cx.notify(); }).child(svg(iconPath(name)).size(16).text_color(t.foreground)))))
-        .child(v_flex().gap(6).child(k.text("meta", "Icon color", 11.5)).child(swatches("fg"))))
-      .when(this.iconTab === "emoji", (el) => el.child(div().id("ic-emoji").h(32).px(10).flex().items_center().rounded(7).border_1().border_color(t.input).bg(t.raised)
-        .cursor_text().child(Input.new(this.emoji).w_full().text_color(t.foreground))))
-      .child(v_flex().gap(6).child(k.text("meta", "Tile color", 11.5)).child(swatches("bg")))
-      .child(div().flex_1())
-      .child(h_flex().gap(8).justify_end()
-        .child(k.button("ic-reset", "Reset", () => { setSpaceIcon(this.iconSpace, null); closeOverlay(props()?.overlay); }, { kind: "ghost" }))
-        .child(k.button("ic-save", "Save", () => {
-          if (this.iconTab === "emoji" && !mark.emoji) return;
-          setSpaceIcon(this.iconSpace, { fg: this.mark.fg, bg: this.mark.bg, ...(mark.emoji ? { emoji: mark.emoji } : { icon: this.mark.icon }) });
-          closeOverlay(props()?.overlay);
-        }, { kind: "solid", name: "check" })));
+    return iconEditorView(t, this.k, this.iconState, () => closeOverlay(props()?.overlay));
   }
 
   // ---- after a Herdr update: rebuild the clones of its mods (sync.py), or say what didn't apply
@@ -318,14 +300,19 @@ export default class Workbench extends View {
   // ---- usage: the bar under the work area (props { usage: true }) and its detail popover
 
   initUsage(cx) {
-    this.usageMode = props()?.usage ? "bar" : "detail";
+    this.usageMode = "bar";
     // The bar's last reading, so the popover shows it at once and only refreshes it (usage.py asks the CLIs: a second).
     const kept = shared("workbench.usage");
     this.usage = kept?.usage ?? null;
     this.usagePrefs = kept?.prefs ?? {};
     this.usageRead = Boolean(kept);
     if (checking()) return;
-    const load = (cx) => cx.spawn(async (cx) => {
+    this.loadUsage(cx);
+    cx.timer.every(120_000, (cx) => { if (window()?.visible !== false) this.loadUsage(cx); });
+  }
+
+  loadUsage(cx) {
+    cx.spawn(async (cx) => {
       const [r, b] = await Promise.all([
         exec("python3", [`${appHome()}/mods/workbench/usage.py`]).catch(() => null),
         readJson("workbench.json"),
@@ -336,8 +323,6 @@ export default class Workbench extends View {
       if (this.usage) setShared("workbench.usage", { usage: this.usage, prefs: this.usagePrefs });
       cx.notify();
     });
-    load(cx);
-    cx.timer.every(120_000, (cx) => { if (window()?.visible !== false) load(cx); });
   }
 
   shownUsage() {
@@ -353,13 +338,11 @@ export default class Workbench extends View {
     const shown = this.shownUsage();
     return h_flex().id("usage-bar").size_full().px(12).items_center().bg(t.background).text_size(11.5).text_color(t.muted)
       .border_t(1).border_color(t.border)
-      .when(shown.length > 0, (el) => el.child(h_flex().id("usage-open").h(20).px(4).mx(-4).gap(10).items_center().rounded(5).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_mouse_down("left", (e) => { this.usageAnchor = e.bounds ?? null; })
-        .on_click(() => {
-          const height = 90 + shown.length * 64, a = this.usageAnchor;
-          const at = a ? { x: Math.max(8, a.x - 4), y: Math.max(8, a.y + a.height / 2 - 13 - height - 4) } : "pointer";
-          toggleOverlay("usage", { mod: "workbench", kind: "popup", width: 400, height, at, props: { view: "usage", height } });
+      .when(shown.length > 0, (el) => el.child(anchor(h_flex().id("usage-open").h(20).px(4).mx(-4).gap(10).items_center().rounded(5).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)), "usage")
+        .on_click((_e, cx) => {
+          this.loadUsage(cx);
+          togglePopover("usage", ({ close }) => this.usageDetail(this.t, close), { width: 400, height: 90 + shown.length * 64, placement: "above-start" });
         })
         .children(shown.map(([key, , iconFile]) => {
           const ws = this.usage[key].windows.map(windowState);
@@ -374,16 +357,16 @@ export default class Workbench extends View {
     return h_flex().id("workbench-gear").size_full().items_center().justify_center().bg(t.background).border_t(1).border_color(t.border)
       .child(div().id("workbench-open").size(20).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Workbench settings")
-        .on_click(() => toggleOverlay("settings", { mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} }))
+        .on_click(() => toggleSettings())
         .child(svg("mods/workspace-chrome/settings.svg").size(13)));
   }
 
-  usageDetail(t) {
+  usageDetail(t, close) {
     const shown = this.shownUsage(), k = this.k;
     const ago = (at) => (at ? left(Date.now() - at * 1000) : "?");
-    return v_flex().id("usage-detail").w_full().when(Boolean(props()?.height), (el) => el.h(props().height)).when(!props()?.height, (el) => el.size_full()).p(12).gap(10).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("usage-detail").size_full().p(12).gap(10).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .child(h_flex().items_center().child(div().flex_1().font_semibold().child("Usage"))
-        .child(k.iconButton("ud-settings", "gear", "Usage settings", () => { closeOverlay(props()?.overlay); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "usage" } }); })))
+        .child(k.iconButton("ud-settings", "gear", "Usage settings", () => { close(); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "usage" } }); })))
       .children(shown.length ? shown.map(([key, name, iconFile]) => {
         const u = this.usage[key], ws = u.windows.map(windowState);
         return v_flex().gap(6).p(8).rounded(8).bg(t.raised)
@@ -446,8 +429,53 @@ export default class Workbench extends View {
       cx.notify();
     });
   }
+});
+
+function iconEditorState(spaceId) {
+  const mark = { icon: "code", fg: "background", bg: "ansi4", ...(spaceIcon(spaceId) ?? {}) };
+  const st = {
+    space: spaceId,
+    mark,
+    tab: mark.emoji ? "emoji" : "icon",
+    emoji: InputState.new({ value: mark.emoji ?? "", placeholder: "Paste an emoji" }),
+    hex: { fg: InputState.new({ placeholder: "#hex" }), bg: InputState.new({ placeholder: "#hex" }) },
+  };
+  for (const [which, state] of Object.entries(st.hex)) state.on("change", (_e, cx) => {
+    const v = state.value().trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(v)) { mark[which] = v; cx.notify(); }
+  });
+  st.emoji.on("change", (_e, cx) => cx.notify());
+  return st;
 }
 
-export function openIconEditor(spaceId) {
-  openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
+function iconEditorView(t, k, st, close) {
+  const sp = spaces().find((x) => x.id === st.space);
+  const mark = { ...st.mark, ...(st.tab === "emoji" ? { emoji: st.emoji.value().trim(), icon: null } : { emoji: null }) };
+  const swatches = (which) => h_flex().gap(6).items_center().flex_wrap()
+    .children(COLORS.map((c) => div().id(`ic-${which}-${c}`).size(20).rounded(5).cursor_pointer().bg(color(t, c)).border_2()
+      .border_color(st.mark[which] === c ? t.foreground : t.border).on_click((_e, cx) => { st.mark[which] = c; cx.notify(); })))
+    .child(div().id(`ic-hex-${which}`).w(84).h(24).px(6).flex().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised).cursor_text()
+      .text_size(11.5).child(Input.new(st.hex[which]).w_full().text_color(t.foreground)));
+  return v_flex().id("space-icon").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    .child(h_flex().gap(10).items_center().child(spaceTile(t, mark, 34) ?? div().size(34).rounded(9).border_1().border_color(t.input))
+      .child(v_flex().child(div().font_semibold().child(sp?.name ?? "Space")).child(k.text("meta", "Icon & colors", 11.5))))
+    .child(h_flex().gap(16).border_b(1).border_color(t.border).children([["icon", "Icon"], ["emoji", "Emoji"]].map(([v, label]) =>
+      div().id(`ic-tab-${v}`).pb(6).cursor_pointer().border_b_2().border_color(st.tab === v ? t.foreground : t.popover)
+        .text_color(st.tab === v ? t.foreground : t.muted).on_click((_e, cx) => { st.tab = v; cx.notify(); }).child(label))))
+    .when(st.tab === "icon", (el) => el.child(h_flex().flex_wrap().gap(6).children(SPACE_ICONS.map((name) =>
+      div().id(`ic-${name}`).size(30).rounded(7).flex().items_center().justify_center().cursor_pointer()
+        .when(st.mark.icon === name, (x) => x.bg(t.selected).border_1().border_color(t.muted)).when(st.mark.icon !== name, (x) => x.hover((s) => s.bg(t.hover)))
+        .on_click((_e, cx) => { st.mark.icon = name; cx.notify(); }).child(svg(iconPath(name)).size(16).text_color(t.foreground)))))
+      .child(v_flex().gap(6).child(k.text("meta", "Icon color", 11.5)).child(swatches("fg"))))
+    .when(st.tab === "emoji", (el) => el.child(div().id("ic-emoji").h(32).px(10).flex().items_center().rounded(7).border_1().border_color(t.input).bg(t.raised)
+      .cursor_text().child(Input.new(st.emoji).w_full().text_color(t.foreground))))
+    .child(v_flex().gap(6).child(k.text("meta", "Tile color", 11.5)).child(swatches("bg")))
+    .child(div().flex_1())
+    .child(h_flex().gap(8).justify_end()
+      .child(k.button("ic-reset", "Reset", () => { setSpaceIcon(st.space, null); close(); }, { kind: "ghost" }))
+      .child(k.button("ic-save", "Save", () => {
+        if (st.tab === "emoji" && !mark.emoji) return;
+        setSpaceIcon(st.space, { fg: st.mark.fg, bg: st.mark.bg, ...(mark.emoji ? { emoji: mark.emoji } : { icon: st.mark.icon }) });
+        close();
+      }, { kind: "solid", name: "check" })));
 }

@@ -2,7 +2,10 @@
 // file dates and a search over every file. As a pane (props.file) it is a read-only viewer of one file.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, openOverlay, closeOverlay, shared, setShared, checking, home } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, shared, setShared, checking, home } from "herdr";
+import { withKit } from "./lib/ui/popover.js";
+import { openMenu } from "./lib/ui/menu.js";
+import { iconButton } from "./lib/ui/controls.js";
 
 const icon = (name) => `mods/repo-files/icons/${name}.svg`;
 const OPTIONS = "repo-files.options";
@@ -154,9 +157,8 @@ async function gitScan(cwd, on) {
   return repo;
 }
 
-export default class Files extends View {
+export default withKit("repo-files", class Files extends View {
   init(p, cx) {
-    if (p?.view === "menu") return;
     if (p?.file) return this.openFile(p.file, p.on ?? null, cx);
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set();
@@ -568,24 +570,16 @@ export default class Files extends View {
         .when(Boolean(this.query), el => el.child(this.iconButton(t, "files-clear", "x", "Clear", (_e, cx) => {
           this.input.set_value(""); this.query = ""; cx.notify();
         }, 18))))
-      .child(this.iconButton(t, "files-more", "more", "View options", () => {
-        openOverlay({ mod: "repo-files", kind: "popup", width: 230, height: 112, at: "pointer", props: { view: "menu" } });
-      }));
+      .child(iconButton("files-more", "ellipsis", "View options", () => this.viewOptions(), { popover: "files-options" }));
   }
 
-  renderMenu(t) {
-    const o = options(), overlay = props()?.overlay;
-    const item = (id, name, label, checked, act, separated) => v_flex()
-      .when(separated, el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-      .child(h_flex().id(id).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
-        .hover(s => s.bg(t.hover)).on_click(() => { act(); closeOverlay(overlay); })
-        .child(svg(icon(name)).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(label))
-        .when(checked, el => el.child(svg(icon("check")).size(13).flex_none().text_color(t.muted))));
-    return v_flex().id("files-menu").w_full().p(5).bg(t.popover).text_size(12.8)
-      .child(item("fm-hidden", "eye", "Show hidden files", o.hidden, () => setOption({ hidden: !o.hidden })))
-      .child(item("fm-changed", "diff", "Changed files only", o.changed, () => setOption({ changed: !o.changed })))
-      .child(item("fm-collapse", "collapse", "Collapse all", false, () => setOption({ collapseAt: Date.now() }), true));
+  viewOptions() {
+    const o = options();
+    openMenu("files-options", [
+      { label: "Show hidden files", icon: "eye", checked: o.hidden, onSelect: () => setOption({ hidden: !o.hidden }) },
+      { label: "Changed files only", icon: "file-diff", checked: o.changed, onSelect: () => setOption({ changed: !o.changed }) },
+      { label: "Collapse all", icon: "chevrons-down-up", separated: true, onSelect: () => setOption({ collapseAt: Date.now() }) },
+    ], { placement: "below-end" });
   }
 
   renderPane(t) {
@@ -603,7 +597,6 @@ export default class Files extends View {
 
   render(cx) {
     const t = theme();
-    if (props()?.view === "menu") return this.renderMenu(t);
     if (this.pane) return this.renderPane(t);
     if (!checking()) {
       if (this.key() !== this.context?.key) this.refresh(cx);
@@ -645,4 +638,4 @@ export default class Files extends View {
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
-}
+});

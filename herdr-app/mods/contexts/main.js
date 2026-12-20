@@ -388,7 +388,6 @@ class Contexts {
 export default class ContextsMod extends View {
   init(_props, cx) {
     this.sortMenu = props()?.sortMenu === true;
-    this.sectionMenu = props()?.sectionMenu ?? null;
     if ("sectionEdit" in (props() ?? {})) {
       this.sectionEdit = props().sectionEdit;
       const label = this.sectionEdit ? shared("contexts.config")?.contexts?.[this.sectionEdit]?.label ?? "" : "";
@@ -413,24 +412,6 @@ export default class ContextsMod extends View {
 
   render(cx) {
     const t = theme();
-    if (this.sectionMenu) {
-      const cfg = shared("contexts.config") ?? { order: [], contexts: {} };
-      const id = this.sectionMenu, i = cfg.order.indexOf(id), close = () => closeOverlay(props()?.overlay);
-      const edit = (value) => { close(); openOverlay({ mod: "contexts", kind: "dialog", width: 360, height: 150, props: { sectionEdit: value } }); };
-      const items = [
-        ["Rename…", "square-pen", () => edit(id), true],
-        ["Add section…", "plus", () => edit(null), true],
-        ["Move up", "chevron-left", () => { close(); this.ask({ op: "shift", context: id, by: -1 }); }, i > 0],
-        ["Move down", "chevron-right", () => { close(); this.ask({ op: "shift", context: id, by: 1 }); }, i >= 0 && i < cfg.order.length - 1],
-        ["Delete", "x", () => { close(); this.ask({ op: "delete", context: id }); }, cfg.order.length > 1],
-      ];
-      return v_flex().id("ctx-menu").w_full().p(5).bg(t.popover).text_size(12.8).children(items.map(([label, icon, act, on], n) =>
-        h_flex().id(`ctx-mi-${n}`).h(31).px(8).gap(9).items_center().rounded(7)
-          .text_color(on ? (label === "Delete" ? t.ansi1 : t.foreground) : t.dim)
-          .when(on, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click(() => act()))
-          .child(svg(`mods/workspace-chrome/${icon}.svg`).size(14).flex_none().text_color(t.muted))
-          .child(div().flex_1().child(label === "Delete" && !on ? "Delete (the last section stays)" : label))));
-    }
     if (this.nameInput) {
       return v_flex().id("ctx-edit").size_full().p(16).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).track_focus(this.handle)
         .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props()?.overlay); } })
