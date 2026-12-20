@@ -36,6 +36,19 @@ export default [
     },
   },
   {
+    files: ["mods/**/*.js", "lib/**/*.js"],
+    ignores: ["lib/ui/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.name='openOverlay'] Property[key.name='kind'][value.value='popup']",
+          message: "Popups go through the kit (lib/ui/popover.js, menu.js): one behaviour — they hang from their control and a second press closes them.",
+        },
+      ],
+    },
+  },
+  {
     files: ["mods/**/*.js"],
     rules: {
       "no-restricted-imports": [

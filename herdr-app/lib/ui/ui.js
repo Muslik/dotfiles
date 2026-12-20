@@ -1,6 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { openOverlay, closeOverlay, setShared, shared, props, run } from "herdr";
+import { h_flex } from "gpui-base";
 
 // The visual language every screen of this mod uses (PR panel, PR window, task board), in Herdr's own
 // terms. Rules:
@@ -153,89 +152,4 @@ export function ui(t, mono) {
         .when(aside != null, (el) => el.child(div().text_color(t.dim).child(String(aside)))),
   };
   return k;
-}
-
-// "⋯" menus are Herdr popovers drawn by this mod's menu view. The choice is stored in
-// shared(`bitbucket-pr.menu.<channel>`) = { id, at }, then the "menu" command wakes the owner, which takes it
-// in its command loop (not in render, where notify and new input states are not allowed).
-const MENU_WIDTH = 250;
-
-// A menu's control toggles it: a press on it while open closes it. That press first closes the popup as a click
-// outside, so a menu that closed just now stays closed instead of opening again.
-const openMenus = new Map(),
-  closedAt = new Map();
-
-// True when this press should only close: the menu is open (it is closed now) or has just closed.
-export function menuToggled(channel) {
-  if (openMenus.has(channel)) {
-    closeOverlay(openMenus.get(channel));
-    menuClosed(channel);
-    return true;
-  }
-  return Date.now() - (closedAt.get(channel) ?? 0) < 400;
-}
-
-export function menuClosed(channel) {
-  if (!openMenus.has(channel)) return;
-  openMenus.delete(channel);
-  closedAt.set(channel, Date.now());
-}
-
-export function openMenu(channel, title, items) {
-  if (menuToggled(channel)) return;
-  const height = 10 + (title ? 26 : 0) + items.reduce((h, it) => h + (it.separated ? 9 : 0) + 31, 0);
-  const a = anchor && Date.now() - anchor.at < 2000 ? anchor : null;
-  anchor = null;
-  const at = a ? { x: Math.max(8, a.x + a.width - MENU_WIDTH), y: a.y + a.height + 4 } : "pointer";
-  openMenus.set(channel, openOverlay({ mod: "bitbucket-pr", kind: "popup", width: MENU_WIDTH, height, at, props: { view: "menu", channel, title, items } }));
-}
-
-// Choices made before the owner existed are not its own: a reopened board must not replay them.
-export function seenMenuChoices(channel) {
-  return { [channel]: shared(`bitbucket-pr.menu.${channel}`)?.at };
-}
-
-export function takeMenuChoice(owner, channel) {
-  const choice = shared(`bitbucket-pr.menu.${channel}`);
-  if (!choice || choice.at === owner.menuSeen?.[channel]) return null;
-  owner.menuSeen = { ...(owner.menuSeen ?? {}), [channel]: choice.at };
-  return Date.now() - choice.at < 10_000 ? choice.id : null;
-}
-
-export function renderMenu(t) {
-  const p = props() ?? {};
-  const choose = (it) => {
-    setShared(`bitbucket-pr.menu.${p.channel}`, { id: it.id, at: Date.now() });
-    run("bitbucket-pr.menu");
-    closeOverlay(p.overlay);
-  };
-  return v_flex()
-    .id("bp-menu")
-    .w_full()
-    .p(5)
-    .bg(t.popover)
-    .text_size(12.8)
-    .when(Boolean(p.title), (el) => el.child(div().h(26).px(8).flex().items_center().text_size(11).text_color(t.dim).truncate().child(p.title)))
-    .children(
-      (p.items ?? []).map((it, n) =>
-        v_flex()
-          .when(Boolean(it.separated), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-          .child(
-            h_flex()
-              .id(`bp-mi-${n}`)
-              .h(31)
-              .px(8)
-              .gap(9)
-              .items_center()
-              .rounded(7)
-              .cursor_pointer()
-              .text_color(it.danger ? t.ansi1 : t.foreground)
-              .hover((s) => s.bg(t.hover))
-              .on_click(() => choose(it))
-              .child(it.icon ? svg(icon(it.icon)).size(14).flex_none().text_color(t.muted) : div().w(14).flex_none())
-              .child(div().flex_1().min_w(0).truncate().child(it.label))
-              .when(Boolean(it.hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(it.hint))),
-          ),
-      ),
-    );
 }

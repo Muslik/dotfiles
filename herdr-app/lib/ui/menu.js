@@ -59,7 +59,7 @@ const FILTERED_MAX = 460;
 export function openMenu(key, items, { title, placement = "below-end", width = MENU.width, at, bounds, filter } = {}) {
   const state = menuState(items, title);
   const height = filter ? Math.min(FILTERED_MAX, menuHeight(items, title) + HEIGHT.field + 6) : menuHeight(items, title);
-  return togglePopover(key, ({ close, state: popup }) => menuView(key, state, close, popup?.filter), {
+  return togglePopover(key, ({ close, state: popup, focus }) => menuView(key, state, close, popup?.filter, focus), {
     width,
     height,
     placement,
@@ -82,16 +82,17 @@ export function openMenu(key, items, { title, placement = "below-end", width = M
  * @param {MenuItem[]} items
  * @param {string} [title]
  */
-export const menuState = (items, title) => ({ pages: [{ title, items }], armed: /** @type {number | null} */ (null) });
+export const menuState = (items, title) => ({ pages: [{ title, items }], armed: /** @type {number | null} */ (null), at: -1 });
 
 /**
  * Draws a menu; `close` is called once a chosen item's onSelect is done.
  * @param {string} key unique ids for its rows
- * @param {{ pages: { title?: string, items: MenuItem[] }[], armed: number | null }} state from menuState()
+ * @param {{ pages: { title?: string, items: MenuItem[] }[], armed: number | null, at?: number }} state from menuState()
  * @param {() => void} close
  * @param {any} [filter] an InputState: a search field on top that hides rows whose label doesn't contain it
+ * @param {any} [focus] a focus handle: ↑ ↓ move, Enter or → chooses (→ opens a submenu), ← goes back
  */
-export function menuView(key, state, close, filter) {
+export function menuView(key, state, close, filter, focus) {
   const t = colors();
   const page = state.pages[state.pages.length - 1];
   const nested = state.pages.length > 1;
@@ -104,6 +105,7 @@ export function menuView(key, state, close, filter) {
     if (it.items) {
       state.pages.push({ title: it.label, items: it.items });
       state.armed = null;
+      state.at = -1;
       return cx.notify();
     }
     if (it.confirm && state.armed !== n) {
@@ -118,9 +120,31 @@ export function menuView(key, state, close, filter) {
     if (result && typeof (/** @type {any} */ (result).then) === "function") /** @type {Promise<unknown>} */ (result).finally(done);
     else done();
   };
+  const back = (/** @type {any} */ cx) => {
+    state.pages.pop();
+    state.armed = null;
+    state.at = -1;
+    cx.notify();
+  };
+  const onKey = (/** @type {any} */ e, /** @type {any} */ cx) => {
+    const usable = shown.filter((it) => !it.disabled);
+    const current = shown[state.at ?? -1];
+    if (e.key === "down" || e.key === "up") {
+      const from = current ? usable.indexOf(current) : -1;
+      const next = usable[(from + (e.key === "down" ? 1 : usable.length - 1 + (from < 0 ? 1 : 0))) % usable.length];
+      state.at = next ? shown.indexOf(next) : -1;
+    } else if ((e.key === "enter" || (e.key === "right" && current?.items)) && current) {
+      choose(current, page.items.indexOf(current), cx);
+    } else if (e.key === "left" && nested) {
+      back(cx);
+    } else return;
+    cx.stop_propagation();
+    cx.notify();
+  };
   return v_flex()
     .id(`menu-${key}`)
     .size_full()
+    .when(Boolean(focus), (/** @type {any} */ el) => el.track_focus(focus).on_key_down(onKey))
     .p(MENU.padding)
     .bg(t.popover)
     .text_size(TEXT.body)
@@ -136,11 +160,7 @@ export function menuView(key, state, close, filter) {
           .text_color(t.muted)
           .cursor_pointer()
           .hover((/** @type {any} */ s) => s.bg(t.hover))
-          .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => {
-            state.pages.pop();
-            state.armed = null;
-            cx.notify();
-          })
+          .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => back(cx))
           .child(icon("chevron-left"))
           .child(
             div()
@@ -185,7 +205,7 @@ export function menuView(key, state, close, filter) {
         .flex_1()
         .min_h(0)
         .when(Boolean(filter), (/** @type {any} */ el) => el.overflow_y_scrollbar())
-        .children(shown.map((it) => menuRow(key, it, page.items.indexOf(it), state.armed === page.items.indexOf(it), iconColumn, choose))),
+        .children(shown.map((it, i) => menuRow(key, it, page.items.indexOf(it), state.armed === page.items.indexOf(it), iconColumn, choose, i === state.at))),
     );
 }
 
@@ -196,8 +216,9 @@ export function menuView(key, state, close, filter) {
  * @param {boolean} armed
  * @param {boolean} iconColumn whether the page's rows keep a column for icons
  * @param {(it: MenuItem, n: number, cx: any) => void} choose
+ * @param {boolean} [active] the row the keys are on
  */
-function menuRow(key, it, n, armed, iconColumn, choose) {
+function menuRow(key, it, n, armed, iconColumn, choose, active = false) {
   const t = colors();
   const color = it.disabled ? t.dim : it.danger || armed ? t.blocked : t.foreground;
   return v_flex()
@@ -213,6 +234,7 @@ function menuRow(key, it, n, armed, iconColumn, choose) {
         .rounded(RADIUS.control)
         .text_color(color)
         .when(armed, (/** @type {any} */ el) => el.bg(tint(t.blocked, 0.15)))
+        .when(active && !armed, (/** @type {any} */ el) => el.bg(t.hover))
         .when(!it.disabled, (/** @type {any} */ el) =>
           el
             .cursor_pointer()

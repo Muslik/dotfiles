@@ -26,7 +26,7 @@ const THEME = {
   border: "#2a2738",
 };
 
-const CX = { notify() {}, stop_propagation() {} };
+const CX = { notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }) };
 
 /** The view class a mod exports, as Herdr would make its copies. */
 class Plain {
@@ -302,6 +302,28 @@ describe("menu", () => {
     expect(shown).toContain("AVIA-13974");
     expect(shown).toContain("Add worktree…");
     expect(shown).not.toContain("master");
+  });
+
+  test("the keys move over enabled rows and Enter chooses", () => {
+    const chosen = [];
+    openMenu("m", [
+      { label: "Copy", onSelect: () => chosen.push("copy") },
+      { label: "Zoom", disabled: true },
+      { label: "Rename", onSelect: () => chosen.push("rename") },
+    ]);
+    const { copy, drawn } = popupCopy();
+    const press = (key) => {
+      world.props = { ...world.overlays.at(-1).props, overlay: "o1" };
+      const root = tree(copy.render(CX)).find((node) => callsOf(node, "on_key_down").length) ?? drawn;
+      callsOf(root, "on_key_down")[0][0]({ key }, CX);
+      world.props = {};
+    };
+
+    press("down");
+    press("down");
+    press("enter");
+
+    expect(chosen).toEqual(["rename"]);
   });
 
   test("a dangerous item asks to be clicked again before it runs", () => {

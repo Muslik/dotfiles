@@ -1,7 +1,7 @@
 // @ts-check
 // Written by tools/icons.mjs from assets/icons/: add icons with `node tools/icons.mjs add <name>`.
 
-/** @typedef {"archive" | "arrow-down" | "arrow-left" | "arrow-right" | "arrow-up" | "bot" | "check" | "chevron-down" | "chevron-left" | "chevron-right" | "chevrons-down-up" | "circle-alert" | "clipboard" | "columns-2" | "copy" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-diff" | "file-text" | "filter" | "folder-open" | "git-branch" | "git-commit-horizontal" | "git-merge" | "git-pull-request" | "inbox" | "layers" | "loader-circle" | "maximize-2" | "message-square" | "minus" | "mouse-pointer-2" | "panel-bottom" | "panel-right" | "pencil" | "play" | "plus" | "refresh-cw" | "rotate-ccw" | "search" | "send" | "settings" | "sparkles" | "square-pen" | "star" | "terminal" | "text-select" | "trash-2" | "undo-2" | "x" | "zoom-in"} IconName */
+/** @typedef {"archive" | "arrow-down" | "arrow-left" | "arrow-right" | "arrow-up" | "bot" | "check" | "chevron-down" | "chevron-left" | "chevron-right" | "chevron-up" | "chevrons-down-up" | "circle-alert" | "clipboard" | "columns-2" | "copy" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-diff" | "file-text" | "filter" | "folder-open" | "git-branch" | "git-commit-horizontal" | "git-merge" | "git-pull-request" | "inbox" | "layers" | "loader-circle" | "maximize-2" | "message-square" | "minus" | "mouse-pointer-2" | "panel-bottom" | "panel-right" | "pencil" | "play" | "plus" | "refresh-cw" | "rotate-ccw" | "search" | "send" | "settings" | "sparkles" | "square-pen" | "star" | "terminal" | "text-select" | "trash-2" | "undo-2" | "x" | "zoom-in"} IconName */
 
 /** @type {readonly IconName[]} */
 export const ICON_NAMES = [
@@ -15,6 +15,7 @@ export const ICON_NAMES = [
   "chevron-down",
   "chevron-left",
   "chevron-right",
+  "chevron-up",
   "chevrons-down-up",
   "circle-alert",
   "clipboard",
