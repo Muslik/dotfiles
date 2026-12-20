@@ -1,0 +1,43 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2022"
+    ],
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "strictNullChecks": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "herdr": [
+        "./herdr.d.ts"
+      ]
+    },
+    "noImplicitAny": false
+  },
+  "files": [
+    "gpui-kit.d.ts"
+  ],
+  "include": [
+    "mods/agent-history/**/*.js",
+    "mods/bitbucket-pr/**/*.js",
+    "mods/contexts/**/*.js",
+    "mods/ctx-menu/**/*.js",
+    "mods/float/**/*.js",
+    "mods/git-panel/**/*.js",
+    "mods/panels/**/*.js",
+    "mods/ports/**/*.js",
+    "mods/prefix-keys/**/*.js",
+    "mods/repo-files/**/*.js",
+    "mods/workbench/**/*.js",
+    "mods/worktrees/**/*.js",
+    "mods/wt-review/**/*.js"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}
