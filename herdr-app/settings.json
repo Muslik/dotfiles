@@ -6,18 +6,18 @@
       "helpers": "show"
     }
   },
-  "zoom": 1,
+  "zoom": 1.0,
   "sounds": {
     "enabled": true
   },
   "font": "PragmataPro Nerd Font",
-  "font_size": 15,
+  "font_size": 15.0,
   "font_ligatures": false,
   "terminal_rtl": false,
-  "terminal_line_height": 1,
-  "terminal_cell_width": 1,
-  "terminal_scroll_speed": 1,
+  "terminal_line_height": 1.0,
+  "terminal_cell_width": 1.0,
+  "terminal_scroll_speed": 1.0,
   "ui_font": "Menlo Nerd Font",
-  "minimum_contrast": 1,
+  "minimum_contrast": 1.0,
   "appearance": "dark"
 }
