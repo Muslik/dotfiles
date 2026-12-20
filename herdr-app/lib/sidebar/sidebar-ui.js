@@ -3,13 +3,16 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, shared, setShared, closeOverlay, openOverlay, props, run } from "herdr";
+import { contextMenu } from "../ui/menu.js";
 
 const DEFAULTS = {
   order: ["work", "personal"],
   contexts: { work: { label: "Work", color: "ansi4" }, personal: { label: "Personal", color: "ansi5" } },
   fallback: "personal",
 };
-const config = () => shared("contexts.config") ?? DEFAULTS;
+/** @typedef {{ order: string[], contexts: Record<string, { label: string }>, fallback: string }} ContextsConfig */
+/** @returns {ContextsConfig} */
+const config = () => /** @type {ContextsConfig} */ (shared("contexts.config") ?? DEFAULTS);
 
 export const contextOf = (spaceId) => shared("contexts.of")?.[spaceId] ?? config().fallback;
 export const contextLabel = (spaceId) => config().contexts[contextOf(spaceId)]?.label ?? contextOf(spaceId);
@@ -58,7 +61,7 @@ export function contextSections(store, t, collapsed, rows, draw) {
         .on_hover((h, cx) => { store.ctxHover = h ? id : store.ctxHover === id ? null : store.ctxHover; cx.notify(); })
         .on_click(toggle)
         .on_mouse_up("left", drop)
-        .on_mouse_down("right", (e) => openOverlay({ mod: "contexts", kind: "popup", width: 220, height: 186, at: e.position ? { x: e.position.x, y: e.position.y } : "pointer", props: { sectionMenu: id } }))
+        .on_mouse_down("right", (e) => contextMenu(`section-${id}`, e, sectionItems(id), { width: 220 }))
         .child(div().w(3).h(12).rounded(2).flex_none().bg(color))
         .child(c.label.toUpperCase())
         .child(div().text_color(t.dim).child(String(mine.length)))
@@ -79,6 +82,21 @@ export function contextSections(store, t, collapsed, rows, draw) {
       .text_size(11.5).text_color(t.dim).when(Boolean(dropping), (el) => el.bg(t.hover)).on_mouse_up("left", drop).child("No spaces"));
   }
   return out;
+}
+
+// A section header's menu. The contexts mod does the changes (contexts.ask) and draws the name dialog.
+/** @param {string} id @returns {import("../ui/menu.js").MenuItem[]} */
+function sectionItems(id) {
+  const cfg = config(), i = cfg.order.indexOf(id), last = cfg.order.length <= 1;
+  const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
+  const edit = (value) => openOverlay({ mod: "contexts", kind: "dialog", width: 360, height: 150, props: { sectionEdit: value } });
+  return [
+    { label: "Rename…", icon: "square-pen", onSelect: () => edit(id) },
+    { label: "Add section…", icon: "plus", onSelect: () => edit(null) },
+    { label: "Move up", icon: "chevron-up", disabled: i <= 0, onSelect: () => ask({ op: "shift", context: id, by: -1 }) },
+    { label: "Move down", icon: "chevron-down", disabled: !(i >= 0 && i < cfg.order.length - 1), onSelect: () => ask({ op: "shift", context: id, by: 1 }) },
+    { label: last ? "Delete (the last section stays)" : "Delete", icon: "trash-2", danger: true, disabled: last, separated: true, confirm: "Click again to delete", onSelect: () => ask({ op: "delete", context: id }) },
+  ];
 }
 
 // Ends a project for good (a closed one comes back, see the contexts mod). Asks first.

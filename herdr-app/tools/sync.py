@@ -110,7 +110,7 @@ CLONES = [
             ('const on = panel && !panel.hidden && body?.active === id;', 'const on = panelShown(id), key = panelHint(id);'),
             ('.accessibility_label(label).when(!panelLabels, el => el.tooltip(label))', '.accessibility_label(label).tooltip([!panelLabels && label, key].filter(Boolean).join("  ") || label)'),
             ('.hover(s => s.bg(t.hover)).on_mouse_down("left", stop)\n        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx))',
-             '.hover(s => s.bg(t.hover)).on_mouse_down("left", (e, cx) => { cx.stop_propagation(); const z = settings().zoom ?? 1, b = e.bounds; this.pressedBox = b ? { x: b.x / z, y: b.y / z, width: b.width / z, height: b.height / z } : null; })\n        .on_click(() => id === "agents" && urgent && !on ? openInbox() : openById(id, this.pressedBox))'),
+             '.hover(s => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())\n        .on_click(() => id === "agents" && urgent && !on ? openInbox() : openById(id))'),
             ('const panelButton = (id, label, icon) => {', 'const panelButton = (id, label, icon, extra) => {'),
             (
                 ".child(svg(icon).size(14)).when(panelLabels, el => el.child(label));",
@@ -126,7 +126,7 @@ CLONES = [
         "renames": renames("sheet-tabs", "my-sheet-tabs") + [('mod: "new-menu"', 'mod: "my-new-menu"'), ('openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab"', 'openOverlay({ mod: "ctx-menu", kind: "popup", width: 270, height: 600, props: { tab: "tab"')],
     },
     {
-        "src": "sheet-side", "dst": "my-sheet-side", "title": "Sheet side + contexts",
+        "src": "sheet-side", "dst": "my-sheet-side", "kit": True, "title": "Sheet side + contexts",
         "patches": {
             "spaces.js": [
                 (
@@ -352,7 +352,7 @@ CLONES = [
         "renames": renames("picker", "my-picker"),
     },
     {
-        "src": "new-menu", "dst": "my-new-menu", "title": "New menu + worktrees",
+        "src": "new-menu", "dst": "my-new-menu", "kit": True, "title": "New menu + worktrees",
         "patches": {"main.js": [
             (
                 'import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";',
@@ -556,6 +556,14 @@ def build_clone(clone):
             for old, new in clone.get("renames", []):
                 text = text.replace(old, new)
             files[rel] = text.encode()
+    if clone.get("kit"):
+        # The clone opens the kit's popovers: its view is wrapped so its popup copies draw them (lib/ui/popover.js).
+        main = files["main.js"].decode()
+        name = re.search(r"^export default class (\w+)", main, re.M)
+        if not name:
+            raise SystemExit(f"{clone['src']}/main.js: no `export default class` to wrap with withKit")
+        main = main.replace(name.group(0), f"class {name.group(1)}", 1)
+        files["main.js"] = (f'import {{ withKit }} from "./lib/ui/popover.js";\n{main}\nexport default withKit("{clone["dst"]}", {name.group(1)});\n').encode()
     files.update(vendored(files))
     meta = json.loads(files["mod.json"])
     files["mod.json"] = (json.dumps({**meta, "place": "none", "title": clone["title"]}) + "\n").encode()

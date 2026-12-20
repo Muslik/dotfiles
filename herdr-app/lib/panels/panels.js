@@ -105,10 +105,9 @@ export function toggleWide(room) {
   run("layout.resize", { id: "panel", px });
 }
 
-// Opens a panel, or closes the sidebar when it is the one in view. A folder that isn't a repository gets a small
-// drop-down offering to make one, not an empty panel: `under` the pressed button (its box in window points), in the
-// middle when it came from a key.
-export async function openById(id, under = null) {
+// Opens a panel, or closes the sidebar when it is the one in view. Git on a folder that isn't a repository gets a
+// small dialog offering to make one, not an empty panel.
+export async function openById(id) {
   if (GLOBAL.includes(id)) return toggleGlobal(id);
   if (id === "changes") return toggleWork(id);
   if (sideShown() === id) return closeSide();
@@ -118,7 +117,7 @@ export async function openById(id, under = null) {
   if (from) {
     const r = await exec("git", ["rev-parse", "--git-dir"], { cwd: from.cwd, on }).catch(() => null);
     if (r && r.code !== 0 && /not a git repository/i.test(r.stderr))
-      return openOverlay({ mod: "wt-review", width: 300, height: 190, ...(under ? { kind: "popup", at: { x: under.x + under.width - 300, y: under.y + under.height + 6 } } : { kind: "dialog" }), props: { view: "init", cwd: from.cwd, on } });
+      return openOverlay({ mod: "wt-review", width: 300, height: 190, kind: "dialog", props: { view: "init", cwd: from.cwd, on } });
   }
   if (id === "git") return openWork("git"); // Changes with its History open: Git has no button of its own
   openSide(id);

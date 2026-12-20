@@ -1,6 +1,9 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { panes, agents, shared, setShared, openOverlay, run, window, settings } from "herdr";
+import { panes, agents, shared, setShared, run, window, settings } from "herdr";
+import { rememberAnchor } from "../ui/popover.js";
+import { contextMenu, openMenu as kitMenu } from "../ui/menu.js";
+import { kitItems } from "./actions.js";
 import { checkoutOf, worktreesOf } from "./worktrees-git.js";
 import { goToWorktree, tabPlaces } from "./worktrees-entry.js";
 import { gitAt } from "../panels/panels.js";
@@ -39,19 +42,16 @@ function appIcon(program, size, t) {
   return program.tint ? svg(program.icon).size(size).flex_none().text_color(t.foreground) : image(program.icon).size(size).flex_none();
 }
 
-let anchor = null;
-const press = (e, cx) => {
-  if (e.bounds) anchor = { ...e.bounds, at: Date.now() };
+// A row's ⋯ remembers itself as its menu's control, and stops the press from reaching the row.
+const press = (key) => (e, cx) => {
+  rememberAnchor(key, e);
   cx.stop_propagation();
 };
+const stop = (_e, cx) => cx.stop_propagation();
 
-function openMenu(title, items, at) {
-  const height = Math.max(items.some((it) => it.openIn) ? 270 : 0, 12 + (title ? 26 : 0) + items.reduce((h, it) => h + (it.separated ? 11 : 0) + 28, 0));
-  const a = anchor && Date.now() - anchor.at < 2000 ? anchor : null;
-  anchor = null;
-  const where = at ?? (a ? { x: Math.max(8, a.x + a.width - 250), y: a.y + a.height + 4 } : "pointer");
-  openOverlay({ mod: "worktrees", kind: "popup", width: 250, height, at: where, props: { view: "menu", title, items } });
-}
+const menuKey = (path) => `wt-menu-${path}`;
+const openMenu = (path, title, items) => kitMenu(menuKey(path), kitItems(items), { title, width: 250 });
+const rowMenu = (path, title, items, e) => contextMenu(menuKey(path), e, kitItems(items), { title, width: 250 });
 
 export class WorktreeTree {
   constructor(cx) {
@@ -190,13 +190,13 @@ export class WorktreeTree {
         .text_color(dim ? t.dim : t.muted).hover((s) => s.bg(t.hover))
         .on_hover((h, cx) => { this.hover = h ? id : this.hover === id ? null : this.hover; cx.notify(); })
         .on_click(onClick)
-        .on_mouse_down("right", (e) => openMenu(w.branch, menuFor(w), e.position ? { x: e.position.x, y: e.position.y } : undefined))
+        .on_mouse_down("right", (e) => rowMenu(w.path, w.branch, menuFor(w), e))
         .child(svg(BRANCH_ICON).size(13).flex_none().text_color(t.dim))
         .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(11.5).child(w.branch))
         .when(Boolean(w.detached) && !hovered, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.ansi3).tooltip("No branch: HEAD is a commit").child(`detached @${w.detached}`)))
         .when(hovered, (el) => el.child(div().id(`${id}-more`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
           .text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground))
-          .on_mouse_down("left", press).on_click((_e, cx) => { cx.stop_propagation(); openMenu(w.branch, menuFor(w)); })
+          .on_mouse_down("left", press(menuKey(w.path))).on_click((_e, cx) => { cx.stop_propagation(); openMenu(w.path, w.branch, menuFor(w)); })
           .child(svg(MORE_ICON).size(13))));
     };
 
@@ -223,7 +223,7 @@ export class WorktreeTree {
       out.push(h_flex().id(`wt-row-${space.id}-${w.path}`).h(26).ml(20).mr(2).pl(8).pr(6).gap(7).items_center().rounded(7).flex_none().cursor_pointer()
         .when(here, (el) => el.bg(t.selected).text_color(t.foreground)).when(!here, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
         .on_click(() => goToWorktree(space.id, w))
-        .on_mouse_down("right", (e) => openMenu(w.branch, menuFor(w), e.position ? { x: e.position.x, y: e.position.y } : undefined))
+        .on_mouse_down("right", (e) => rowMenu(w.path, w.branch, menuFor(w), e))
         .child(svg(BRANCH_ICON).size(13).flex_none().text_color(here ? t.accent : t.dim))
         .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(12).child(w.branch))
         .when(Boolean(tabs), (el) => el.child(tabs))
@@ -240,7 +240,7 @@ export class WorktreeTree {
         .when(here, (el) => el.bg(t.selected).border_color(t.input)).when(!here, (el) => el.border_color("#00000000").hover((s) => s.bg(t.hover)))
         .on_hover((h, cx) => { this.hover = h ? id : this.hover === id ? null : this.hover; cx.notify(); })
         .on_click(() => { if (places) return goToWorktree(space.id, { path: g.root }); run("space.select", { id: space.id }); run("tab.select", { id: g.agents[0].tab }); })
-        .on_mouse_down("right", (e) => openMenu(g.branch, menuFor(w), e.position ? { x: e.position.x, y: e.position.y } : undefined))
+        .on_mouse_down("right", (e) => rowMenu(w.path, g.branch, menuFor(w), e))
         .child(h_flex().h(20).gap(7).items_center()
           .child(open ? h_flex().w(14).flex_none().justify_center().child(svg(BRANCH_ICON).size(13).text_color(here ? t.accent : t.dim)) : statusMark(t, top))
           .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(12).font_semibold().text_color(t.foreground).child(g.branch))
@@ -248,11 +248,11 @@ export class WorktreeTree {
           .when(!g.linked, (el) => el.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.input).text_size(10).text_color(t.muted).child("primary")))
           .when(hovered, (el) => el.child(div().id(`${id}-review`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
             .text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Git")
-            .on_mouse_down("left", press).on_click((_e, cx) => { cx.stop_propagation(); gitAt(g.root); })
+            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); gitAt(g.root); })
             .child(svg(BRANCH_ICON).size(13))))
           .when(hovered, (el) => el.child(div().id(`${id}-more`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
             .text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground))
-            .on_mouse_down("left", press).on_click((_e, cx) => { cx.stop_propagation(); openMenu(g.branch, menuFor(w)); })
+            .on_mouse_down("left", press(menuKey(w.path))).on_click((_e, cx) => { cx.stop_propagation(); openMenu(w.path, g.branch, menuFor(w)); })
             .child(svg(MORE_ICON).size(13)))))
         .when(Boolean(g.detached), (el) => el.child(div().pl(21).text_size(10.5).text_color(t.ansi3).child(`detached @${g.detached}`)))
         .when(many, (el) => el.child(h_flex().id(`${id}-agents`).h(22).pl(4).gap(6).items_center().text_size(11.5).text_color(t.dim)
@@ -279,12 +279,12 @@ export class WorktreeTree {
             .text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
             .on_hover((h, cx) => { this.hover = h ? id : this.hover === id ? null : this.hover; cx.notify(); })
             .on_click(() => goToWorktree(space.id, w))
-            .on_mouse_down("right", (e) => openMenu(w.branch, menuFor(w), e.position ? { x: e.position.x, y: e.position.y } : undefined))
+            .on_mouse_down("right", (e) => rowMenu(w.path, w.branch, menuFor(w), e))
             .child(div().size(6).flex_none().rounded_full().bg(t.border))
             .child(div().flex_1().min_w(0).truncate().font_family(mono).child(w.branch))
             .when(hovered, (el) => el.child(div().id(`${id}-more`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
               .text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground))
-              .on_mouse_down("left", press).on_click((_e, cx) => { cx.stop_propagation(); openMenu(w.branch, menuFor(w)); })
+              .on_mouse_down("left", press(menuKey(w.path))).on_click((_e, cx) => { cx.stop_propagation(); openMenu(w.path, w.branch, menuFor(w)); })
               .child(svg(MORE_ICON).size(13)))));
         }
         if (idle.length > 8) out.push(h_flex().id(`wt-all-${space.id}`).h(22).ml(20).pl(22).items_center().flex_none().cursor_pointer()

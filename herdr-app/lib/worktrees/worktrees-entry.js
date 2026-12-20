@@ -1,4 +1,6 @@
 import { shared, setShared, openOverlay, panes, spaces, run } from "herdr";
+import { openMenu } from "../ui/menu.js";
+import { kitItems } from "./actions.js";
 
 // Entry points to the worktrees mod for other mods (the + menu, the tab-row branch chip, the space
 // menu). They read the index the sidebar tree publishes (shared "worktrees.index": main -> worktrees).
@@ -61,10 +63,9 @@ export function goToWorktree(spaceId, { path }) {
   run("tab.select", { id: (tabs.find((tb) => tb.id === last) ?? tabs[0]).id });
 }
 
-const menuHeight = (items, title) => 12 + (title ? 26 : 0) + items.reduce((h, it) => h + (it.separated ? 11 : 0) + 28, 0);
-
-function popup(title, items, at) {
-  openOverlay({ mod: "worktrees", kind: "popup", width: 300, height: menuHeight(items, title), at: at ?? "pointer", props: { view: "menu", title, items } });
+// Menus of the calling mod (the kit opens them as its popups); items carry actions (lib/worktrees/actions.js).
+function popup(key, title, items, at) {
+  openMenu(key, kitItems(items), { title, width: 300, at });
 }
 
 export function addWorktree(spaceId, cwd) {
@@ -75,9 +76,9 @@ export function addWorktree(spaceId, cwd) {
   return true;
 }
 
-// A list with a filter, for what can be long.
-function pick(title, items, footer, at) {
-  openOverlay({ mod: "worktrees", kind: "popup", width: 420, height: Math.min(460, 122 + items.length * 30), at: at ?? "pointer", props: { view: "pick", title, items, footer } });
+// A list with a filter, for what can be long; `footer` stays whatever the filter.
+function pick(key, title, items, footer, at) {
+  openMenu(key, kitItems([...items, ...(footer ? [{ ...footer, separated: true, pinned: true }] : [])]), { title, width: 420, at, filter: "Filter…" });
 }
 
 // The main checkout, then the ones used last.
@@ -93,7 +94,7 @@ export function openWorktreeMenu(spaceId, cwd, where) {
     return { label: w.branch, action: { type: "go", space: spaceId, path: w.path, branch: w.branch },
       hint: [w.main && "primary", (places?.current ?? here.current.path) === w.path && space?.active ? "here" : n && `${n} tab${n > 1 ? "s" : ""}`].filter(Boolean).join(" · ") };
   });
-  pick(`${here.repo} worktrees`, items, { label: "Add worktree…", icon: "plus", action: { type: "add", space: spaceId, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch) } }, where);
+  pick(`worktrees-${spaceId}`, `${here.repo} worktrees`, items, { label: "Add worktree…", icon: "plus", action: { type: "add", space: spaceId, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch) } }, where);
   return true;
 }
 
@@ -103,6 +104,7 @@ export function spaceMenuItems(spaceId, close) {
   const cwd = panes().find((p) => p.cwd && space?.tabs.some((tb) => tb.id === p.tab))?.cwd;
   if (!cwd || !locate(cwd)) return [{ label: "Icon & colors…", icon: "settings", action: () => {
     close();
+    // eslint-disable-next-line no-restricted-syntax -- the space icon editor is still drawn by workbench (moves to the kit in 3d)
     openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
   } }];
   const folded = Boolean(shared("worktrees.folded")?.[spaceId]);
@@ -111,7 +113,8 @@ export function spaceMenuItems(spaceId, close) {
     { label: "Open worktree…", icon: "git-branch", action: () => { close(); openWorktreeMenu(spaceId, cwd); } },
     { label: "Icon & colors…", icon: "settings", action: () => {
       close();
-      openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
+      // eslint-disable-next-line no-restricted-syntax -- the space icon editor is still drawn by workbench (moves to the kit in 3d)
+    openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
     } },
     { label: folded ? "Show worktrees" : "Hide worktrees", icon: "layers", action: () => {
       close();
@@ -130,7 +133,7 @@ export function moveTabMenu(tabId, at) {
   const items = others.length
     ? others.map((s) => ({ label: s.name, icon: "layers", action: { type: "ask", key: "contexts.ask", value: { op: "move-tab", tab: tabId, space: s.id } } }))
     : [{ label: "No other space", disabled: true }];
-  popup("Move tab to", items, at);
+  popup(`move-tab-${tabId}`, "Move tab to", items, at);
 }
 
 // The branch chip's menu: move what runs in the pane to another checkout of its repository.
@@ -142,7 +145,7 @@ export function moveMenu(pane, at) {
   const hint = p.app === "claude-code" ? "same session" : p.app ? "new session" : "cd";
   const items = ordered(here.list).filter((w) => w.path !== here.current.path).map((w) => ({ label: w.branch, hint: w.main ? "primary" : "",
     action: { type: "move", pane, target: { path: w.path, branch: w.branch, ...(w.main ? { main: true } : {}) } } }));
-  pick(`Move ${who} to · ${hint}`, items, { label: "New worktree…", icon: "plus",
+  pick(`move-pane-${pane}`, `Move ${who} to · ${hint}`, items, { label: "New worktree…", icon: "plus",
     action: { type: "add", space: null, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch), movePane: pane } }, at);
   return true;
 }
