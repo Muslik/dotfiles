@@ -63,3 +63,4 @@ layouts/my-main.json
 
 # Dev tools (npm run check)
 /node_modules/
+/.vitest/
