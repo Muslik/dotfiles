@@ -1,4 +1,4 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { spaces, panes, focused, theme, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec, agents } from "herdr";
 import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./bitbucket.js";
@@ -9,16 +9,15 @@ import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
 import { agentMessage } from "./loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
-import { ui } from "./lib/ui/ui.js";
 import { withKit } from "./lib/ui/popover.js";
+import { openMenu } from "./lib/ui/menu.js";
+import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { button, count, empty, failure, field, iconButton, loading, pill, section, select, tabs } from "./lib/ui/controls.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
 import { sideShown } from "./lib/panels/panels.js";
 import { checkoutOf, inside } from "./lib/worktrees/worktrees-git.js";
-import { legacyIcon } from "./lib/ui/legacy-icons.js";
-import { icon as kitIcon } from "./lib/ui/icons.js";
-
-const icon = (name) => legacyIcon("bitbucket-pr/icons", name);
 const INTERVALS = [30, 60, 120, 300];
 // Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
 const KEY = {
@@ -70,7 +69,7 @@ const REVIEW = {
 const BUILD = {
   SUCCESSFUL: { label: "Passed", tone: "ok", icon: "check" },
   FAILED: { label: "Failed", tone: "bad", icon: "x" },
-  INPROGRESS: { label: "Running", tone: "warn", icon: "spin" },
+  INPROGRESS: { label: "Running", tone: "warn", icon: "loader-circle" },
 };
 
 export function avatar(t, name, tone, tones, size = 22) {
@@ -363,33 +362,14 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     const t = theme();
     const tones = { ok: t.ansi2, bad: t.ansi1, warn: t.ansi3 };
     this.ui = { t, tones };
-    return v_flex().id("bitbucket-pr").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
+    return v_flex().id("bitbucket-pr").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(TEXT.body)
       .children(this.screen === "settings" ? this.settings(t) : this.main(t));
   }
 
-  iconButton(id, name, label, onClick, { spin = false, color } = {}) {
-    const { t } = this.ui;
-    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-      .text_color(color ?? t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(label).tooltip(label).on_click(onClick)
-      .child(svg(icon(name)).size(14).when(spin, (el) => el.spin(900)));
-  }
-
-  button(id, label, onClick, { name, primary = false, danger = false, grow = false } = {}) {
-    const { t } = this.ui;
-    return h_flex().id(id).h(30).px(12).gap(7).items_center().justify_center().rounded(7).cursor_pointer().text_size(12.5).font_medium()
-      .when(grow, (el) => el.flex_1())
-      .when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground))
-      .when(!primary, (el) => el.bg(t.raised).border_1().border_color(danger ? `${t.ansi1}66` : t.input).text_color(danger ? t.ansi1 : t.foreground).hover((s) => s.bg(t.hover)))
-      .on_click(onClick)
-      .when(Boolean(name), (el) => el.child(svg(icon(name)).size(14)))
-      .child(label);
-  }
-
   header(t, title, actions, back) {
-    return h_flex().h(32).flex_none().px(back ? 8 : 14).gap(6).items_center().text_size(12.5)
-      .when(Boolean(back), (el) => el.child(this.iconButton("pr-back", "back", "Back", back)))
-      .when(!back, (el) => el.child(svg(icon("task")).size(14).text_color(t.muted)))
+    return h_flex().h(32).flex_none().px(back ? 8 : 14).gap(6).items_center().text_size(TEXT.body)
+      .when(Boolean(back), (el) => el.child(iconButton("pr-back", "arrow-left", "Back", back)))
+      .when(!back, (el) => el.child(icon("clipboard-check", { color: t.muted })))
       .child(div().font_medium().child(title))
       .child(div().flex_1())
       .children(actions);
@@ -432,24 +412,24 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
 
   // Under a failed build: where it broke, what failed, and the fix handed to the agent.
   failureBlock(t, pr) {
-    const f = this.failures.get(pr.build.url), bad = t.ansi1, mono = settings().font ?? "JetBrains Mono", stop = (_e, cx) => cx.stop_propagation();
-    const box = v_flex().id("pr-fail").mt(8).px(10).py(8).gap(4).rounded(8).bg(`${bad}17`).border_1().border_color(`${bad}47`).line_height("17px").on_click(stop);
+    const f = this.failures.get(pr.build.url), bad = t.ansi1, stop = (_e, cx) => cx.stop_propagation();
+    const box = v_flex().id("pr-fail").mt(8).px(10).py(8).gap(4).rounded(RADIUS.menu).bg(tint(bad, 0.09)).border_1().border_color(tint(bad, 0.28)).line_height("17px").on_click(stop);
     if (!f || f.loading) return box.child(div().text_color(t.muted).child("Looking at Jenkins…"));
     if (f.error) return box.child(div().whitespace_normal().text_color(t.muted).child(String(f.error.message ?? f.error)))
-      .when(f.error.status === 401 || f.error.status === 403, (el) => el.child(h_flex().mt(4).child(this.button("pr-jenkins", "Open settings", (_e, cx) => this.openSettings(cx)))));
+      .when(f.error.status === 401 || f.error.status === 403, (el) => el.child(h_flex().mt(4).child(button("pr-jenkins", "Open settings", (_e, cx) => this.openSettings(cx), { size: "sm" }))));
     const d = f.data;
     if (!d) return box.child(div().text_color(t.muted).child("Jenkins shows no failed stage"));
     const { tests, total, tail } = d.failure, shown = tests.slice(0, 5);
     return box
       .child(h_flex().gap(6).flex_wrap().child(div().font_semibold().child(`Failed in ${d.stage.name}`))
         .child(div().text_color(t.muted).child([duration(d.stage.ms), total].filter(Boolean).join(" · "))))
-      .children(shown.map((x, i) => div().id(`pr-fail-${i}`).font_family(mono).text_size(11.5).text_color(t.muted).truncate().tooltip(`${x.file} › ${x.name}`).child(`× ${x.name}`)))
-      .when(tests.length > shown.length, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`+${tests.length - shown.length} more`)))
-      .when(!tests.length, (el) => el.children(tail.slice(-6).map((l) => div().font_family(mono).text_size(11).text_color(t.muted).truncate().child(l))))
+      .children(shown.map((x, i) => div().id(`pr-fail-${i}`).font_family(mono()).text_size(TEXT.meta).text_color(t.muted).truncate().tooltip(`${x.file} › ${x.name}`).child(`× ${x.name}`)))
+      .when(tests.length > shown.length, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`+${tests.length - shown.length} more`)))
+      .when(!tests.length, (el) => el.children(tail.slice(-6).map((l) => div().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).truncate().child(l))))
       .child(h_flex().mt(6).gap(8)
-        .child(this.button("pr-fix", "Fix with agent", (_e, cx) => { cx.stop_propagation(); this.fix(pr, d, cx); }, { primary: true }))
-        .child(this.button("pr-log", "Log", (_e, cx) => { cx.stop_propagation(); cx.open_url(d.log); }, { name: "ext" }))
-        .child(this.button("pr-build", "Build", (_e, cx) => { cx.stop_propagation(); cx.open_url(pr.build.url); }, { name: "ext" })));
+        .child(button("pr-fix", "Fix with agent", (_e, cx) => { cx.stop_propagation(); this.fix(pr, d, cx); }, { kind: "primary" }))
+        .child(button("pr-log", "Log", (_e, cx) => { cx.stop_propagation(); cx.open_url(d.log); }, { icon: "external-link" }))
+        .child(button("pr-build", "Build", (_e, cx) => { cx.stop_propagation(); cx.open_url(pr.build.url); }, { icon: "external-link" })));
   }
 
   fix(pr, d, cx) {
@@ -466,25 +446,25 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     const act = (fn) => (_e, cx) => { cx.stop_propagation(); cx.spawn(async (cx) => { try { await fn(cx); } catch (e) { notify({ title: "Loop", body: String(e?.message ?? e), level: "error" }); } run("bitbucket-pr.loop"); }); };
     const rows = threads.map((th) => {
       const sub = [th.where, { key: "by key", jira: "from Jira", added: "added" }[th.from]].filter(Boolean).join(" · ");
-      return h_flex().id(`pr-loop-${th.root}`).min_h(40).py(5).px(8).mx(-8).gap(10).items_start().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+      return h_flex().id(`pr-loop-${th.root}`).min_h(40).py(5).px(8).mx(-8).gap(10).items_start().rounded(RADIUS.control).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(act(async () => { this.openUrl(th.url); await markRead(key, th.root, th.at); }))
-        .child(svg(icon("comment")).size(14).mt(2).flex_none().text_color(th.unread ? t.accent : t.muted))
+        .child(icon("message-square", { color: th.unread ? t.accent : t.muted }).mt(2))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(11).text_color(t.dim).child(sub || "Loop"))
+          .child(div().truncate().text_size(TEXT.meta).text_color(t.dim).child(sub || "Loop"))
           .child(div().truncate().child(th.last ? `${th.names?.[th.last.user] ?? ""}: ${th.last.text}` : th.title)))
         .child(h_flex().flex_none().gap(2).items_center()
-          .child(th.unread ? div().px(7).py(1).rounded(9).text_size(11.5).font_semibold().bg(`${t.accent}26`).text_color(t.accent).child(`${th.unread} new`)
-            : div().text_size(11.5).text_color(t.dim).child(`${th.replies} repl${th.replies === 1 ? "y" : "ies"}`))
+          .child(th.unread ? pill(`${th.unread} new`, "accent")
+            : div().text_size(TEXT.meta).text_color(t.dim).child(`${th.replies} repl${th.replies === 1 ? "y" : "ies"}`))
           .when(th.unread > 0, (el) => el
-            .child(this.iconButton(`pr-loop-agent-${th.root}`, "agent", "Give the new replies to the agent", act(async (cx) => {
+            .child(iconButton(`pr-loop-agent-${th.root}`, "bot", "Give the new replies to the agent", act(async (cx) => {
               const text = agentMessage({ key, url: th.url, where: th.where, posts: th.fresh, name: (u) => th.names?.[u] ?? "?" });
               notify(sentNote(await sendToAgent(this.wt?.root, text, cx), "the new replies"));
               await markRead(key, th.root, th.at);
             })))
-            .child(this.iconButton(`pr-loop-read-${th.root}`, "check", "Mark read", act(() => markRead(key, th.root, th.at)))))
-          .child(this.iconButton(`pr-loop-hide-${th.root}`, "x", "Not about this task: hide", act(() => hideThread(key, th.root)))));
+            .child(iconButton(`pr-loop-read-${th.root}`, "check", "Mark read", act(() => markRead(key, th.root, th.at)))))
+          .child(iconButton(`pr-loop-hide-${th.root}`, "x", "Not about this task: hide", act(() => hideThread(key, th.root)))));
     });
-    if (!rows.length) rows.push(div().py(4).text_color(t.dim).child(data ? `No threads mention ${key}` : "Looking in Loop…"));
+    if (!rows.length) rows.push(data ? empty({ icon: "message-square", title: `No threads mention ${key}` }) : loading("Looking in Loop…"));
     return [div().h(8), ...rows, ...this.task.addLinkRows(t, key, "+ Link a thread")];
   }
 
@@ -498,9 +478,9 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     const tone = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[agent?.status] ?? t.dim;
     const name = agent ? (agent.app === "claude-code" ? "claude" : agent.app ?? "agent") : "no agent";
     const far = [w.ahead && `↑${w.ahead}`, w.behind && `↓${w.behind}`].filter(Boolean).join(" ");
-    return h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
-      .child(div().min_w(0).flex_shrink(1).px(6).py(1).rounded(5).bg(t.raised).text_color(t.foreground).font_family(settings().font ?? "JetBrains Mono").truncate().child(w.branch))
-      .child(div().flex_none().tooltip(`against ${w.base}`).child([far || `even with ${w.base}`, w.changed ? `${w.changed} changed` : "clean"].join(" · ")))
+    return h_flex().gap(8).items_center().text_size(TEXT.body).text_color(t.muted)
+      .child(div().min_w(0).flex_shrink(1).px(6).py(1).rounded(RADIUS.control).bg(t.raised).text_color(t.foreground).font_family(mono()).truncate().child(w.branch))
+      .child(div().id("pr-strip-base").flex_none().tooltip(`against ${w.base}`).child([far || `even with ${w.base}`, w.changed ? `${w.changed} changed` : "clean"].join(" · ")))
       .child(div().flex_1())
       .child(h_flex().flex_none().gap(6).items_center().child(div().size(7).rounded(4).bg(tone)).child(agent ? `${name} ${agent.status}` : name));
   }
@@ -509,8 +489,10 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     const r = this.result, { tones } = this.ui;
     const pr = r?.kind === "pr" ? r.pr : null, key = pr ? pr.task : r?.kind === "none" ? r.task : null;
     const actions = h_flex().flex_none().gap(2).items_center()
-      .child(this.iconButton("pr-settings", "gear", "Settings", (_e, cx) => this.openSettings(cx)))
-      .child(this.iconButton("pr-refresh", this.loading ? "spin" : "refresh", "Refresh", (_e, cx) => { this.bot?.stale(); this.task.stale(); this.askRefresh(); this.loadCheckout(cx, true); run("bitbucket-pr.loop"); }, { spin: this.loading }));
+      .child(iconButton("pr-settings", "settings", "Settings", (_e, cx) => this.openSettings(cx)))
+      .child(this.loading
+        ? div().id("pr-refreshing").size(28).flex_none().flex().items_center().justify_center().text_color(t.muted).tooltip("Refreshing…").child(icon("loader-circle").spin(900))
+        : iconButton("pr-refresh", "refresh-cw", "Refresh", (_e, cx) => { this.bot?.stale(); this.task.stale(); this.askRefresh(); this.loadCheckout(cx, true); run("bitbucket-pr.loop"); }));
     if (!r) return [this.header(t, "Task", [actions]), this.skeleton(t)];
     if (!pr && r.kind !== "none") return [this.header(t, "Task", [actions]), this.empty(t, r)];
     if (!key) {
@@ -521,15 +503,13 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     }
     const loop = shared(LOOP_KEY)?.[key], unread = loop?.unread ?? 0;
     const tab = this.tabOf(key);
-    const label = (text, extra) => h_flex().gap(6).items_center().child(text).when(Boolean(extra), (el) => el.child(extra));
-    const prDot = pr ? div().size(7).rounded(4).bg(tones[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? t.dim) : null;
-    const loopBadge = unread > 0 ? div().px(6).rounded(8).text_size(10.5).font_semibold().bg(`${t.accent}26`).text_color(t.accent).child(String(unread)) : null;
-    const k = ui(t, settings().font ?? "JetBrains Mono");
+    const prLabel = pr ? h_flex().gap(6).items_center().child("PR").child(div().size(7).rounded(4).bg(tones[pr.build?.state === "FAILED" ? "bad" : pr.tone] ?? t.dim)) : "PR";
     const top = v_flex().flex_none().px(14).pt(10).gap(6).border_b_1().border_color(t.border)
       .child(this.task.head(t, tones, key))
       .child(this.strip(t))
       .child(h_flex().items_end()
-        .child(k.tabs("pr-tab", [["task", label("Task")], ["pr", label("PR", prDot)], ["loop", label("Loop", loopBadge)]], tab, (value, cx) => { this.setTab(key, value); cx.notify(); }))
+        .child(tabs("pr-tab", [{ value: "task", label: "Task" }, { value: "pr", label: prLabel }, { value: "loop", label: "Loop", count: unread > 0 ? unread : undefined }],
+          tab, (value, cx) => { this.setTab(key, value); cx.notify(); }).border_color(tint(t.border, 0)))
         .child(div().flex_1()).child(div().pb(4).child(actions)));
     const body = tab === "pr" ? (pr ? this.prTab(t, pr) : [this.noPr(t, r, key)])
       : tab === "loop" ? this.loopRows(t, key)
@@ -554,20 +534,20 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
   }
 
   noPr(t, r, key) {
-    return h_flex().mt(10).p(8).gap(10).items_center().rounded(9).border_1().border_color(t.border)
+    return h_flex().mt(10).p(8).gap(10).items_center().rounded(RADIUS.menu).border_1().border_color(t.border)
       .child(div().flex_1().text_color(t.muted).child("No pull request for this branch"))
-      .when(Boolean(key && r.createUrl), (el) => el.child(this.button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" })));
+      .when(Boolean(key && r.createUrl), (el) => el.child(button("pr-create", "Create", (_e, cx) => cx.open_url(r.createUrl), { icon: "external-link" })));
   }
 
   // The PR tab: what it is, a failed build's reason, then all its details.
   prTab(t, pr) {
     return [
       h_flex().mt(10).gap(8).items_center()
-        .child(div().flex_none().px(8).py(1).rounded(10).text_size(11.5).font_semibold().bg(pr.draft ? `${t.muted}29` : `${t.ansi2}24`).text_color(pr.draft ? t.muted : t.ansi2).child(pr.draft ? "Draft" : "Open"))
+        .child(pill(pr.draft ? "Draft" : "Open", pr.draft ? "idle" : "done"))
         .child(div().flex_none().font_semibold().child(`#${pr.id}`))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).tooltip(pr.title).child(pr.title))
-        .child(this.iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => this.copy(pr.url, cx), { color: this.copied ? t.ansi2 : undefined }))
-        .child(this.iconButton("pr-open", "ext", "Open in Bitbucket", (_e, cx) => cx.open_url(pr.url))),
+        .child(div().id("pr-title").flex_1().min_w(0).truncate().text_color(t.muted).tooltip(pr.title).child(pr.title))
+        .child(iconButton("pr-copy", this.copied ? "check" : "copy", this.copied ? "Copied" : "Copy link", (_e, cx) => this.copy(pr.url, cx), { tone: this.copied ? t.ansi2 : undefined }))
+        .child(iconButton("pr-open", "external-link", "Open in Bitbucket", (_e, cx) => cx.open_url(pr.url))),
       ...(pr.build?.state === "FAILED" ? [this.failureBlock(t, pr)] : []),
       ...this.prDetails(t, pr),
     ];
@@ -581,54 +561,54 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
 
   section(t, title, aside, rows) {
     return v_flex().mt(18).gap(2)
-      .child(h_flex().mb(4).justify_between().text_size(11).text_color(t.dim)
-        .child(title.toUpperCase()).when(Boolean(aside), (el) => el.child(aside.toUpperCase())))
+      .child(section(`pr-sec-${title}`, title, { action: aside ? div().text_size(TEXT.meta).child(aside.toUpperCase()) : null }).mb(2))
       .children(rows);
   }
 
+  // Two lines (what, then its detail): taller than the kit's one-line row.
   row(t, id, lead, title, sub, right, onClick) {
-    return h_flex().id(id).min_h(32).px(8).mx(-8).gap(10).items_center().rounded(7)
+    return h_flex().id(id).min_h(32).px(8).mx(-8).gap(10).items_center().rounded(RADIUS.control)
       .when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(onClick))
       .child(lead)
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(title))
-        .when(Boolean(sub), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(sub))))
+        .when(Boolean(sub), (el) => el.child(div().truncate().text_size(TEXT.meta).text_color(t.muted).child(sub))))
       .child(right);
   }
 
   prDetails(t, pr) {
     const { tones } = this.ui;
-    const build = pr.build && (BUILD[pr.build.state] ?? { label: pr.build.state, tone: null, icon: "dot-pending" });
+    const build = pr.build && (BUILD[pr.build.state] ?? { label: pr.build.state, tone: null, icon: "circle-dashed" });
     const approved = pr.reviewers.filter((r) => r.status === "APPROVED").length;
-    const status = (tone, text, link) => h_flex().gap(6).items_center().text_size(12).text_color(tone ? tones[tone] : t.muted)
-      .child(text).when(Boolean(link), (el) => el.child(svg(icon("ext")).size(12).text_color(t.muted)));
-    const mark = (tone, name) => svg(icon(name)).size(16).text_color(tone ? tones[tone] : t.dim).when(name === "spin", (el) => el.spin(900));
-    const stat = (value, label, tone) => v_flex().flex_1().px(10).py(9).rounded(8).bg(t.raised)
-      .child(div().text_size(16).font_semibold().text_color(tone ? tones[tone] : t.foreground).child(String(value)))
-      .child(div().text_size(11.5).text_color(t.muted).child(label));
-    const code = (text) => div().px(6).py(1).rounded(5).bg(t.raised).text_color(t.foreground).child(text);
+    const status = (tone, text, link) => h_flex().gap(6).items_center().text_size(TEXT.body).text_color(tone ? tones[tone] : t.muted)
+      .child(text).when(Boolean(link), (el) => el.child(icon("external-link", { size: ICON.sm, color: t.muted })));
+    const mark = (tone, name) => icon(name, { size: ICON.lg, color: tone ? tones[tone] : t.dim }).when(name === "loader-circle", (el) => el.spin(900));
+    const stat = (value, label, tone) => v_flex().flex_1().px(10).py(9).rounded(RADIUS.menu).bg(t.raised)
+      .child(div().text_size(TEXT.title).font_semibold().text_color(tone ? tones[tone] : t.foreground).child(String(value)))
+      .child(div().text_size(TEXT.meta).text_color(t.muted).child(label));
+    const code = (text) => div().px(6).py(1).rounded(RADIUS.control).bg(t.raised).text_color(t.foreground).child(text);
 
     const content = [
-      h_flex().mt(10).gap(6).items_center().font_family(settings().font ?? "JetBrains Mono").text_size(12).text_color(t.muted)
+      h_flex().mt(10).gap(6).items_center().font_family(mono()).text_size(TEXT.body).text_color(t.muted)
         .child(code(pr.from)).child("→").child(code(pr.to)).child(div().flex_1()).child(div().font_family(settings().ui_font ?? "Geist").child(`updated ${ago(pr.updated)}`)),
     ];
     if (pr.blockers.length) {
       const alert = pr.tone === "bad" ? t.ansi1 : t.ansi3;
-      content.push(h_flex().mt(14).p(10).gap(10).items_start().rounded(8).bg(`${alert}17`).border_1().border_color(`${alert}47`)
-        .child(svg(icon("x")).size(16).text_color(alert))
+      content.push(h_flex().mt(14).p(10).gap(10).items_start().rounded(RADIUS.menu).bg(tint(alert, 0.09)).border_1().border_color(tint(alert, 0.28))
+        .child(icon("x", { size: ICON.lg, color: alert }))
         .child(v_flex().flex_1().min_w(0).line_height("17px")
           .child(div().font_semibold().child("Merge blocked"))
           .children(pr.blockers.map((b) => div().mt(2).whitespace_normal().text_color(t.muted).child(b)))));
     }
     if (pr.threads) content.push(this.threadsSection(t, pr));
-    content.push(h_flex().mt(14).child(this.button("pr-review", "Review changes", () => openReview(pr, null), { name: "diff", grow: true })));
+    content.push(h_flex().mt(14).child(button("pr-review", "Review changes", () => openReview(pr, null), { icon: "file-diff" }).flex_1().justify_center()));
     content.push(this.section(t, "Checks", null, [
       build
         ? this.row(t, "pr-build", mark(build.tone, build.icon), "Build", pr.build.name, status(build.tone, build.label, pr.build.url),
           pr.build.url ? (_e, cx) => cx.open_url(pr.build.url) : null)
-        : this.row(t, "pr-build", mark(null, "dot-pending"), "Build", pr.buildUnknown ? "Couldn’t load build status" : "No builds reported", status(null, pr.buildUnknown ? "Unknown" : "—")),
+        : this.row(t, "pr-build", mark(null, "circle-dashed"), "Build", pr.buildUnknown ? "Couldn’t load build status" : "No builds reported", status(null, pr.buildUnknown ? "Unknown" : "—")),
       pr.mergeUnknown
-        ? this.row(t, "pr-merge", mark(null, "dot-pending"), "Merge", "Couldn’t load merge status", status(null, "Unknown"))
+        ? this.row(t, "pr-merge", mark(null, "circle-dashed"), "Merge", "Couldn’t load merge status", status(null, "Unknown"))
         : this.row(t, "pr-merge", mark(pr.conflicted ? "bad" : pr.vetoed ? "warn" : "ok", pr.conflicted || pr.vetoed ? "x" : "check"), "Merge",
           pr.conflicted ? `Conflicts with ${pr.to}` : pr.vetoed ? "Blocked by merge checks" : `No conflicts with ${pr.to}`,
           status(pr.conflicted ? "bad" : pr.vetoed ? "warn" : "ok", pr.conflicted ? "Conflicted" : pr.vetoed ? "Blocked" : "Clean")),
@@ -644,7 +624,7 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
       .child(stat(pr.comments, pr.comments === 1 ? "comment" : "comments"))
       .child(stat(pr.openTasks, pr.openTasks === 1 ? "open task" : "open tasks", pr.openTasks ? "warn" : null))]));
     if (pr.author) {
-      content.push(h_flex().mt(18).justify_between().text_size(12).child(div().text_color(t.muted).child("Author")).child(pr.author));
+      content.push(h_flex().mt(18).justify_between().text_size(TEXT.body).child(div().text_color(t.muted).child("Author")).child(pr.author));
     }
     return content;
   }
@@ -655,18 +635,16 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     if (!e) return [];
     const s = e.data ? botState(e, Date.now()) : null, waits = !s && !e.error;
     const sub = e.error ?? (waits ? "Looking in Jenkins…" : `code_review_bot${s?.at ? ` · ${ago(s.at)}` : ""}`);
-    const small = (id, text, onClick, strong) => h_flex().id(id).h(24).px(9).items_center().flex_none().rounded(6).cursor_pointer().text_size(12)
-      .map((el) => strong ? el.bg(t.solid).text_color(t.solid_foreground) : el.bg(t.raised).border_1().border_color(t.input).text_color(t.foreground).hover((x) => x.bg(t.hover)))
-      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(text);
+    const small = (id, text, onClick, primary) => button(id, text, (_e, cx) => { cx.stop_propagation(); onClick(cx); }, { size: "sm", kind: primary ? "primary" : "secondary" });
     const right = h_flex().gap(10).items_center().flex_none()
       .when(Boolean(s), (el) => el.child(status(s.tone, s.label, s.url)))
-      .when(Boolean(s) && !s.busy && !e.confirm, (el) => el.child(e.sending ? div().text_size(12).text_color(t.muted).child("Starting…")
+      .when(Boolean(s) && !s.busy && !e.confirm, (el) => el.child(e.sending ? div().text_size(TEXT.body).text_color(t.muted).child("Starting…")
         : small("pr-bot-run", s.at ? "Run again" : "Run", (cx) => { e.confirm = true; cx.notify(); })));
-    const rows = [this.row(t, "pr-bot", mark(e.error ? "bad" : s?.tone, e.error ? "x" : s?.icon ?? "spin"), "AI review", sub, right,
+    const rows = [this.row(t, "pr-bot", mark(e.error ? "bad" : s?.tone, e.error ? "x" : s?.icon ?? "loader-circle"), "AI review", sub, right,
       s?.url ? (_e, cx) => cx.open_url(s.url) : null)];
     if (e.confirm) {
       const red = pr.build?.state !== "SUCCESSFUL";
-      rows.push(v_flex().mt(4).p(10).gap(9).rounded(8).bg(t.raised).border_1().border_color(t.input)
+      rows.push(v_flex().mt(4).p(10).gap(9).rounded(RADIUS.menu).bg(t.raised).border_1().border_color(t.input)
         .child(div().whitespace_normal().line_height("17px").child(`The bot will comment in PR #${pr.id}, everyone sees it. If it rejects the changes, ${e.key} moves to Reopened.`))
         .when(red, (el) => el.child(div().whitespace_normal().text_color(t.ansi3).child("The build hasn’t passed yet.")))
         .child(h_flex().gap(8).justify_end()
@@ -677,10 +655,10 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
   }
 
   taskLink(t, key) {
-    return h_flex().id("pr-task").mt(10).gap(6).items_center().self_start().cursor_pointer().text_size(12.5).text_color(t.accent)
+    return h_flex().id("pr-task").mt(10).gap(6).items_center().self_start().cursor_pointer().text_size(TEXT.body).text_color(t.accent)
       .hover((s) => s.text_color(t.foreground)).tooltip(`Open ${key} in Jira`)
       .on_click((_e, cx) => cx.open_url(jiraUrl(key)))
-      .child(div().text_color(t.muted).child("Jira")).child(key).child(svg(icon("ext")).size(12));
+      .child(div().text_color(t.muted).child("Jira")).child(key).child(icon("external-link", { size: ICON.sm }));
   }
 
   threadsSection(t, pr) {
@@ -688,22 +666,22 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     const resolved = pr.threads.filter((th) => th.resolved).length;
     const shown = open.slice(0, 5);
     const where = (th) => th.path ? `${th.path.split("/").slice(-2).join("/")}${th.line ? `:${th.line}` : ""}` : "General";
-    const rows = shown.map((th) => h_flex().id(`pr-thread-${th.id}`).gap(9).py(6).px(8).mx(-8).items_start().rounded(7).cursor_pointer()
+    const rows = shown.map((th) => h_flex().id(`pr-thread-${th.id}`).gap(9).py(6).px(8).mx(-8).items_start().rounded(RADIUS.control).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click(() => openReview(pr, th))
       .child(avatar(t, th.author, null, this.ui.tones, 20))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().truncate().font_family(settings().font ?? "JetBrains Mono").text_size(11.5).text_color(t.muted).child(where(th)))
+        .child(div().truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).child(where(th)))
         .child(div().truncate().child(th.text.split("\n")[0])))
-      .when(th.replies.length > 0, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`${th.replies.length} repl${th.replies.length === 1 ? "y" : "ies"}`))));
+      .when(th.replies.length > 0, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`${th.replies.length} repl${th.replies.length === 1 ? "y" : "ies"}`))));
     if (open.length > shown.length) {
       rows.push(div().id("pr-thread-more").pl(29).py(4).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
         .on_click(() => openReview(pr, null)).child(`+${open.length - shown.length} more`));
     }
     if (!open.length) rows.push(div().text_color(t.dim).child(resolved ? `All ${resolved} threads resolved` : "No threads yet"));
     if (pr.drafts) {
-      rows.push(h_flex().id("pr-drafts").mt(6).px(10).py(7).gap(8).items_center().rounded(7).cursor_pointer().bg(`${t.ansi3}17`).text_color(t.ansi3)
-        .hover((s) => s.bg(`${t.ansi3}29`)).on_click(() => openReview(pr, null))
-        .child(kitIcon("pencil", { size: 12 })).child(`${pr.drafts} pending in your review`).child(div().flex_1()).child(div().text_color(t.muted).child("Continue →")));
+      rows.push(h_flex().id("pr-drafts").mt(6).px(10).py(7).gap(8).items_center().rounded(RADIUS.control).cursor_pointer().bg(tint(t.ansi3, 0.09)).text_color(t.ansi3)
+        .hover((s) => s.bg(tint(t.ansi3, 0.16))).on_click(() => openReview(pr, null))
+        .child(icon("pencil", { size: ICON.sm })).child(`${pr.drafts} pending in your review`).child(div().flex_1()).child(div().text_color(t.muted).child("Continue →")));
     }
     return this.section(t, "Threads", open.length ? `${open.length} unresolved` : null, rows);
   }
@@ -712,26 +690,21 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     const { server } = config();
     const open = (_e, cx) => this.openSettings(cx);
     const states = {
-      none: { name: "pr", title: "No open pull request", text: `Branch ${r.branch} in ${r.repo}\nhas no open pull request.`,
-        action: this.button("pr-create", "Create in Bitbucket", (_e, cx) => cx.open_url(r.createUrl), { name: "ext" }) },
-      disconnected: { name: "pr", title: "Connect Bitbucket", text: "Add an HTTP access token to see\npull requests for your branches.",
-        action: this.button("pr-connect", "Open settings", open, { primary: true }) },
-      unauthorized: { name: "x", tone: "bad", title: "Token rejected", text: "Bitbucket answered 401.\nThe token may have expired or been revoked.",
-        action: this.button("pr-connect", "Open settings", open, { primary: true }) },
-      "not-bitbucket": { name: "pr", title: "Not a Bitbucket repository", text: `origin is not on ${hostOf(server)}` + (r.remote ? `\n${r.remote}` : ""),
-        action: this.button("pr-connect", "Open settings", open) },
-      detached: { name: "pr", title: "No branch", text: "HEAD is detached: check out a branch\nto see its pull request." },
-      "no-folder": { name: "pr", title: "No folder", text: "This space has no folder to look in." },
-      error: { name: "x", tone: "bad", title: "Can’t reach Bitbucket", text: r.message ?? "",
-        action: this.button("pr-retry", "Retry", () => this.askRefresh(), { name: "refresh" }) },
+      none: { title: "No open pull request", text: `Branch ${r.branch} in ${r.repo} has no open pull request.`,
+        action: button("pr-create", "Create in Bitbucket", (_e, cx) => cx.open_url(r.createUrl), { icon: "external-link" }) },
+      disconnected: { title: "Connect Bitbucket", text: "Add an HTTP access token to see pull requests for your branches.",
+        action: button("pr-connect", "Open settings", open, { kind: "primary" }) },
+      unauthorized: { failed: true, title: "Token rejected", text: "Bitbucket answered 401. The token may have expired or been revoked.",
+        action: button("pr-connect", "Open settings", open, { kind: "primary" }) },
+      "not-bitbucket": { title: "Not a Bitbucket repository", text: `origin is not on ${hostOf(server)}` + (r.remote ? ` · ${r.remote}` : ""),
+        action: button("pr-connect", "Open settings", open) },
+      detached: { title: "No branch", text: "HEAD is detached: check out a branch to see its pull request." },
+      "no-folder": { title: "No folder", text: "This space has no folder to look in." },
     };
-    const s = states[r.kind] ?? states.error;
-    return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24).text_color(t.muted)
-      .child(svg(icon(s.name)).size(28).text_color(s.tone ? this.ui.tones[s.tone] : t.dim))
-      .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(s.title))
-      .child(v_flex().items_center().gap(2).children(s.text.split("\n").filter(Boolean).map((line) => div().text_center().max_w(320).truncate().child(line))))
-      .when(Boolean(s.action), (el) => el.child(div().mt(6).child(s.action)))
-      .when(Boolean(s.extra), (el) => el.child(h_flex().justify_center().child(s.extra)));
+    const s = states[r.kind];
+    return v_flex().flex_1().min_h(0).justify_center().p(24).child(!s
+      ? failure("Can’t reach Bitbucket", { text: r.message ?? "", retry: () => this.askRefresh(), retryLabel: "Retry" })
+      : empty({ icon: s.failed ? "circle-alert" : "git-pull-request", tone: s.failed ? this.ui.tones.bad : undefined, title: s.title, text: s.text, action: s.action }));
   }
 
   skeleton(t) {
@@ -744,40 +717,38 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
   settings(t) {
     const { tones } = this.ui;
     const { interval } = config();
-    const label = (text) => div().mt(16).mb(6).text_size(11).text_color(t.dim).child(text.toUpperCase());
-    const field = (id, state, mono) => div().id(id).h(32).px(10).flex().items_center().rounded(7).bg(t.raised).border_1().border_color(t.input).cursor_text()
-      .when(mono, (el) => el.font_family(settings().font ?? "JetBrains Mono").text_size(12))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(Input.new(state).h_full().w_full().text_color(t.foreground));
+    const label = (text) => section(`pr-label-${text}`, text).mt(12).mb(2);
+    const input = (id, state, monospace) => field(id, Input.new(state).w_full().text_color(t.foreground), { monospace });
+    const hint = (text) => div().mt(8).text_size(TEXT.meta).line_height("17px").text_color(t.muted).whitespace_normal().child(text);
     const note = this.note;
     const content = [
       label("Bitbucket server").mt(4),
-      field("pr-server", this.serverInput, true),
+      input("pr-server", this.serverInput, true),
       label("Jira server"),
-      field("pr-jira", this.jiraInput, true),
+      input("pr-jira", this.jiraInput, true),
       label("AI review script"),
-      field("pr-bot", this.botInput, true),
+      input("pr-bot", this.botInput, true),
       label("HTTP access token"),
-      field("pr-token", this.tokenInput, false),
-      div().mt(8).text_size(11.5).line_height("17px").text_color(t.muted).whitespace_normal()
-        .child(this.hasToken ? "A token is saved in Keychain. Paste a new one to replace it, or press Check & save to test it." : "Bitbucket → Profile → Manage account → HTTP access tokens. Read access is enough."),
-      h_flex().mt(16).child(this.button("pr-save", this.saving ? "Checking…" : "Check & save", (_e, cx) => this.saveSettings(cx), { primary: true, grow: true })),
+      input("pr-token", this.tokenInput, false),
+      hint(this.hasToken ? "A token is saved in Keychain. Paste a new one to replace it, or press Check & save to test it." : "Bitbucket → Profile → Manage account → HTTP access tokens. Read access is enough."),
+      h_flex().mt(16).child(button("pr-save", this.saving ? "Checking…" : "Check & save", (_e, cx) => this.saveSettings(cx), { kind: "primary", disabled: this.saving }).flex_1().justify_center()),
     ];
     if (note) {
-      content.push(h_flex().mt(14).px(10).py(7).gap(10).items_center().rounded(7).bg(note.tone ? `${tones[note.tone]}14` : t.surface)
-        .when(Boolean(note.tone), (el) => el.child(svg(icon(note.tone === "ok" ? "check" : "x")).size(16).text_color(tones[note.tone])))
+      content.push(h_flex().mt(14).px(10).py(7).gap(10).items_center().rounded(RADIUS.control).bg(note.tone ? tint(tones[note.tone], 0.08) : t.surface)
+        .when(Boolean(note.tone), (el) => el.child(icon(note.tone === "ok" ? "check" : "x", { size: ICON.lg, color: tones[note.tone] })))
         .child(v_flex().flex_1().min_w(0).child(div().whitespace_normal().child(note.text))
-          .when(Boolean(note.detail), (el) => el.child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(note.detail)))));
+          .when(Boolean(note.detail), (el) => el.child(div().text_size(TEXT.meta).text_color(t.muted).whitespace_normal().child(note.detail)))));
     }
-    content.push(label("Jenkins (build.twiket.com)"), field("pr-jenkins-token", this.jenkinsInput, false),
-      div().mt(8).text_size(11.5).line_height("17px").text_color(t.muted).whitespace_normal()
-        .child("user:API token, stored in Keychain. Shows why a build failed. Saved with Check & save."));
+    content.push(label("Jenkins (build.twiket.com)"), input("pr-jenkins-token", this.jenkinsInput, false),
+      hint("user:API token, stored in Keychain. Shows why a build failed. Saved with Check & save."));
     content.push(label("Task fields"), ...this.task.settingsRows(t));
-    content.push(this.section(t, "Refresh", null, [this.row(t, "pr-interval", div(), "Poll every", null,
-      h_flex().gap(4).text_color(t.foreground).child(`${interval} s`).child(kitIcon("chevron-down", { size: 12, color: t.muted })),
-      (_e, cx) => { saveConfig({ interval: INTERVALS[(INTERVALS.indexOf(interval) + 1) % INTERVALS.length] }); cx.notify(); })]));
+    content.push(this.section(t, "Refresh", null, [h_flex().gap(10).items_center()
+      .child(div().flex_1().child("Poll every"))
+      .child(select("pr-interval", `${interval} s`, () => openMenu("pr-interval",
+        INTERVALS.map((n) => ({ label: `${n} s`, checked: n === interval, onSelect: () => saveConfig({ interval: n }) })),
+        { placement: "below-end", width: 140 }), { popover: "pr-interval" }).w(120))]));
     if (this.hasToken) {
-      content.push(h_flex().mt(18).child(this.button("pr-disconnect", "Disconnect", (_e, cx) => this.disconnect(cx), { danger: true, grow: true })));
+      content.push(h_flex().mt(18).child(button("pr-disconnect", "Disconnect", (_e, cx) => this.disconnect(cx), { kind: "danger" }).flex_1().justify_center()));
     }
     return [this.header(t, "Bitbucket settings", [], (_e, cx) => { this.screen = "pr"; cx.notify(); }), ...this.scroll("pr-settings", content)];
   }

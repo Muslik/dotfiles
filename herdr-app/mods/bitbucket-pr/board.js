@@ -1,10 +1,12 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { notify, shared, setShared, theme, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
 import { activeSpace, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
-import { ui, icon, SIZE } from "./lib/ui/ui.js";
-import { anchor } from "./lib/ui/popover.js";
+import { openDialog } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
+import { RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { button, count, empty, fact, failure, field, iconButton, loading, row, section, segments, tabs, tag } from "./lib/ui/controls.js";
 
 /** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
 import { methodOf, fill } from "./lib/config/workbench-config.js";
@@ -19,6 +21,13 @@ const FILE = () => `${appHome()}/board.json`;
 const STATE = "bitbucket-pr.board-state";
 const PR_COLUMN = "Pull requests";
 const tabNow = () => activeSpace()?.tabs.find((tb) => tb.active)?.id;
+
+const say = (text, color) => div().text_size(TEXT.meta).text_color(color ?? colors().dim).child(text);
+const dot = (color, size = 7) => div().size(size).flex_none().rounded_full().bg(color);
+const square = (color) => div().size(8).flex_none().rounded(2).bg(color);
+const keyText = (text) => div().font_family(mono()).text_size(TEXT.meta).text_color(colors().muted).child(text);
+const branchText = (text) => h_flex().gap(4).items_center().min_w(0).text_size(TEXT.meta).text_color(colors().dim)
+  .child(icon("git-branch", { size: 11 })).child(div().min_w(0).truncate().child(text));
 
 // What any Jira can show; the person's own views, boards and first message are in board.json.
 export const DEFAULT_BOARD = {
@@ -81,7 +90,7 @@ export class BoardView {
     this.worktrees = [];          // { path, repo, dir, key }
     this.repos = [];              // { name, path }
     this.issue = null;            // { key, data, loading, error, tab, comment: TextareaState }
-    this.dialog = null;           // start | view | settings
+    this.dialog = null;           // the open dialog's data: { kind: start | view | settings, close, redraw, … }
     this.find = null;             // the search: { q, found, loading, error, at }
     this.filters = { mine: false, open: false };
     this.typing = false;
@@ -245,6 +254,7 @@ export class BoardView {
       if (!b || this.board.columnsBoard !== id) return;
       this.columns = b.columns;
       this.columnsName = b.name;
+      this.dialog?.redraw?.();
       cx.notify();
     });
   }
@@ -293,28 +303,72 @@ export class BoardView {
   }
 
   searchView(t) {
-    const k = this.k, f = this.find, hits = this.hits(), here = this.hitsHere().length;
-    const chip = (id, label, name) => h_flex().id(id).h(24).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(11.5).border_1().border_color(this.filters[name] ? t.muted : t.border)
-      .when(this.filters[name], (el) => el.bg(t.selected).text_color(t.foreground)).when(!this.filters[name], (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.filters[name] = !this.filters[name]; this.search(cx); }).child(label);
-    const row = (c, n) => div().w_full().flex_shrink_0().rounded(9).border_1().border_color(n === f.at ? t.input : "#00000000").child(this.card(t, c, c.status));
+    const f = this.find, hits = this.hits(), here = this.hitsHere().length;
+    const chip = (id, label, name) => button(id, label, (_e, cx) => { this.filters[name] = !this.filters[name]; this.search(cx); },
+      { size: "sm", kind: this.filters[name] ? "secondary" : "ghost", icon: this.filters[name] ? "check" : undefined });
+    const hit = (c, n) => div().w_full().flex_shrink_0().rounded(RADIUS.menu).border_1().border_color(n === f.at ? t.input : tint(t.input, 0)).child(this.card(t, c, c.status));
     return v_flex().flex_1().min_w(0).h_full().min_h(0)
       .child(h_flex().flex_none().px(12).pt(10).pb(6).gap(6).items_center().child(chip("bd-f-mine", "Mine", "mine")).child(chip("bd-f-open", "Not done", "open")).child(div().flex_1())
-        .child(k.text("meta", f.loading ? "Searching Jira…" : `${hits.length} found`, 11.5)))
+        .child(say(f.loading ? "Searching Jira…" : `${hits.length} found`)))
       .child(div().flex_1().min_h(0).relative().child(v_flex().id("bd-hits").absolute().inset_0().overflow_y_scroll().track_scroll(this.hitScroll).gap(2).px(10).pb(12).children([
-        ...(here ? [k.sectionHeader("On my boards", here).pt(4).flex_shrink_0()] : []), ...hits.slice(0, here).map(row),
-        ...(hits.length > here ? [k.sectionHeader("In Jira", hits.length - here).pt(8).flex_shrink_0()] : []), ...hits.slice(here).map((c, n) => row(c, here + n)),
-        ...(f.error ? [div().p(8).whitespace_normal().text_color(t.ansi1).child(f.error)] : !hits.length && !f.loading ? [div().p(8).text_color(t.dim).child("Nothing found")] : []),
+        ...(here ? [section("bd-sec-here", "On my boards", { count: here }).px(6).pt(4).flex_shrink_0()] : []), ...hits.slice(0, here).map(hit),
+        ...(hits.length > here ? [section("bd-sec-jira", "In Jira", { count: hits.length - here }).px(6).pt(8).flex_shrink_0()] : []), ...hits.slice(here).map((c, n) => hit(c, here + n)),
+        ...(f.error ? [failure("Jira didn’t answer the search", { text: f.error })] : !hits.length && !f.loading ? [empty({ icon: "search", title: "Nothing found" })] : []),
       ])).child(Scrollbar.vertical("bd-hits").absolute().inset_0()));
   }
 
   // ---- settings: the view Tasks open with, Jira boards, the first message
 
-  openSettings(cx) {
-    const message = TextareaState.new({ value: this.board.firstMessage });
-    message.set_auto_grow(2, 6);
-    this.dialog = { kind: "settings", message, add: this.boardPicker(), columns: null };
-    cx.notify();
+  openSettings() {
+    const d = { kind: "settings", columns: null };
+    this.showDialog(d, (t, d) => this.settingsDialog(t, d), {
+      height: 640,
+      setup: () => {
+        const message = TextareaState.new({ value: this.board.firstMessage });
+        message.set_auto_grow(2, 6);
+        return { message, add: this.boardPicker() };
+      },
+    });
+  }
+
+  // A dialog over the window. Its fields are made in the dialog's copy (setup), so they type there; what it
+  // changes on the board runs here (onBoard), and d.redraw() draws the dialog again after it.
+  showDialog(d, draw, { height, setup }) {
+    this.dialog = d;
+    openDialog(`bd-${d.kind}`, ({ close }) => {
+      d.close = close;
+      return draw(colors(), d);
+    }, {
+      width: 600, height,
+      setup: (cx) => {
+        Object.assign(d, setup?.(cx) ?? {});
+        d.redraw = chooser(cx)(() => {});
+        return d;
+      },
+      onClose: () => {
+        for (const state of [d.message, d.branchInput, d.name, d.jql]) state?.release?.();
+        if (this.dialog === d) this.dialog = null;
+      },
+    });
+  }
+
+  closeDialog() {
+    this.dialog?.close?.();
+  }
+
+  // A handler for the dialog that runs fn with the board's cx, then redraws the dialog.
+  onBoard(d, fn) {
+    return this.choose((cx) => {
+      fn(cx);
+      d.redraw?.();
+    });
+  }
+
+  dialogFrame(t, id, head, body, foot) {
+    return v_flex().id(id).size_full().p(16).gap(14).rounded(RADIUS.dialog).bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
+      .child(head)
+      .child(v_flex().id(`${id}-body`).flex_1().min_h(0).overflow_y_scroll().gap(14).children(body.map((x) => x.flex_shrink_0())))
+      .child(h_flex().gap(8).justify_end().children(foot));
   }
 
   // A search among Jira's boards by name.
@@ -342,13 +396,11 @@ export class BoardView {
   }
 
   pickerView(t, id, p, onPick) {
-    const say = (text) => div().px(8).py(5).text_color(t.dim).whitespace_normal().child(text);
-    return v_flex().child(this.field(t, `${id}-q`, Input.new(p.input).w_full().text_color(t.foreground)))
-      .when(Boolean(p.found || p.loading || p.error), (el) => el.child(v_flex().id(`${id}-list`).mt(4).p(4).max_h(190).overflow_y_scroll().rounded(8).border_1().border_color(t.input).children(
-        p.error ? [say(p.error)] : p.loading && !p.found ? [say("Searching…")] : !p.found.length ? [say("No such board")]
-          : p.found.map((b) => h_flex().id(`${id}-${b.id}`).h(28).px(8).gap(8).items_center().flex_shrink_0().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { onPick(b, cx); cx.notify(); })
-            .child(div().min_w(0).truncate().child(b.name)).child(div().flex_none().text_size(11).text_color(t.dim).child(`${b.type} · ${b.id}`))))));
+    const note = (text) => div().px(8).py(5).text_color(t.dim).whitespace_normal().child(text);
+    return v_flex().child(field(`${id}-q`, Input.new(p.input).w_full().text_color(t.foreground), { icon: "search" }))
+      .when(Boolean(p.found || p.loading || p.error), (el) => el.child(v_flex().id(`${id}-list`).mt(4).p(4).max_h(190).overflow_y_scroll().rounded(RADIUS.menu).border_1().border_color(t.input).children(
+        p.error ? [note(p.error)] : p.loading && !p.found ? [note("Searching…")] : !p.found.length ? [note("No such board")]
+          : p.found.map((b) => row(`${id}-${b.id}`, { title: b.name, meta: `${b.type} · ${b.id}`, onClick: (_e, cx) => { onPick(b, cx); cx.notify(); } }).flex_shrink_0()))));
   }
 
   // The view Tasks open with; it comes into view at once.
@@ -359,42 +411,42 @@ export class BoardView {
   }
 
   settingsDialog(t, d) {
-    const k = this.k, b = this.board;
+    const b = this.board;
     const boards = new Map(b.views.filter((v) => v.source === "board").map((v) => [v.board, v]));
     const viewRow = (v) => {
       const on = b.defaultView === v.id;
-      return h_flex().id(`bd-s-${v.id}`).h(32).px(10).gap(9).items_center().cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.makeDefault(v, {}, cx); cx.notify(); })
-        .child(div().size(13).flex_none().rounded_full().border_color(on ? t.accent : t.dim).map((el) => on ? el.border_4() : el.border_1()))
-        .child(div().flex_1().min_w(0).truncate().child(v.name))
-        .child(k.text("meta", v.source === "board" ? `board ${v.board}` : "JQL", 11.5))
-        .child(k.iconButton(`bd-s-edit-${v.id}`, "gear", "Edit this view", (_e, cx) => { cx.stop_propagation(); this.openViewEditor(v, cx); }));
+      return row(`bd-s-${v.id}`, {
+        icon: div().size(13).flex_none().rounded_full().border_color(on ? t.accent : t.dim).map((el) => on ? el.border_4() : el.border_1()),
+        title: v.name, meta: v.source === "board" ? `board ${v.board}` : "JQL", onClick: this.onBoard(d, (cx) => this.makeDefault(v, {}, cx)),
+        trailing: iconButton(`bd-s-edit-${v.id}`, "settings", "Edit this view", () => { d.close(); this.choose((cx) => this.openViewEditor(v, cx))(); }, { size: "sm" }),
+      });
     };
     const body = [
-      v_flex().child(this.label(t, "Open Tasks with")).child(v_flex().rounded(8).border_1().border_color(t.border).overflow_hidden().children(b.views.map(viewRow))),
-      v_flex().child(this.label(t, "Add a Jira board and open Tasks with it")).child(this.pickerView(t, "bd-s-add", d.add, (x, cx) => {
+      v_flex().child(this.label(t, "Open Tasks with")).child(v_flex().p(2).rounded(RADIUS.menu).border_1().border_color(t.border).overflow_hidden().children(b.views.map(viewRow))),
+      v_flex().child(this.label(t, "Add a Jira board and open Tasks with it")).child(this.pickerView(t, "bd-s-add", d.add, (x) => {
         const known = boards.get(x.id), view = known ?? { id: `board-${x.id}`, name: x.name, source: "board", board: x.id, quickFilter: null, prs: [], columns: "board", hide: [] };
-        this.makeDefault(view, known ? {} : { views: [...b.views, view] }, cx);
+        this.onBoard(d, (cx) => this.makeDefault(view, known ? {} : { views: [...this.board.views, view] }, cx))();
         d.add = this.boardPicker();
       })),
       v_flex().child(this.label(t, "Columns of the JQL views, like on the board"))
         .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(b.columnsBoard ? this.columnsName ?? `Board ${b.columnsBoard}` : "None: grouped by status"))
-          .when(Boolean(b.columnsBoard), (el) => el.child(k.button("bd-s-col-x", "None", (_e, cx) => { this.updateBoard({ columnsBoard: null }, cx); this.loadColumns(cx); cx.notify(); }, { kind: "ghost" })))
-          .child(k.button("bd-s-col", d.columns ? "Cancel" : "Change…", (_e, cx) => { d.columns = d.columns ? null : this.boardPicker(); cx.notify(); })))
-        .when(Boolean(d.columns), (el) => el.child(div().h(6)).child(this.pickerView(t, "bd-s-cols", d.columns, (x, cx) => { d.columns = null; this.updateBoard({ columnsBoard: x.id }, cx); this.loadColumns(cx); }))),
-      v_flex().child(this.label(t, "First message of a new session")).child(this.field(t, "bd-s-msg", Textarea.new(d.message).w_full().text_size(SIZE.body).text_color(t.foreground)))
-        .child(div().mt(4).child(k.text("meta", "{key}, {url} and {pr} are filled in", 11.5))),
+          .when(Boolean(b.columnsBoard), (el) => el.child(button("bd-s-col-x", "None", this.onBoard(d, (cx) => { this.updateBoard({ columnsBoard: null }, cx); this.loadColumns(cx); }), { kind: "ghost" })))
+          .child(button("bd-s-col", d.columns ? "Cancel" : "Change…", (_e, cx) => { d.columns = d.columns ? null : this.boardPicker(); cx.notify(); })))
+        .when(Boolean(d.columns), (el) => el.child(div().h(6)).child(this.pickerView(t, "bd-s-cols", d.columns, (x) => {
+          d.columns = null;
+          this.onBoard(d, (cx) => { this.updateBoard({ columnsBoard: x.id }, cx); this.loadColumns(cx); })();
+        }))),
+      v_flex().child(this.label(t, "First message of a new session")).child(this.area(t, "bd-s-msg", Textarea.new(d.message).w_full().text_size(TEXT.body).text_color(t.foreground)))
+        .child(div().mt(4).child(say("{key}, {url} and {pr} are filled in"))),
     ];
-    return v_flex().id("bd-settings").w(this.dialogWidth()).p(18).gap(14).rounded(12).bg(t.popover).border_1().border_color(t.input)
-      .child(div().text_size(14).font_semibold().child("Tasks settings"))
-      .child(v_flex().id("bd-s-body").max_h(Math.max(240, this.height - 220)).overflow_y_scroll().gap(16).children(body.map((x) => x.flex_shrink_0())))
-      .child(h_flex().justify_end().child(k.button("bd-s-done", "Done", (_e, cx) => {
+    return this.dialogFrame(t, "bd-settings", div().text_size(TEXT.title).font_semibold().child("Tasks settings"), body, [
+      button("bd-s-done", "Done", () => {
         const text = d.message.value().trim();
-        if (text && text !== this.board.firstMessage) this.updateBoard({ firstMessage: text }, cx);
-        this.closeDialog(cx);
-      }, { kind: "solid" })));
+        if (text && text !== this.board.firstMessage) this.onBoard(d, (cx) => this.updateBoard({ firstMessage: text }, cx))();
+        d.close();
+      }, { kind: "primary" }),
+    ]);
   }
-
-  dialogWidth() { return Math.min(600, this.width - 24); }
 
   loadCounts(cx) {
     cx.spawn(async (cx) => {
@@ -567,37 +619,31 @@ export class BoardView {
     const { ordered, why } = this.suggestRepos(card, pr);
     const reviewing = pr && pr.role === "REVIEWER";
     const branch = wt ? wt.dir : pr ? pr.branch : `${card.key}${slug(card.summary) ? `-${slug(card.summary)}` : ""}`;
-    const message = TextareaState.new({ value: this.board.firstMessage.replaceAll("{key}", card.key)
-      .replaceAll("{url}", `${this.server()}/browse/${card.key}`).replaceAll("{pr}", pr?.url ?? "") });
-    message.set_auto_grow(3, 8);
-    const branchInput = InputState.new({ value: branch });
-    this.dialog = { kind: "start", card, wt, pr, reviewing, repo: wt?.repo ?? ordered[0] ?? null, repos: ordered, why, branchInput, message,
+    const text = this.board.firstMessage.replaceAll("{key}", card.key)
+      .replaceAll("{url}", `${this.server()}/browse/${card.key}`).replaceAll("{pr}", pr?.url ?? "");
+    const d = { kind: "start", card, wt, pr, reviewing, repo: wt?.repo ?? ordered[0] ?? null, repos: ordered, why,
       agent: this.board.agent, agents: [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: null, label: "Shell only" }] };
-    cx.notify();
-    cx.spawn(async (cx) => {
+    this.showDialog(d, (t, d) => this.startDialog(t, d), {
+      height: 620,
+      setup: () => {
+        const message = TextareaState.new({ value: text });
+        message.set_auto_grow(3, 8);
+        return { message, branchInput: InputState.new({ value: branch }) };
+      },
+    });
+    cx.spawn(async () => {
       const known = await knownAgents({}).catch(() => null);
-      if (known && this.dialog?.kind === "start") {
-        this.dialog.agents = [...known.filter((a) => a.installed).slice(0, 4).map((a) => ({ id: a.run, label: a.name ?? a.run.join(" ") })), { id: null, label: "Shell only" }];
-        this.dialog.agent = this.dialog.agents[0]?.id ?? null;
-        cx.notify();
+      if (known && this.dialog === d) {
+        d.agents = [...known.filter((a) => a.installed).slice(0, 4).map((a) => ({ id: a.run, label: a.name ?? a.run.join(" ") })), { id: null, label: "Shell only" }];
+        d.agent = d.agents[0]?.id ?? null;
+        d.redraw?.();
       }
     });
   }
 
-  closeDialog(cx) {
-    const d = this.dialog;
-    d?.message?.release?.();
-    d?.branchInput?.release?.();
-    d?.name?.release?.();
-    d?.jql?.release?.();
-    this.dialog = null;
-    cx.notify();
-  }
-
   // One space per task. Its terminal creates (or attaches) the worktree with wt, then runs the agent
   // there, so the install shows in the terminal and the agent starts inside the worktree.
-  startSession(cx) {
-    const d = this.dialog;
+  startSession(d, cx) {
     const repo = this.repos.find((r) => r.name === d.repo);
     const branch = d.branchInput.value().trim();
     if (!branch || (!d.wt && !repo)) return;
@@ -612,7 +658,7 @@ export class BoardView {
       } else {
         run("space.new", { name: repoName, folder: this.repos.find((r) => r.name === repoName)?.path ?? folder, tab: d.card.key, argv, focus: true });
       }
-      this.closeDialog(cx);
+      this.closeDialog();
       this.save();
     };
     if (d.wt) return open(d.wt.path, run_);
@@ -656,7 +702,6 @@ export class BoardView {
     const msg = this.board.firstMessage.replaceAll("{key}", card.key).replaceAll("{url}", `${this.server()}/browse/${card.key}`);
     run("tab.new", { space: space.id, name: card.key, ...(wt ? { folder: wt.path } : {}), argv: [this.board.agent, msg], focus: true });
     run("space.select", { id: space.id });
-    this.dialog = null;
     this.save();
   }
 
@@ -664,12 +709,16 @@ export class BoardView {
 
   openViewEditor(view, cx) {
     const v = view ?? { id: `view-${Date.now()}`, name: "New view", source: "jql", jql: "assignee = currentUser() AND statusCategory != Done", prs: [], columns: this.board.columnsBoard ? "board" : "status", hide: [] };
-    const name = InputState.new({ value: v.name });
-    const jql = TextareaState.new({ value: v.jql ?? "" });
-    jql.set_auto_grow(2, 6);
-    this.dialog = { kind: "view", isNew: !view, draft: { ...v, prs: [...(v.prs ?? [])], hide: [...(v.hide ?? [])] }, name, jql, check: null };
-    this.loadInfo(this.dialog, cx);
-    cx.notify();
+    const d = { kind: "view", isNew: !view, draft: { ...v, prs: [...(v.prs ?? [])], hide: [...(v.hide ?? [])] }, check: null };
+    this.showDialog(d, (t, d) => this.viewDialog(t, d), {
+      height: 640,
+      setup: () => {
+        const jql = TextareaState.new({ value: v.jql ?? "" });
+        jql.set_auto_grow(2, 6);
+        return { name: InputState.new({ value: v.name }), jql };
+      },
+    });
+    this.loadInfo(d, cx);
   }
 
   // The name and quick filters of the edited view's board.
@@ -679,12 +728,12 @@ export class BoardView {
     cx.spawn(async (cx) => {
       const b = await (await this.api()).board(id).catch(() => null);
       if (b && d.draft.board === id) d.info = b;
+      d.redraw?.();
       cx.notify();
     });
   }
 
-  checkJql(cx) {
-    const d = this.dialog;
+  checkJql(d, cx) {
     const jql = d.jql.value().trim();
     d.check = { loading: true };
     cx.notify();
@@ -698,15 +747,13 @@ export class BoardView {
     });
   }
 
-  saveView(cx) {
-    const d = this.dialog;
-    if (d.draft.source === "board" && !d.draft.board) { d.picker ??= this.boardPicker(); cx.notify(); return; }
+  saveView(d, cx) {
     const draft = { ...d.draft, name: d.name.value().trim() || "View", jql: d.jql.value().trim() };
     const views = d.isNew ? [...this.board.views, draft] : this.board.views.map((v) => (v.id === draft.id ? draft : v));
     this.updateBoard({ views }, cx);
     this.viewId = draft.id;
     this.data.delete(draft.id);
-    this.closeDialog(cx);
+    d.close?.();
     this.loadView(draft, cx);
   }
 
@@ -724,7 +771,6 @@ export class BoardView {
   }
 
   viewAction(action, view, cx) {
-    this.dialog = null;
     const views = [...this.board.views], at = views.findIndex((v) => v.id === view.id);
     if (action === "default") this.updateBoard({ defaultView: view.id }, cx);
     else if (action === "edit") return this.openViewEditor(view, cx);
@@ -801,14 +847,12 @@ export class BoardView {
   render(cx) {
     const t = theme();
     this.t = t;
-    this.mono = settings().font ?? "JetBrains Mono";
-    this.k = ui(t, this.mono);
     // Its first frame already: the clock opens it a moment later.
     const asked = this.askedFor();
     if (asked && this.issue?.key !== asked.key) this.issue = { key: asked.key, loading: true, tab: "description" };
     if (asked) this.from = { pr: asked.pr, tab: tabNow() };
     const stop = (_e, cx) => cx.stop_propagation(), solo = this.solo = Boolean(this.issue) && (Boolean(this.from) || this.width < 940);
-    return v_flex().id("board").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(SIZE.body).relative()
+    return v_flex().id("board").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(TEXT.body).relative()
       .on_size_change((size, cx) => {
         const width = size.width / (settings().zoom ?? 1), kind = (w) => [w < 1160, w < 940, w < 760].join();
         const changed = kind(width) !== kind(this.width);
@@ -825,97 +869,92 @@ export class BoardView {
           this.hitScroll.scroll_to_item(this.find.at + (here ? 1 : 0) + (this.find.at >= here ? 1 : 0));
           cx.notify();
         } else if (e.key === "/" && !this.typing && !this.dialog && !this.issue) this.query.focus();
-        else if (e.key !== "escape" || (!this.dialog && !this.issue && !this.find)) return;
-        else if (this.dialog) this.closeDialog(cx);
+        else if (e.key !== "escape" || (!this.issue && !this.find)) return;
         else if (this.issue) this.back(cx);
         else this.stopSearch(cx);
         cx.stop_propagation();
       })
       .child(this.topBar(t))
-      .when(Boolean(this.error), (el) => el.child(h_flex().px(14).py(6).gap(8).items_center().bg(`${t.ansi1}17`).border_b(1).border_color(t.border)
+      .when(Boolean(this.error), (el) => el.child(h_flex().px(14).py(6).gap(8).items_center().bg(tint(t.ansi1, 0.09)).border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.ansi1).child(this.error))
-        .child(this.k.iconButton("bd-err", "x", "Dismiss", (_e, cx) => { this.error = null; cx.notify(); }))))
+        .child(iconButton("bd-err", "x", "Dismiss", (_e, cx) => { this.error = null; cx.notify(); }))))
       .child(h_flex().id("bd-body").flex_1().min_h(0).on_mouse_down("left", stop)
         // The open task first: the columns stay beside it only when a whole one fits, the views after them.
         .when(!this.issue && this.width < 760, (el) => el.child(v_flex().size_full().min_w(0).when(!this.find, (x) => x.child(this.viewList(t))).child(this.needsToken ? this.connect(t) : this.find ? this.searchView(t) : this.columnsView(t))))
         .when(!solo && this.width >= (this.issue ? 1160 : 760), (el) => el.child(this.viewList(t)).child(div().w(1).h_full().bg(t.border)))
         .when(!solo && this.width >= 760, (el) => el.child(this.needsToken ? this.connect(t) : this.find ? this.searchView(t) : this.columnsView(t)))
         .when(solo, (el) => el.child(this.detail(t).flex_1().min_w(0)))
-        .when(Boolean(this.issue) && !solo, (el) => el.child(div().w(1).h_full().bg(t.border)).child(this.detail(t))))
-      .when(Boolean(this.dialog), (el) => el.child(this.dialogLayer(t)));
+        .when(Boolean(this.issue) && !solo, (el) => el.child(div().w(1).h_full().bg(t.border)).child(this.detail(t))));
   }
 
   topBar(t) {
-    const view = this.view(), entry = this.data.get(view.id), k = this.k;
+    const view = this.view(), entry = this.data.get(view.id);
     if (this.solo) return h_flex().h(40).flex_none().px(8).items_center().border_b(1).border_color(t.border)
-      .child(k.button("bd-back", this.from ? `PR #${this.from.pr}` : this.find ? "Search" : view.name, (_e, cx) => this.back(cx), { kind: "ghost", name: "back" }));
+      .child(button("bd-back", this.from ? `PR #${this.from.pr}` : this.find ? "Search" : view.name, (_e, cx) => this.back(cx), { kind: "ghost", icon: "arrow-left" }));
     return h_flex().h(44).flex_none().pl(10).pr(8).gap(6).items_center().border_b(1).border_color(t.border)
-      .child(h_flex().id("bd-search").h(30).flex_1().min_w(0).max_w(560).px(9).gap(7).items_center().rounded(7).border_1().border_color(t.input).cursor_text()
+      .child(field("bd-search", Input.new(this.query).w_full().text_color(t.foreground), { icon: "search", focused: this.typing })
+        .flex_1().min_w(0).max_w(560).cursor_text()
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.query.focus(); })
-        .child(svg("assets/icons/search.svg").size(12).flex_none().text_color(t.dim))
-        .child(Input.new(this.query).flex_1().min_w(0).text_size(12.5).text_color(t.foreground))
-        .when(Boolean(this.find), (el) => el.child(div().id("bd-search-x").size(18).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer().text_color(t.muted)
-          .hover((s) => s.bg(t.hover)).tooltip("Clear (Esc)").on_click((_e, cx) => this.stopSearch(cx)).child(svg(icon("x")).size(11)))))
+        .when(Boolean(this.find), (el) => el.child(iconButton("bd-search-x", "x", "Clear (Esc)", (_e, cx) => this.stopSearch(cx), { size: "sm" }))))
       .when(this.width >= 760, (el) => el.child(div().flex_1()))
-      .when(this.width >= 620, (el) => el.child(div().flex_none().child(k.text("meta", entry?.loading ? "Loading…" : entry?.at ? `updated ${this.ago(entry.at)}` : "", 11.5))))
-      .child(k.iconButton("bd-settings-open", "gear", "Tasks settings", (_e, cx) => this.openSettings(cx)))
-      .child(k.iconButton("bd-refresh", "refresh", "Refresh", (_e, cx) => { this.refresh(cx); cx.notify(); }));
+      .when(this.width >= 620, (el) => el.child(div().flex_none().child(say(entry?.loading ? "Loading…" : entry?.at ? `updated ${this.ago(entry.at)}` : ""))))
+      .child(iconButton("bd-settings-open", "settings", "Tasks settings", () => this.openSettings()))
+      .child(iconButton("bd-refresh", "refresh-cw", "Refresh", (_e, cx) => { this.refresh(cx); cx.notify(); }));
   }
 
   viewList(t) {
-    const current = this.view(), k = this.k;
+    const current = this.view();
     const items = this.board.views.map((v) => {
-      const on = v.id === current.id, hovered = this.hoverView === v.id;
-      return h_flex().id(`bd-view-${v.id}`).h(30).px(9).gap(7).items_center().rounded(7).cursor_pointer().flex_shrink_0()
-        .when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-        .on_hover((h, cx) => { this.hoverView = h ? v.id : this.hoverView === v.id ? null : this.hoverView; cx.notify(); })
-        .on_click((_e, cx) => { this.viewId = v.id; this.save(); if (!this.data.get(v.id)) this.loadView(v, cx); cx.notify(); })
-        .child(div().flex_1().min_w(0).truncate().child(v.name))
-        .when(this.board.defaultView === v.id && !hovered, (el) => el.child(svg(icon("star")).size(11).text_color(t.dim)))
-        .when(!hovered, (el) => el.child(k.text("meta", this.counts.get(v.id) == null ? "" : String(this.counts.get(v.id)), 11.5)))
-        .when(hovered, (el) => el.child(anchor(k.iconButton(`bd-vm-${v.id}`, "more", "View options", (_e, cx) => { cx.stop_propagation(); this.viewMenu(v); }), `bd-vm-${v.id}`)));
+      const on = v.id === current.id, hovered = this.hoverView === v.id, n = this.counts.get(v.id);
+      const trailing = hovered ? iconButton(`bd-vm-${v.id}`, "ellipsis", "View options", () => this.viewMenu(v), { size: "sm", popover: `bd-vm-${v.id}` })
+        : h_flex().gap(6).items_center()
+          .when(this.board.defaultView === v.id, (el) => el.child(icon("star", { size: 11, color: t.dim })))
+          .when(n != null, (el) => el.child(count(n)));
+      return row(`bd-view-${v.id}`, { title: v.name, selected: on, dim: !on, trailing,
+        onClick: (_e, cx) => { this.viewId = v.id; this.save(); if (!this.data.get(v.id)) this.loadView(v, cx); cx.notify(); } })
+        .flex_shrink_0()
+        .on_hover((h, cx) => { this.hoverView = h ? v.id : this.hoverView === v.id ? null : this.hoverView; cx.notify(); });
     });
     return v_flex().flex_none().p(8).gap(2).when(this.width < 760, (el) => el.w_full().border_b(1).border_color(t.border)).when(this.width >= 760, (el) => el.w(200).h_full())
-      .child(div().px(9).pt(4).pb(4).text_size(10.5).text_color(t.dim).child("VIEWS"))
+      .child(section("bd-views-h", "Views").px(8))
       .children(items)
-      .child(div().id("bd-new-view").h(30).px(9).flex().items_center().rounded(7).cursor_pointer().text_color(t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.openViewEditor(null, cx)).child("+ New view"));
+      .child(row("bd-new-view", { icon: "plus", title: "New view", dim: true, onClick: (_e, cx) => this.openViewEditor(null, cx) }));
   }
 
   connect(t) {
-    const k = this.k;
     return v_flex().flex_1().items_center().justify_center().gap(10).p(24)
-      .child(div().text_size(14).font_semibold().child("Connect Jira"))
-      .child(k.text("secondary", `A personal access token for ${this.server()} (Profile → Personal Access Tokens). It is kept in the Keychain.`))
-      .child(div().id("bd-token").w_full().max_w(420).h(32).px(10).flex().items_center().rounded(7).border_1().border_color(t.input).bg(t.raised)
-        .child(Input.new(this.tokenInput).w_full().text_color(t.foreground)))
-      .child(k.button("bd-token-save", this.busy === "token" ? "Checking…" : "Check & save", (_e, cx) => this.saveToken(cx), { kind: "solid" }));
+      .child(div().text_size(TEXT.title).font_semibold().child("Connect Jira"))
+      .child(div().text_color(t.muted).child(`A personal access token for ${this.server()} (Profile → Personal Access Tokens). It is kept in the Keychain.`))
+      .child(field("bd-token", Input.new(this.tokenInput).w_full().text_color(t.foreground)).w_full().max_w(420))
+      .child(button("bd-token-save", this.busy === "token" ? "Checking…" : "Check & save", (_e, cx) => this.saveToken(cx), { kind: "primary", disabled: this.busy === "token" }));
   }
 
   // A status as a band: its color says how far it is (Jira's category: to do, in progress, done). In the list it folds.
   statusHeader(t, c, folds) {
     const category = c.cards.find((x) => x.category)?.category, tone = { new: t.muted, indeterminate: t.ansi3, done: t.ansi2 }[category] ?? t.ansi4;
-    return h_flex().id(`bd-status-${c.name}`).h(30).flex_none().px(9).gap(8).items_center().rounded(7).bg(t.raised)
+    return h_flex().id(`bd-status-${c.name}`).h(30).flex_none().px(9).gap(8).items_center().rounded(RADIUS.control).bg(t.raised)
       .when(folds, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
         if (this.folded.has(c.name)) this.folded.delete(c.name); else this.folded.add(c.name);
         this.save();
         cx.notify();
       }))
       .child(div().w(3).h(14).flex_none().rounded(2).bg(tone))
-      .child(div().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(c.name))
-      .child(div().flex_none().px(6).rounded(8).bg(t.background).text_size(11).text_color(t.muted).child(String(c.cards.length)))
+      .child(div().min_w(0).truncate().text_size(TEXT.body).font_semibold().text_color(t.foreground).child(c.name))
+      .child(count(c.cards.length))
       .child(div().flex_1())
-      .when(folds, (el) => el.child(svg(icon(this.folded.has(c.name) ? "right" : "down")).size(12).flex_none().text_color(t.dim)));
+      .when(folds, (el) => el.child(icon(this.folded.has(c.name) ? "chevron-right" : "chevron-down", { size: 12, color: t.dim })));
   }
 
   columnsView(t) {
-    const view = this.view(), entry = this.data.get(view.id), k = this.k;
-    if (!entry?.issues) return div().flex_1().min_w(0).p(20).child(div().w_full().whitespace_normal().text_color(entry?.error ? t.ansi1 : t.dim).child(entry?.error ?? "Loading…"));
+    const view = this.view(), entry = this.data.get(view.id);
+    if (!entry?.issues) return div().flex_1().min_w(0).p(20).child(entry?.error
+      ? failure("Jira didn’t answer for this view", { text: entry.error, retry: (_e, cx) => { this.loadView(view, cx); cx.notify(); } })
+      : loading("Loading…"));
     const inView = new Set(entry.issues.map((i) => i.key));
     const prOnly = (view.prs ?? []).flatMap((role) => this.prs?.[role] ?? []).filter((p) => !inView.has(keyIn(p.branch) ?? keyIn(p.title)))
       .map((p) => ({ key: keyIn(p.branch) ?? keyIn(p.title) ?? `PR #${p.id}`, summary: p.title, status: "PR", type: "PR", project: p.repo, prOnly: p }));
     const cols = layoutColumns(view, entry.issues, entry.columns ?? this.columns, prOnly);
-    if (!cols.length) return div().flex_1().p(20).child(k.text("meta", "Nothing in this view"));
+    if (!cols.length) return div().flex_1().p(20).child(empty({ icon: "inbox", title: "Nothing in this view" }));
     // In a narrow sidebar the columns are sections of one list.
     if (this.width < 760) return div().flex_1().min_h(0).w_full().relative().child(v_flex().id("bd-list").absolute().inset_0().overflow_y_scroll().gap(2).px(10).pt(10).pb(14)
       .children(cols.flatMap((c, ci) => [this.statusHeader(t, c, true).mt(ci ? 14 : 0).mb(2).flex_shrink_0(), ...(this.folded.has(c.name) ? [] : c.cards.map((card) => this.card(t, card).flex_shrink_0()))])));
@@ -929,181 +968,166 @@ export class BoardView {
 
   // status: shown where the column doesn't say it (the search).
   card(t, card, status = null) {
-    const k = this.k, { wt, space, agent, pr } = this.local(card.key), me = this.me;
+    const { wt, space, agent, pr } = this.local(card.key), me = this.me;
     const role = card.prOnly ? "review" : me && card.assigneeName !== me && card.reviewerName === me ? "review"
       : me && card.assigneeName !== me && card.testerName === me ? "test" : null;
     const selected = this.selected === card.key, hovered = this.hoverCard === card.key;
     const metas = [];
-    if (wt) metas.push(k.meta("branch", wt.repo));
-    else if (card.prOnly) metas.push(k.meta("branch", card.prOnly.repo));
+    if (wt) metas.push(branchText(wt.repo));
+    else if (card.prOnly) metas.push(branchText(card.prOnly.repo));
     const thePr = pr ?? card.prOnly;
-    if (thePr) metas.push(h_flex().gap(4).items_center().flex_none().child(k.dot(this.prColor(t, thePr), 6))
-      .child(k.text("meta", `#${thePr.id}${thePr.comments ? ` · ${thePr.comments}` : ""}`, SIZE.meta)));
-    return v_flex().id(`bd-card-${card.key}`).w_full().px(11).py(9).gap(5).rounded(9).cursor_pointer().relative()
+    if (thePr) metas.push(h_flex().gap(4).items_center().flex_none().child(dot(this.prColor(t, thePr), 6))
+      .child(say(`#${thePr.id}${thePr.comments ? ` · ${thePr.comments}` : ""}`)));
+    return v_flex().id(`bd-card-${card.key}`).w_full().px(11).py(9).gap(5).rounded(RADIUS.menu).cursor_pointer().relative()
       .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
       .on_hover((h, cx) => { this.hoverCard = h ? card.key : this.hoverCard === card.key ? null : this.hoverCard; cx.notify(); })
       .on_click((_e, cx) => (card.prOnly && !keyIn(card.key) ? this.openReview(card.prOnly) : this.openIssue(card.key, cx)))
-      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
-        .child(k.square(this.typeColor(t, card.type)))
-        .child(k.mono(card.key, "secondary"))
+      .child(h_flex().gap(6).items_center().text_size(TEXT.meta).text_color(t.dim)
+        .child(square(this.typeColor(t, card.type)))
+        .child(keyText(card.key))
         .child(div().min_w(0).truncate().child(card.type))
         .child(div().flex_1())
         .when(Boolean(status), (el) => el.child(div().flex_none().when(hovered, (x) => x.opacity(0)).child(status)))
-        .when(Boolean(role), (el) => el.child(k.tag(role).when(hovered, (x) => x.opacity(0))))
-        .when(Boolean(agent), (el) => el.child(k.dot(this.agentColor(t, agent.status)).when(hovered, (x) => x.opacity(0)))))
+        .when(Boolean(role), (el) => el.child(tag(role).when(hovered, (x) => x.opacity(0))))
+        .when(Boolean(agent), (el) => el.child(dot(this.agentColor(t, agent.status)).when(hovered, (x) => x.opacity(0)))))
       // Hover actions float over the card's corner so the card's layout never changes under the pointer.
       .when(hovered, (el) => el.child(h_flex().absolute().top(4).right(4).gap(2)
-        .child(k.iconButton(`bd-go-${card.key}`, "play", space ? "Open session" : "Start session",
-          (_e, cx) => { cx.stop_propagation(); space ? this.openSession(card, cx) : this.openStart(card, cx); }))
-        .child(anchor(k.iconButton(`bd-more-${card.key}`, "more", "More", (_e, cx) => { cx.stop_propagation(); this.cardMenu(card, `bd-more-${card.key}`); }), `bd-more-${card.key}`))))
+        .child(iconButton(`bd-go-${card.key}`, "play", space ? "Open session" : "Start session",
+          (_e, cx) => (space ? this.openSession(card, cx) : this.openStart(card, cx))))
+        .child(iconButton(`bd-more-${card.key}`, "ellipsis", "More", () => this.cardMenu(card, `bd-more-${card.key}`), { popover: `bd-more-${card.key}` }))))
       .child(div().line_height("17px").whitespace_normal().max_h(34).overflow_hidden().text_color(t.foreground).child(card.summary))
       .when(metas.length > 0, (el) => el.child(h_flex().gap(10).items_center().min_w(0).overflow_hidden().children(metas)));
   }
 
   detail(t) {
-    const issue = this.issue, d = issue.data, k = this.k;
+    const issue = this.issue, d = issue.data;
     const { pr, space, agent } = this.local(issue.key);
     const card = this.allCards().find((c) => c.key === issue.key) ?? { key: issue.key, summary: d?.summary ?? "", project: issue.key.split("-")[0], type: d?.type };
     let body;
-    if (issue.loading) body = [div().p(16).child(k.text("meta", "Loading…"))];
-    else if (issue.error) body = [div().p(16).child(k.text("danger", issue.error))];
+    if (issue.loading) body = [loading("Loading…")];
+    else if (issue.error) body = [failure("Jira didn’t give the task", { text: issue.error, retry: (_e, cx) => this.openIssue(issue.key, cx) })];
     else if (issue.tab === "comments") body = d.comments.length ? d.comments.map((c) => v_flex().px(16).py(10).gap(6).border_b(1).border_color(t.border).flex_shrink_0()
-      .child(h_flex().gap(8).child(div().font_medium().child(c.author)).child(k.text("meta", this.ago(c.created), 11.5)))
-      .child(TextView.html(`bd-c-${c.id}`, c.html).selectable(true))) : [div().p(16).child(k.text("meta", "No comments"))];
+      .child(h_flex().gap(8).child(div().font_medium().child(c.author)).child(say(this.ago(c.created))))
+      .child(TextView.html(`bd-c-${c.id}`, c.html).selectable(true))) : [empty({ icon: "message-square", title: "No comments" })];
     else if (issue.tab === "links") body = d.links.length ? d.links.map((l, n) => h_flex().id(`bd-link-${n}`).px(16).h(32).gap(8).items_center().cursor_pointer().flex_shrink_0()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.openIssue(l.key, cx))
-      .child(div().w(110).flex_none().truncate().text_size(11.5).text_color(t.dim).child(l.kind ?? ""))
-      .child(k.mono(l.key, "secondary"))
+      .child(div().w(110).flex_none().truncate().text_size(TEXT.meta).text_color(t.dim).child(l.kind ?? ""))
+      .child(keyText(l.key))
       .child(div().flex_1().min_w(0).truncate().child(l.summary))
-      .child(k.text("meta", l.status, 11.5))) : [div().p(16).child(k.text("meta", "No links"))];
+      .child(say(l.status))) : [empty({ icon: "list", title: "No links" })];
     else body = [div().px(16).py(14).flex_shrink_0().child(d.descriptionHtml ? TextView.html(`bd-desc-${d.key}`, d.descriptionHtml).selectable(true)
       .on_link_click((url, cx) => { const key = keyIn(url); if (key && url.includes("/browse/")) this.openIssue(key, cx); else cx.open_url(url); })
-      : k.text("meta", "No description"))];
+      : empty({ icon: "file-text", title: "No description" }))];
     return v_flex().w(560).flex_none().h_full().min_h(0)
       .child(v_flex().px(16).pt(14).pb(12).gap(10).border_b(1).border_color(t.border)
         .child(h_flex().gap(7).items_center()
-          .child(k.square(this.typeColor(t, d?.type ?? card.type)))
-          .child(k.mono(issue.key, "secondary"))
+          .child(square(this.typeColor(t, d?.type ?? card.type)))
+          .child(keyText(issue.key))
           .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(d ? [d.type, d.parent ? `in ${d.parent.key}` : null].filter(Boolean).join(" · ") : ""))
-          .child(k.iconButton("bd-jira", "ext", "Open in Jira", (_e, cx) => cx.open_url(`${this.server()}/browse/${issue.key}`)))
-          .child(anchor(k.iconButton("bd-dmore", "more", "More", () => this.cardMenu(card, "bd-dmore")), "bd-dmore"))
-          .when(!this.solo, (el) => el.child(k.iconButton("bd-close", "x", "Close", (_e, cx) => this.back(cx)))))
+          .child(iconButton("bd-jira", "external-link", "Open in Jira", (_e, cx) => cx.open_url(`${this.server()}/browse/${issue.key}`)))
+          .child(iconButton("bd-dmore", "ellipsis", "More", () => this.cardMenu(card, "bd-dmore"), { popover: "bd-dmore" }))
+          .when(!this.solo, (el) => el.child(iconButton("bd-close", "x", "Close", (_e, cx) => this.back(cx)))))
         .when(Boolean(d), (el) => el
-          .child(div().text_size(SIZE.title).font_semibold().line_height("21px").whitespace_normal().child(d.summary))
+          .child(div().text_size(TEXT.title).font_semibold().line_height("21px").whitespace_normal().child(d.summary))
           .child(h_flex().gap(8)
-            .child(space ? k.button("bd-session", "Open session", (_e, cx) => this.openSession(card, cx), { kind: "solid", name: "play" })
-              : k.button("bd-session", "Start session", (_e, cx) => this.openStart(card, cx), { kind: "solid", name: "play" }))
-            .child(anchor(k.button("bd-status", `${d.status}`, (_e, cx) => this.openTransitions(cx), { name: "down", disabled: this.busy === "move" }), "bd-status")))
+            .child(space ? button("bd-session", "Open session", (_e, cx) => this.openSession(card, cx), { kind: "primary", icon: "play" })
+              : button("bd-session", "Start session", (_e, cx) => this.openStart(card, cx), { kind: "primary", icon: "play" }))
+            .child(button("bd-status", `${d.status}`, (_e, cx) => this.openTransitions(cx), { popover: "bd-status", disabled: this.busy === "move" })
+              .child(this.busy === "transitions" ? icon("loader-circle", { size: 12 }).spin(900) : icon("chevron-down", { size: 12 }))))
           .child(v_flex()
             .children([
-              d.assignee && k.fact("bd-f-assignee", "Assignee", d.assignee),
-              d.reviewer && k.fact("bd-f-reviewer", "Reviewer", d.reviewer === this.myName ? "you" : d.reviewer),
-              d.tester && k.fact("bd-f-tester", "Tester", d.tester),
-              d.sprint && k.fact("bd-f-sprint", "Sprint", d.sprint),
-              pr && k.fact("bd-f-pr", "Pull request", h_flex().gap(6).items_center().min_w(0).child(k.dot(this.prColor(t, pr)))
+              d.assignee && fact("bd-f-assignee", "Assignee", d.assignee),
+              d.reviewer && fact("bd-f-reviewer", "Reviewer", d.reviewer === this.myName ? "you" : d.reviewer),
+              d.tester && fact("bd-f-tester", "Tester", d.tester),
+              d.sprint && fact("bd-f-sprint", "Sprint", d.sprint),
+              pr && fact("bd-f-pr", "Pull request", h_flex().gap(6).items_center().min_w(0).child(dot(this.prColor(t, pr)))
                 .child(div().min_w(0).truncate().child(`#${pr.id} · ${pr.repo}${pr.comments ? ` · ${pr.comments} comments` : ""}`)),
                 { onClick: () => this.openReview(pr), go: "Review" }),
-              space && k.fact("bd-f-session", "Session", h_flex().gap(6).items_center().min_w(0)
-                .child(k.dot(this.agentColor(t, agent?.status))).child(div().min_w(0).truncate().child(`${space.name}${agent ? ` · agent ${agent.status}` : ""}`)),
+              space && fact("bd-f-session", "Session", h_flex().gap(6).items_center().min_w(0)
+                .child(dot(this.agentColor(t, agent?.status))).child(div().min_w(0).truncate().child(`${space.name}${agent ? ` · agent ${agent.status}` : ""}`)),
                 { onClick: (_e, cx) => this.openSession(card, cx), go: "Open" }),
             ].filter(Boolean)))))
       .when(Boolean(d), (el) => el.child(h_flex().px(16).border_b(1).border_color(t.border)
-        .child(k.tabs("bd-tab", [["description", "Description"], ["comments", `Comments ${d.comments.length || ""}`.trim()], ["links", `Links ${d.links.length || ""}`.trim()]],
-          issue.tab, (value, cx) => { issue.tab = value; cx.notify(); }))))
+        .child(tabs("bd-tab", [{ value: "description", label: "Description" }, { value: "comments", label: "Comments", count: d.comments.length || undefined },
+          { value: "links", label: "Links", count: d.links.length || undefined }], issue.tab, (value, cx) => { issue.tab = value; cx.notify(); }).pt(8).flex_1().border_color(tint(t.border, 0)))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("bd-detail").absolute().inset_0().overflow_y_scroll().children(body.map((b) => b.flex_shrink_0())))
         .child(Scrollbar.vertical("bd-detail").absolute().inset_0()))
       .when(issue.tab === "comments", (el) => el.child(v_flex().p(12).gap(8).border_t(1).border_color(t.border)
-        .child(div().id("bd-comment").p(8).rounded(7).border_1().border_color(t.input).bg(t.raised).cursor_text()
-          .child(Textarea.new(issue.comment).w_full().text_size(SIZE.body).text_color(t.foreground)))
-        .child(h_flex().justify_end().child(k.button("bd-comment-send", this.busy === "comment" ? "Sending…" : "Comment", (_e, cx) => this.sendComment(cx))))));
+        .child(this.area(t, "bd-comment", Textarea.new(issue.comment).w_full().text_size(TEXT.body).text_color(t.foreground)))
+        .child(h_flex().justify_end().child(button("bd-comment-send", this.busy === "comment" ? "Sending…" : "Comment", (_e, cx) => this.sendComment(cx), { disabled: this.busy === "comment" })))));
   }
 
-  dialogLayer(t) {
-    const d = this.dialog;
-    const layer = (child) => div().id("bd-layer").absolute().inset_0().bg("#00000066").flex().justify_center().items_start().pt(70)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.closeDialog(cx)).child(child.on_click((_e, cx) => cx.stop_propagation()));
-    if (d.kind === "start") return layer(this.startDialog(t, d));
-    if (d.kind === "view") return layer(this.viewDialog(t, d));
-    if (d.kind === "settings") return layer(this.settingsDialog(t, d));
-    return div();
-  }
-
-  options(t, id, list, current, onPick) {
-    return h_flex().flex_wrap().gap(6).children(list.map((o, n) => {
-      const on = JSON.stringify(o.id) === JSON.stringify(current);
-      return div().id(`${id}-${n}`).h(26).px(10).flex().items_center().rounded(6).cursor_pointer().border_1().border_color(on ? t.muted : t.border)
-        .when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { onPick(o.id); cx.notify(); }).child(o.label);
-    }));
+  options(id, list, current, onPick) {
+    return segments(id, list.map((o) => ({ value: o.id, label: o.label })), current, (value, cx) => { onPick(value); cx.notify(); }).flex_wrap();
   }
 
   label(t, text) {
-    return div().mb(6).text_size(11).text_color(t.dim).child(text);
+    return div().mb(6).text_size(TEXT.meta).text_color(t.dim).child(text);
   }
 
-  field(t, id, el, mono) {
-    return div().id(id).min_h(32).px(10).py(6).flex().items_center().rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
-      .when(mono, (x) => x.font_family(this.mono).text_size(12)).child(el);
+  // A frame for a Textarea (the kit's field is one line high).
+  area(t, id, el, monospace) {
+    return div().id(id).min_h(34).px(10).py(7).flex().items_center().rounded(RADIUS.control).border_1().border_color(t.input).bg(t.surface).cursor_text()
+      .when(Boolean(monospace), (x) => x.font_family(mono()).text_size(TEXT.body)).child(el);
   }
 
   startDialog(t, d) {
-    const k = this.k;
     const repoOpts = [...new Set([...(d.wt ? [d.wt.repo] : []), ...d.repos.slice(0, 3), ...(d.repo ? [d.repo] : [])])].map((n) => ({ id: n, label: n }));
     const other = this.repos.filter((r) => !repoOpts.some((o) => o.id === r.name));
-    return v_flex().id("bd-start").w(this.dialogWidth()).p(18).gap(14).rounded(12).bg(t.popover).border_1().border_color(t.input)
-      .child(v_flex().gap(4).child(h_flex().gap(7).items_center().child(k.square(this.typeColor(t, d.card.type))).child(k.mono(d.card.key, "secondary")))
-        .child(div().text_size(14).font_semibold().whitespace_normal().child(d.card.summary)))
-      .child(v_flex().child(this.label(t, "Repository"))
-        .child(d.wt ? k.text("secondary", `${d.wt.repo} — the worktree exists: ${d.wt.path}`)
-          : v_flex().gap(6).child(this.options(t, "bd-repo", repoOpts, d.repo, (id) => { d.repo = id; }))
-            .when(Boolean(d.why), (el) => el.child(k.text("meta", `suggested: ${d.why}`, 11.5)))
-            .when(other.length > 0 && !d.showOther, (el) => el.child(k.button("bd-repo-more", `Other… (${other.length})`, (_e, cx) => { d.showOther = true; cx.notify(); }, { kind: "ghost" })))
-            .when(d.showOther, (el) => el.child(this.options(t, "bd-repo-other", other.map((r) => ({ id: r.name, label: r.name })), d.repo, (id) => { d.repo = id; })))))
-      .child(v_flex().child(this.label(t, d.pr && d.reviewing ? "Branch (the PR's)" : "Branch"))
-        .child(this.field(t, "bd-branch", Input.new(d.branchInput).w_full().text_color(t.foreground), true)))
-      .child(v_flex().child(this.label(t, "Agent")).child(this.options(t, "bd-agent", d.agents, d.agent, (id) => { d.agent = id; })))
-      .child(v_flex().child(this.label(t, "First message"))
-        .child(this.field(t, "bd-msg", Textarea.new(d.message).w_full().text_size(SIZE.body).text_color(t.foreground))))
-      .child(h_flex().gap(8).justify_end()
-        .child(k.button("bd-start-cancel", "Cancel", (_e, cx) => this.closeDialog(cx), { kind: "ghost" }))
-        .child(k.button("bd-start-go", d.wt ? "Open space & start" : "Create worktree & start", (_e, cx) => this.startSession(cx), { kind: "solid", name: "play" })));
+    const head = v_flex().gap(4).child(h_flex().gap(7).items_center().child(square(this.typeColor(t, d.card.type))).child(keyText(d.card.key)))
+      .child(div().text_size(TEXT.title).font_semibold().whitespace_normal().child(d.card.summary));
+    return this.dialogFrame(t, "bd-start", head, [
+      v_flex().child(this.label(t, "Repository"))
+        .child(d.wt ? div().text_color(t.muted).whitespace_normal().child(`${d.wt.repo} — the worktree exists: ${d.wt.path}`)
+          : v_flex().gap(6).child(this.options("bd-repo", repoOpts, d.repo, (id) => { d.repo = id; }))
+            .when(Boolean(d.why), (el) => el.child(say(`suggested: ${d.why}`)))
+            .when(other.length > 0 && !d.showOther, (el) => el.child(h_flex().child(button("bd-repo-more", `Other… (${other.length})`, (_e, cx) => { d.showOther = true; cx.notify(); }, { kind: "ghost", size: "sm" }))))
+            .when(Boolean(d.showOther), (el) => el.child(this.options("bd-repo-other", other.map((r) => ({ id: r.name, label: r.name })), d.repo, (id) => { d.repo = id; })))),
+      v_flex().child(this.label(t, d.pr && d.reviewing ? "Branch (the PR's)" : "Branch"))
+        .child(field("bd-branch", Input.new(d.branchInput).w_full().text_color(t.foreground), { monospace: true })),
+      v_flex().child(this.label(t, "Agent")).child(this.options("bd-agent", d.agents, d.agent, (id) => { d.agent = id; })),
+      v_flex().child(this.label(t, "First message"))
+        .child(this.area(t, "bd-msg", Textarea.new(d.message).w_full().text_size(TEXT.body).text_color(t.foreground))),
+    ], [
+      button("bd-start-cancel", "Cancel", () => d.close(), { kind: "ghost" }),
+      button("bd-start-go", d.wt ? "Open space & start" : "Create worktree & start", this.onBoard(d, (cx) => this.startSession(d, cx)), { kind: "primary", icon: "play" }),
+    ]);
   }
 
   viewDialog(t, d) {
-    const v = d.draft, k = this.k;
+    const v = d.draft;
     const toggle = (list, value) => (list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
     const statuses = [...new Set([...(this.data.get(this.view().id)?.issues ?? []).map((i) => i.status), ...v.hide])];
     const multi = (id, list, selected, onPick) => h_flex().flex_wrap().gap(6).children(list.map((o, n) => {
       const on = selected.includes(o.id);
-      return h_flex().id(`${id}-${n}`).h(26).px(9).gap(6).items_center().rounded(6).cursor_pointer().border_1().border_color(on ? t.muted : t.border)
-        .when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { onPick(o.id); cx.notify(); })
-        .child(svg(icon(on ? "check" : "dot-pending")).size(12).text_color(on ? t.foreground : t.dim)).child(o.label);
+      return button(`${id}-${n}`, o.label, (_e, cx) => { onPick(o.id); cx.notify(); }, { size: "sm", kind: on ? "secondary" : "ghost", icon: on ? "check" : "circle-dashed" });
     }));
-    return v_flex().id("bd-view-edit").w(this.dialogWidth()).p(18).gap(14).rounded(12).bg(t.popover).border_1().border_color(t.input)
-      .child(div().text_size(14).font_semibold().child(d.isNew ? "New view" : "Edit view"))
-      .child(v_flex().child(this.label(t, "Name")).child(this.field(t, "bd-v-name", Input.new(d.name).w_full().text_color(t.foreground))))
-      .child(v_flex().child(this.label(t, "Source")).child(this.options(t, "bd-v-src", [{ id: "jql", label: "JQL" }, { id: "board", label: "Jira board + quick filter" }], v.source, (id) => { v.source = id; })))
-      .when(v.source === "jql", (el) => el.child(v_flex().child(this.label(t, "JQL"))
-        .child(this.field(t, "bd-v-jql", Textarea.new(d.jql).w_full().font_family(this.mono).text_size(12).text_color(t.foreground), true))
+    const save = (_e, cx) => {
+      if (v.source === "board" && !v.board) { d.picker ??= this.boardPicker(); cx.notify(); return; }
+      this.onBoard(d, (cx) => this.saveView(d, cx))();
+    };
+    return this.dialogFrame(t, "bd-view-edit", div().text_size(TEXT.title).font_semibold().child(d.isNew ? "New view" : "Edit view"), [
+      v_flex().child(this.label(t, "Name")).child(field("bd-v-name", Input.new(d.name).w_full().text_color(t.foreground))),
+      v_flex().child(this.label(t, "Source")).child(this.options("bd-v-src", [{ id: "jql", label: "JQL" }, { id: "board", label: "Jira board + quick filter" }], v.source, (id) => { v.source = id; })),
+      ...(v.source === "jql" ? [v_flex().child(this.label(t, "JQL"))
+        .child(this.area(t, "bd-v-jql", Textarea.new(d.jql).w_full().font_family(mono()).text_size(TEXT.body).text_color(t.foreground), true))
         .child(h_flex().mt(6).gap(8).items_center()
-          .child(k.button("bd-v-check", "Check", (_e, cx) => this.checkJql(cx), { kind: "ghost", name: "check" }))
-          .when(Boolean(d.check), (el) => el.child(k.text(d.check.error ? "danger" : "secondary",
-            d.check.loading ? "Checking…" : d.check.error ? d.check.error : `${d.check.count} issues`, 11.5))))))
-      .when(v.source === "board", (el) => el.child(v_flex().child(this.label(t, "Jira board"))
+          .child(button("bd-v-check", "Check", (_e, cx) => this.checkJql(d, cx), { kind: "ghost", size: "sm", icon: "check" }))
+          .when(Boolean(d.check), (el) => el.child(say(d.check.loading ? "Checking…" : d.check.error ? d.check.error : `${d.check.count} issues`, d.check.error ? t.ansi1 : t.muted))))] : []),
+      ...(v.source === "board" ? [v_flex().child(this.label(t, "Jira board"))
         .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(d.info?.id === v.board ? d.info.name : v.board ? `Board ${v.board}` : "Not chosen"))
-          .child(k.button("bd-v-board", d.picker ? "Cancel" : "Change…", (_e, cx) => { d.picker = d.picker ? null : this.boardPicker(); cx.notify(); })))
-        .when(Boolean(d.picker), (x) => x.child(div().h(6)).child(this.pickerView(t, "bd-v-pick", d.picker, (b, cx) => { d.picker = null; v.board = b.id; v.quickFilter = null; this.loadInfo(d, cx); }))))
-        .when(d.info?.id === v.board && d.info?.quickFilters.length > 0, (x) => x.child(v_flex().child(this.label(t, "Quick filter"))
-          .child(this.options(t, "bd-v-qf", [{ id: null, label: "None" }, ...d.info.quickFilters.map((f) => ({ id: f.id, label: f.name }))], v.quickFilter ?? null, (id) => { v.quickFilter = id; })))))
-      .child(v_flex().child(this.label(t, "Also show")).child(multi("bd-v-prs", [{ id: "REVIEWER", label: "PRs I review" }, { id: "AUTHOR", label: "PRs I authored" }], v.prs, (id) => { v.prs = toggle(v.prs, id); })))
-      .child(v_flex().child(this.label(t, "Columns")).child(this.options(t, "bd-v-cols",
-        [{ id: "board", label: v.source === "board" ? "The board’s" : this.columnsName ?? "Jira board" }, { id: "status", label: "Status" }, { id: "category", label: "Status category" }], v.columns, (id) => { v.columns = id; })))
-      .child(v_flex().child(this.label(t, "Hide statuses")).child(multi("bd-v-hide", statuses.map((s) => ({ id: s, label: s })), v.hide, (id) => { v.hide = toggle(v.hide, id); })))
-      .child(h_flex().gap(8).justify_end()
-        .child(k.button("bd-v-cancel", "Cancel", (_e, cx) => this.closeDialog(cx), { kind: "ghost" }))
-        .child(k.button("bd-v-save", "Save", (_e, cx) => this.saveView(cx), { kind: "solid" })));
+          .child(button("bd-v-board", d.picker ? "Cancel" : "Change…", (_e, cx) => { d.picker = d.picker ? null : this.boardPicker(); cx.notify(); })))
+        .when(Boolean(d.picker), (x) => x.child(div().h(6)).child(this.pickerView(t, "bd-v-pick", d.picker, (b, cx) => { d.picker = null; v.board = b.id; v.quickFilter = null; this.loadInfo(d, cx); })))
+        .when(d.info?.id === v.board && d.info?.quickFilters.length > 0, (x) => x.child(v_flex().mt(10).child(this.label(t, "Quick filter"))
+          .child(this.options("bd-v-qf", [{ id: null, label: "None" }, ...d.info.quickFilters.map((f) => ({ id: f.id, label: f.name }))], v.quickFilter ?? null, (id) => { v.quickFilter = id; }))))] : []),
+      v_flex().child(this.label(t, "Also show")).child(multi("bd-v-prs", [{ id: "REVIEWER", label: "PRs I review" }, { id: "AUTHOR", label: "PRs I authored" }], v.prs, (id) => { v.prs = toggle(v.prs, id); })),
+      v_flex().child(this.label(t, "Columns")).child(this.options("bd-v-cols",
+        [{ id: "board", label: v.source === "board" ? "The board’s" : this.columnsName ?? "Jira board" }, { id: "status", label: "Status" }, { id: "category", label: "Status category" }], v.columns, (id) => { v.columns = id; })),
+      v_flex().child(this.label(t, "Hide statuses")).child(multi("bd-v-hide", statuses.map((s) => ({ id: s, label: s })), v.hide, (id) => { v.hide = toggle(v.hide, id); })),
+    ], [
+      button("bd-v-cancel", "Cancel", () => d.close(), { kind: "ghost" }),
+      button("bd-v-save", "Save", save, { kind: "primary" }),
+    ]);
   }
 }

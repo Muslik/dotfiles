@@ -1,11 +1,12 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { settings, setShared, shared, window, exec, notify } from "herdr";
+import { setShared, shared, window, exec, notify } from "herdr";
 import { LOOP_LINKS } from "./loop-watch.js";
-import { ui, icon } from "./lib/ui/ui.js";
-import { anchor, popoverOpen, togglePopover } from "./lib/ui/popover.js";
+import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { menuHeight, menuState, menuView } from "./lib/ui/menu.js";
-import { MENU } from "./lib/ui/tokens.js";
+import { ICON, MENU, RADIUS, TEXT, tint } from "./lib/ui/tokens.js";
+import { brand, icon } from "./lib/ui/icons.js";
+import { button, checkbox, field, iconButton, row, tag } from "./lib/ui/controls.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
@@ -224,14 +225,14 @@ export class TaskBlock {
 
   // CHAIN: the epic and the parent, each with its status; a click shows it on the board, ↗ in Jira.
   chainRows(t, key) {
-    const e = this.entries.get(key), k = ui(t, settings().font ?? "JetBrains Mono");
-    return (e?.chain ?? []).map((a, i) => h_flex().id(`pt-chain-${a.key}`).min_h(28).px(8).mx(-8).gap(8).items_center().rounded(7).cursor_pointer()
+    const e = this.entries.get(key);
+    return (e?.chain ?? []).map((a, i) => h_flex().id(`pt-chain-${a.key}`).min_h(28).px(8).mx(-8).gap(8).items_center().rounded(RADIUS.control).cursor_pointer()
       .when(i > 0, (el) => el.pl(26)).hover((s) => s.bg(t.hover)).on_click(() => this.openCard(a.key))
-      .child(svg(icon(a.rel === "epic" ? "star" : "up")).size(12).flex_none().text_color(t.dim))
+      .child(icon(a.rel === "epic" ? "star" : "chevron-up", { size: ICON.sm, color: t.dim }))
       .child(div().flex_none().text_color(t.accent).child(a.key))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(a.summary))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child([a.type, a.status].filter(Boolean).join(" · ")))
-      .child(k.iconButton(`pt-chain-${a.key}-jira`, "ext", `Open ${a.key} in Jira`, (_e, cx) => { cx.stop_propagation(); cx.open_url(this.url(a.key)); })));
+      .child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child([a.type, a.status].filter(Boolean).join(" · ")))
+      .child(iconButton(`pt-chain-${a.key}-jira`, "external-link", `Open ${a.key} in Jira`, (_e, cx) => cx.open_url(this.url(a.key)), { size: "sm" })));
   }
 
   addLink(cx) {
@@ -273,20 +274,21 @@ export class TaskBlock {
 
   // DOCS: the task's pages, a row each; frames of one Figma file folded into one row.
   docsRows(t, key) {
-    const e = this.entries.get(key), k = ui(t, settings().font ?? "JetBrains Mono"), stop = (_e, cx) => cx.stop_propagation();
+    const e = this.entries.get(key);
     if (!e?.data) return [];
     this.openDocs ??= new Set();
     const rel = new Map((e.chain ?? []).map((a) => [a.key, a.rel]));
     const from = (l) => l.from === "jira" ? `from ${rel.get(l.of) === "epic" ? "epic " : ""}${l.of}` : l.from === "notes" ? "from notes" : "added";
     const docs = this.docs(e);
     const kind = { confluence: "Confluence", figma: "Figma", loop: "Loop" };
-    const glyph = { confluence: "details", figma: "figma", loop: "comment" };
-    const row = (id, l, title, sub, { indent = false, onClick } = {}) => h_flex().id(id).min_h(34).px(8).mx(-8).gap(10).items_center().rounded(7).cursor_pointer()
+    const glyph = (kind) => kind === "figma" ? brand("figma") : icon(kind === "loop" ? "message-square" : "info", { color: t.muted });
+    // Two lines (the page, then where it comes from): taller than the kit's one-line row.
+    const row = (id, l, title, sub, { indent = false, onClick } = {}) => h_flex().id(id).min_h(34).px(8).mx(-8).gap(10).items_center().rounded(RADIUS.control).cursor_pointer()
       .when(indent, (el) => el.pl(36)).hover((s) => s.bg(t.hover))
       .on_click(onClick ?? ((ev, cx) => ev?.modifiers?.platform ? cx.write_to_clipboard(l.url) : cx.open_url(l.url)))
-      .child(indent ? div().w(0) : svg(icon(glyph[l.kind])).size(14).flex_none().text_color(t.muted))
-      .child(v_flex().flex_1().min_w(0).child(div().truncate().child(title)).when(Boolean(sub), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(sub))))
-      .when(Boolean(l?.url) && !onClick, (el) => el.child(k.iconButton(`${id}-copy`, "copy", "Copy link", (_ev, cx) => { cx.stop_propagation(); cx.write_to_clipboard(l.url); })));
+      .child(indent ? div().w(0) : glyph(l.kind))
+      .child(v_flex().flex_1().min_w(0).child(div().truncate().child(title)).when(Boolean(sub), (el) => el.child(div().truncate().text_size(TEXT.meta).text_color(t.dim).child(sub))))
+      .when(Boolean(l?.url) && !onClick, (el) => el.child(iconButton(`${id}-copy`, "copy", "Copy link", (_ev, cx) => cx.write_to_clipboard(l.url), { size: "sm" })));
     const rows = [], files = new Map();
     for (const l of docs) {
       if (l.kind !== "figma") continue;
@@ -301,8 +303,8 @@ export class TaskBlock {
       done.add(file);
       if (frames.length === 1) { rows.push(row(`pt-doc-f-${l.id}`, l, `Figma · ${linkTitle(l)}`, from(l))); continue; }
       const open = this.openDocs.has(file);
-      rows.push(row(`pt-doc-f-${file}`, l, h_flex().gap(6).items_center().child(`Figma · ${l.title ?? "file"}`).child(div().text_size(11).text_color(t.dim).child(`${frames.length} frames`))
-        .child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim)), `from ${[...new Set(frames.map(from))].map((x) => x.replace(/^from /, "")).join(", ")}`,
+      rows.push(row(`pt-doc-f-${file}`, l, h_flex().gap(6).items_center().child(`Figma · ${l.title ?? "file"}`).child(div().text_size(TEXT.meta).text_color(t.dim).child(`${frames.length} frames`))
+        .child(icon(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim })), `from ${[...new Set(frames.map(from))].map((x) => x.replace(/^from /, "")).join(", ")}`,
         { onClick: (_ev, cx) => { if (open) this.openDocs.delete(file); else this.openDocs.add(file); this.changed(cx); } }));
       if (open) for (const f of frames) rows.push(row(`pt-doc-ff-${f.id}`, f, `frame ${f.node ?? "—"}`, null, { indent: true }));
     }
@@ -313,16 +315,16 @@ export class TaskBlock {
 
   // "+ Add a link", then the field to paste it in (Confluence, Figma or a Loop thread).
   addLinkRows(t, key, label) {
-    const k = ui(t, settings().font ?? "JetBrains Mono"), stop = (_e, cx) => cx.stop_propagation(), rows = [];
+    const stop = (_e, cx) => cx.stop_propagation(), rows = [];
     if (this.adding === key) {
-      rows.push(h_flex().id("pt-link-input").mt(6).h(30).px(10).gap(8).items_center().rounded(7).bg(t.raised).border_1().border_color(t.input).cursor_text()
-        .on_mouse_down("left", stop).on_click(stop)
-        .child(Input.new(this.linkInput).h_full().flex_1().text_color(t.foreground))
-        .child(k.iconButton("pt-link-cancel", "x", "Cancel", (_ev, cx) => { this.adding = null; this.linkError = null; this.changed(cx); })));
-      if (this.linkError) rows.push(div().mt(4).text_size(11.5).text_color(t.ansi1).child(this.linkError));
+      rows.push(h_flex().mt(6).gap(6).items_center()
+        .child(field("pt-link-input", Input.new(this.linkInput).w_full().text_color(t.foreground), { focused: true })
+          .flex_1().cursor_text().on_mouse_down("left", stop).on_click(stop))
+        .child(iconButton("pt-link-cancel", "x", "Cancel", (_ev, cx) => { this.adding = null; this.linkError = null; this.changed(cx); })));
+      if (this.linkError) rows.push(div().mt(4).text_size(TEXT.meta).text_color(t.blocked).child(this.linkError));
     } else {
-      rows.push(div().id(`pt-link-add-${label.length}`).mt(2).py(4).self_start().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
-        .on_click((_ev, cx) => { this.adding = key; this.linkError = null; this.linkInput.focus(); this.changed(cx); }).child(label));
+      rows.push(div().mt(2).self_start().child(button(`pt-link-add-${label.length}`, label.replace(/^\+ /, ""),
+        (_ev, cx) => { this.adding = key; this.linkError = null; this.linkInput.focus(); this.changed(cx); }, { kind: "ghost", size: "sm", icon: "plus" })));
     }
     return rows;
   }
@@ -339,35 +341,36 @@ export class TaskBlock {
   // link: what stands for the task when Jira can't be asked. Until it answers the block is there at its size, so nothing jumps.
   // The top of the Task tab, always in view: key, type, status with its moves, context for the agent, Jira; the summary.
   head(t, tones, key) {
-    const e = this.entries.get(key) ?? { key, open: new Set() }, d = e.data, k = ui(t, settings().font ?? "JetBrains Mono");
+    const e = this.entries.get(key) ?? { key, open: new Set() }, d = e.data;
     const bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
     const top = h_flex().gap(8).items_center().child(div().flex_none().font_semibold().text_color(t.accent).child(key));
     if (!d) return v_flex().gap(4)
-      .child(top.child(div().flex_1()).when(!e.error, (el) => el.child(bar(90))).child(k.iconButton("pt-jira", "ext", `Open ${key} in Jira`, (_e, cx) => cx.open_url(this.url(key)))))
-      .child(e.error ? div().whitespace_normal().text_size(11.5).text_color(t.dim).child(e.error) : h_flex().h(17).items_center().child(bar(320)));
-    const status = anchor(k.button("pt-status", h_flex().gap(5).items_center().child(d.status).child(svg(icon(e.busy ? "spin" : "down")).size(11).when(Boolean(e.busy), (el) => el.spin(900))),
-      (_e, cx) => this.openMoves(e, cx)), "pt-status").h(26).px(9).when(Boolean(e.returned), (el) => el.text_color(tones.bad));
+      .child(top.child(div().flex_1()).when(!e.error, (el) => el.child(bar(90))).child(iconButton("pt-jira", "external-link", `Open ${key} in Jira`, (_e, cx) => cx.open_url(this.url(key)))))
+      .child(e.error ? div().whitespace_normal().text_size(TEXT.meta).text_color(t.dim).child(e.error) : h_flex().h(17).items_center().child(bar(320)));
+    const status = button("pt-status", d.status, (_e, cx) => this.openMoves(e, cx), { size: "sm", popover: "pt-status" })
+      .child(e.busy ? icon("loader-circle", { size: ICON.sm }).spin(900) : icon("chevron-down", { size: ICON.sm }))
+      .when(Boolean(e.returned), (el) => el.text_color(tones.bad));
     return v_flex().gap(3)
-      .child(top.child(k.tag(d.type)).child(div().flex_1())
-        .child(k.iconButton("pt-context", "agent", "Give the task’s context to the agent", (_e, cx) => this.giveContext(e, cx)))
-        .child(status).child(k.iconButton("pt-jira", "ext", `Open ${d.key} in Jira`, (_e, cx) => cx.open_url(this.url(d.key)))))
-      .child(div().truncate().text_color(t.muted).tooltip(d.summary).child(d.summary));
+      .child(top.child(tag(d.type)).child(div().flex_1())
+        .child(iconButton("pt-context", "bot", "Give the task’s context to the agent", (_e, cx) => this.giveContext(e, cx)))
+        .child(status).child(iconButton("pt-jira", "external-link", `Open ${d.key} in Jira`, (_e, cx) => cx.open_url(this.url(d.key)))))
+      .child(div().id("pt-summary").truncate().text_color(t.muted).tooltip(d.summary).child(d.summary));
   }
 
   // The Task tab's own part: why it was sent back, what blocks it, its fields.
   fieldRows(t, tones, key) {
     const e = this.entries.get(key) ?? { key, open: new Set() }, d = e.data, stop = (_e, cx) => cx.stop_propagation();
     const bar = (w) => div().w(w).h(10).rounded(5).bg(t.raised);
-    const fact = (label, value) => h_flex().min_h(26).gap(10).items_start().py(4).child(div().w(132).flex_none().truncate().tooltip(label).text_color(t.muted).child(label)).child(div().flex_1().min_w(0).child(value));
+    const fact = (label, value) => h_flex().min_h(26).gap(10).items_start().py(4).child(div().id(`pt-fact-${label}`).w(132).flex_none().truncate().tooltip(label).text_color(t.muted).child(label)).child(div().flex_1().min_w(0).child(value));
     if (!d) return e.error ? [] : ["Assignee", ...this.fields().map((f) => f.name)].map((name) => fact(name, bar(130)));
-    const note = (tone, body) => v_flex().mb(6).px(10).py(8).gap(2).rounded(8).bg(`${tones[tone]}17`).border_1().border_color(`${tones[tone]}47`).line_height("17px").children(body);
+    const note = (tone, body) => v_flex().mb(6).px(10).py(8).gap(2).rounded(RADIUS.menu).bg(tint(tones[tone], 0.09)).border_1().border_color(tint(tones[tone], 0.28)).line_height("17px").children(body);
     const back = e.returned;
     return [
       ...(back ? [note("bad", [
         h_flex().gap(6).flex_wrap().child(div().font_semibold().child(`${back.from} → ${back.to}`)).child(div().text_color(t.muted).child(`${this.ago(back.at)} · ${back.by}`)),
         ...back.reasons.slice(0, 2).map((r, i) => h_flex().id(`pt-why-${i}`).gap(6).items_start().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`Open ${r.job}`)
           .on_click((_e, cx) => cx.open_url(r.url))
-          .child(div().flex_1().min_w(0).whitespace_normal().child(r.text)).child(svg(icon("ext")).size(12).mt(3).flex_none())),
+          .child(div().flex_1().min_w(0).whitespace_normal().child(r.text)).child(icon("external-link", { size: ICON.sm }).mt(3))),
       ])] : []),
       ...(e.moveError ? [note("warn", [div().font_semibold().child(`Jira didn’t move it to ${e.moveError.to}`), div().whitespace_normal().text_color(t.muted).child(e.moveError.text)])] : []),
       ...d.blockers.map((b) => fact("Blocked by", h_flex().id(`pt-block-${b.key}`).gap(7).cursor_pointer().tooltip(b.summary).on_click(() => this.openCard(b.key))
@@ -379,11 +382,11 @@ export class TaskBlock {
         if (!f.long) return fact(f.name, div().whitespace_normal().child(v.text));
         return v_flex().child(fact(f.name, h_flex().id(`pt-long-${f.id}`).gap(6).items_center().cursor_pointer()
           .on_click((_e, cx) => { if (open) e.open.delete(f.id); else e.open.add(f.id); this.changed(cx); })
-          .child(svg(icon("check")).size(12).text_color(tones.ok)).child(div().text_color(tones.ok).child("filled")).child(svg(icon(open ? "down" : "right")).size(11).text_color(t.dim))))
-          .when(open, (el) => el.child(div().id(`pt-text-${f.id}`).mb(6).p(10).rounded(7).bg(t.raised).on_click(stop)
+          .child(icon("check", { size: ICON.sm, color: tones.ok })).child(div().text_color(tones.ok).child("filled")).child(icon(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim }))))
+          .when(open, (el) => el.child(div().id(`pt-text-${f.id}`).mb(6).p(10).rounded(RADIUS.control).bg(t.raised).on_click(stop)
             .child(v.html ? TextView.html(`pt-html-${e.key}-${f.id}`, v.html).selectable(true) : div().whitespace_normal().child(v.text))));
       }),
-      ...(e.error ? [div().mt(4).whitespace_normal().text_size(11.5).text_color(t.dim).child(`Not updated: ${e.error}`)] : []),
+      ...(e.error ? [div().mt(4).whitespace_normal().text_size(TEXT.meta).text_color(t.dim).child(`Not updated: ${e.error}`)] : []),
     ];
   }
 
@@ -391,30 +394,27 @@ export class TaskBlock {
 
   settingsRows(t) {
     const fields = this.fields(), put = (next, cx) => { this.save({ taskFields: next }); this.stale(); this.changed(cx); };
-    const small = (id, name, label, on, act) => div().id(id).size(22).flex_none().flex().items_center().justify_center().rounded(5).text_color(on ? t.muted : t.border)
-      .when(on, (el) => el.cursor_pointer().tooltip(label).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => act(cx))).child(svg(icon(name)).size(12));
+    const small = (id, name, label, on, act) => iconButton(id, name, label, (_e, cx) => act(cx), { size: "sm", disabled: !on });
     const swap = (i, j) => fields.map((f, n) => n === i ? fields[j] : n === j ? fields[i] : f);
+    const warn = (f, cx) => put(fields.map((x) => x.id === f.id ? { ...x, warn: !x.warn } : x), cx);
     const rows = fields.map((f, i) => h_flex().h(34).pl(10).pr(6).gap(4).items_center().when(i > 0, (el) => el.border_t(1).border_color(t.border))
       .child(div().flex_1().min_w(0).truncate().child(f.name))
-      .child(h_flex().id(`pf-warn-${f.id}`).gap(6).items_center().px(6).h(24).rounded(6).cursor_pointer().text_size(11.5).text_color(f.warn ? t.foreground : t.dim).hover((s) => s.bg(t.hover))
-        .tooltip("Mark it when it is empty").on_click((_e, cx) => put(fields.map((x) => x.id === f.id ? { ...x, warn: !x.warn } : x), cx))
-        .child(div().size(13).flex_none().flex().items_center().justify_center().rounded(3).border_1().border_color(f.warn ? t.accent : t.dim)
-          .when(Boolean(f.warn), (el) => el.bg(t.accent).text_color(t.accent_foreground ?? t.background).child(svg(icon("check")).size(10)))).child("warn if empty"))
-      .child(small(`pf-up-${f.id}`, "up", "Move up", i > 0, (cx) => put(swap(i, i - 1), cx)))
-      .child(small(`pf-down-${f.id}`, "down", "Move down", i < fields.length - 1, (cx) => put(swap(i, i + 1), cx)))
+      .child(h_flex().id(`pf-warn-${f.id}`).gap(4).items_center().pr(6).h(24).rounded(RADIUS.control).cursor_pointer().text_size(TEXT.meta).text_color(f.warn ? t.foreground : t.dim).hover((s) => s.bg(t.hover))
+        .tooltip("Mark it when it is empty").on_click((_e, cx) => warn(f, cx))
+        .child(checkbox(`pf-warn-box-${f.id}`, Boolean(f.warn), (_e, cx) => warn(f, cx))).child("warn if empty"))
+      .child(small(`pf-up-${f.id}`, "chevron-up", "Move up", i > 0, (cx) => put(swap(i, i - 1), cx)))
+      .child(small(`pf-down-${f.id}`, "chevron-down", "Move down", i < fields.length - 1, (cx) => put(swap(i, i + 1), cx)))
       .child(small(`pf-x-${f.id}`, "x", "Don’t show", true, (cx) => put(fields.filter((x) => x.id !== f.id), cx))));
     const q = this.search.value().trim().toLowerCase(), used = new Set(fields.map((f) => f.id));
     const found = q ? (this.all ?? []).filter((f) => f.name.toLowerCase().includes(q)).sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name)).slice(0, 8) : [];
     const say = (text) => div().px(10).py(6).whitespace_normal().text_color(t.dim).child(text);
     return [
-      v_flex().rounded(8).border_1().border_color(t.border).children(rows.length ? rows : [say("Only the status, the assignee and what blocks the task")]),
-      div().id("pf-search").mt(8).h(32).px(10).flex().items_center().rounded(7).bg(t.raised).border_1().border_color(t.input).cursor_text()
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.search).h_full().w_full().text_color(t.foreground)),
-      ...(!q ? [] : [v_flex().mt(4).p(4).rounded(8).border_1().border_color(t.input).bg(t.popover).children(
+      v_flex().rounded(RADIUS.menu).border_1().border_color(t.border).children(rows.length ? rows : [say("Only the status, the assignee and what blocks the task")]),
+      field("pf-search", Input.new(this.search).w_full().text_color(t.foreground), { icon: "search" }).mt(8),
+      ...(!q ? [] : [v_flex().mt(4).p(4).rounded(RADIUS.menu).border_1().border_color(t.input).bg(t.popover).children(
         !this.all ? [say("Asking Jira for its fields…")] : this.allError ? [say(this.allError)] : !found.length ? [say("No such field in this Jira")]
-          : found.map((f) => h_flex().id(`pf-add-${f.id}`).h(28).px(8).gap(8).items_center().rounded(6).text_color(used.has(f.id) ? t.dim : t.foreground)
-            .when(!used.has(f.id), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { put([...fields, { id: f.id, name: f.name, long: f.long, warn: false }], cx); this.search.set_value(""); }))
-            .child(div().min_w(0).truncate().child(f.name)).child(div().flex_none().text_size(11).text_color(t.dim).child(used.has(f.id) ? "already shown" : f.type))))]),
+          : found.map((f) => row(`pf-add-${f.id}`, { title: f.name, meta: used.has(f.id) ? "already shown" : f.type, dim: used.has(f.id),
+            onClick: used.has(f.id) ? undefined : (_e, cx) => { put([...fields, { id: f.id, name: f.name, long: f.long, warn: false }], cx); this.search.set_value(""); } })))]),
     ];
   }
 }

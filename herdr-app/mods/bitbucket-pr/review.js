@@ -1,9 +1,15 @@
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { props, shared, setShared, theme, settings, run, spaces, agents, checking, appHome, closeOverlay, nextCommand } from "herdr";
 import { readToken, loadChanges, loadDiff, loadThreads, setResolved, countsAsOpen, downloadRaw,
   loadReview, pendingComments, createComment, editComment, deleteComment, loadPrState, mySlug, finishReview, discardReview, setStatus } from "./bitbucket.js";
-import { DiffReview, fileTree, highlightDiff, plain, icon, IMAGE } from "./lib/review/review-core.js";
+import { DiffReview, fileTree, highlightDiff, plain, IMAGE } from "./lib/review/review-core.js";
+import { ICON, RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
+import { icon } from "./lib/ui/icons.js";
+import { button, empty, failure, iconButton, loading, pill, section, segments } from "./lib/ui/controls.js";
+import { confirm } from "./lib/ui/dialog.js";
+import { openDialog } from "./lib/ui/popover.js";
+import { chooser } from "./task.js";
 
 const GENERAL = "\u0000general";
 const OUTDATED = "\u0000outdated";
@@ -35,12 +41,12 @@ export class ReviewView extends DiffReview {
     this.composer = null;
     this.editing = new Map();
     this.finishing = null;
-    this.confirmDiscard = false;
     this.prState = null;
     this.slug = null;
     this.stateKey = `bitbucket-pr.review-state.${p.tab ?? "any"}`;
     this.handle = cx.focus_handle();
     this.born = Date.now();
+    this.choose = chooser(cx);
     if (!checking()) {
       this.handle.focus();
       cx.spawn(async (cx) => {
@@ -324,6 +330,7 @@ export class ReviewView extends DiffReview {
   write(label, job, cx, after) {
     if (this.writing) return;
     this.writing = label;
+    this.finishing?.redraw?.();
     this.redraw(cx);
     cx.spawn(async (cx) => {
       try {
@@ -334,6 +341,7 @@ export class ReviewView extends DiffReview {
         this.error = `${label} failed: ${this.describe(e)}`;
       }
       this.writing = null;
+      this.finishing?.redraw?.();
       this.redraw(cx);
     });
   }
@@ -404,37 +412,51 @@ export class ReviewView extends DiffReview {
     this.write("Delete", (server, token) => deleteComment(server, token, this.ref, c.id, c.version), cx);
   }
 
+  // A dialog over the window: its summary field is made in the dialog's copy (setup); the publish runs in this one.
   openFinish(status, cx) {
-    this.finishing?.state.release();
-    const state = TextareaState.new({ placeholder: "Summary (optional)…" });
-    state.set_auto_grow(3, 8);
-    this.finishing = { state, status: status ?? (this.myStatus() === "APPROVED" ? "APPROVED" : "UNAPPROVED") };
+    if (this.finishing) return;
+    const f = this.finishing = { state: null, close: null, redraw: null, status: status ?? (this.myStatus() === "APPROVED" ? "APPROVED" : "UNAPPROVED") };
+    openDialog("rv-finish", ({ close, state }) => {
+      f.close = close;
+      return this.finishDialog(colors(), f, state.summary);
+    }, {
+      width: 560, height: 560,
+      setup: (cx) => {
+        const summary = TextareaState.new({ placeholder: "Summary (optional)…" });
+        summary.set_auto_grow(3, 8);
+        f.state = summary;
+        f.redraw = chooser(cx)(() => {});
+        return { summary };
+      },
+      onClose: () => {
+        f.state?.release();
+        if (this.finishing === f) this.finishing = null;
+      },
+    });
     this.redraw(cx);
   }
 
-  closeFinish(cx) {
-    this.finishing?.state.release();
-    this.finishing = null;
-    this.redraw(cx);
+  closeFinish() {
+    this.finishing?.close?.();
   }
 
   publish(cx) {
     const f = this.finishing;
+    if (!f?.state) return;
     const text = f.state.value().trim();
     this.write("Publish review", (server, token) => finishReview(server, token, this.ref, this.mine() ? { text } : { text, status: f.status, commit: this.prState?.latestCommit }), cx, () => {
       this.reviewMode = false;
-      this.closeFinish(cx);
+      this.closeFinish();
     });
   }
 
   discard(cx) {
-    if (!this.confirmDiscard) {
-      this.confirmDiscard = true;
-      this.redraw(cx);
-      return;
-    }
-    this.confirmDiscard = false;
-    this.write("Discard review", (server, token) => discardReview(server, token, this.ref), cx, () => { this.reviewMode = false; });
+    const drafts = this.draftCount();
+    cx.spawn(async (cx) => {
+      const yes = !drafts || await confirm({ title: `Discard ${drafts} pending comment${drafts === 1 ? "" : "s"}?`,
+        text: "They are deleted from your review; nobody has seen them.", ok: "Discard", danger: true });
+      if (yes) this.write("Discard review", (server, token) => discardReview(server, token, this.ref), cx, () => { this.reviewMode = false; });
+    });
   }
 
   // Approve / Needs work: with a draft, finishing the review carries the verdict; without one it is
@@ -490,17 +512,16 @@ export class ReviewView extends DiffReview {
     }
     const t = theme();
     this.t = t;
-    this.mono = settings().font ?? "JetBrains Mono";
+    this.mono = mono();
     this.ensureDiff(this.selected, cx);
     // A window is dragged by any press the mod doesn't stop: only the top bar moves it.
     const stop = (_e, cx) => cx.stop_propagation();
-    return v_flex().id("pr-review").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("pr-review").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(TEXT.body)
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         cx.stop_propagation();
-        if (this.finishing) this.closeFinish(cx);
-        else if (this.composer) this.closeComposer(cx);
+        if (this.composer) this.closeComposer(cx);
         else if (!this.replying.size && !this.editing.size) this.minimize();
       })
       .child(this.topBar(t))
@@ -508,37 +529,34 @@ export class ReviewView extends DiffReview {
       .child(h_flex().id("rv-body").flex_1().min_h(0).on_mouse_down("left", stop)
         .child(this.treePart(t, 260))
         .child(div().w(1).h_full().bg(t.border))
-        .child(this.diffPart(t, cx)))
-      .when(Boolean(this.finishing), (el) => el.relative().child(this.finishDialog(t)));
+        .child(this.diffPart(t, cx)));
   }
 
   topBar(t) {
     const all = this.files?.length ?? 0;
     const withThreads = (this.files ?? []).filter((f) => this.threadsFor(f.path).length).length;
     const open = this.openThreads().length;
-    const seg = (id, label, value) => div().id(id).px(9).py(3).rounded(5).cursor_pointer().text_size(12)
-      .when(this.filter === value, (el) => el.bg(t.raised).text_color(t.foreground)).when(this.filter !== value, (el) => el.text_color(t.muted))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { this.filter = value; this.redraw(cx); }).child(label);
+    // The title row drags the window; the tools row keeps its presses.
     return v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(32).px(12).gap(8).items_center()
-        .child(svg(icon("pr")).size(13).text_color(t.muted))
+        .child(icon("git-pull-request", { color: t.muted }))
         .child(div().font_medium().child(`#${this.ref?.id ?? ""}`))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.meta.title ?? ""))
-        .child(div().font_family(this.mono).text_size(11.5).text_color(t.dim).truncate().max_w(360).child(this.meta.from ? `${this.meta.from} → ${this.meta.to}` : "")))
-      .child(h_flex().h(36).px(10).gap(8).items_center()
-        .child(h_flex().p(2).rounded(7).bg(t.surface).child(seg("rv-all", `All files ${all}`, "all")).child(seg("rv-threads", `With threads ${withThreads}`, "threads")))
+        .child(div().font_family(this.mono).text_size(TEXT.meta).text_color(t.dim).truncate().max_w(360).child(this.meta.from ? `${this.meta.from} → ${this.meta.to}` : "")))
+      .child(h_flex().id("rv-tools").h(36).px(10).gap(8).items_center().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(segments("rv-filter", [{ value: "all", label: "All files", count: all }, { value: "threads", label: "With threads", count: withThreads }], this.filter,
+          (value, cx) => { this.filter = value; this.redraw(cx); }))
         .child(div().ml(6).text_color(open ? t.ansi3 : t.dim).child(open ? `${open} unresolved` : "No open threads"))
-        .child(this.iconButton("rv-prev", "up", "Previous unresolved", (_e, cx) => this.step(-1, cx)))
-        .child(this.iconButton("rv-next", "down", "Next unresolved", (_e, cx) => this.step(1, cx)))
+        .child(iconButton("rv-prev", "chevron-up", "Previous unresolved", (_e, cx) => this.step(-1, cx)))
+        .child(iconButton("rv-next", "chevron-down", "Next unresolved", (_e, cx) => this.step(1, cx)))
         .child(div().flex_1())
         .children(this.reviewControls(t))
         .child(div().w(1).h(18).bg(t.border))
-        .child(this.textButton("rv-resolved", this.showResolved ? "Hide resolved" : "Show resolved", this.showResolved ? "check" : null,
-          (_e, cx) => { this.showResolved = !this.showResolved; this.redraw(cx); }))
-        .child(this.iconButton("rv-refresh", "refresh", "Refresh", (_e, cx) => { this.diffs.clear(); this.load(cx); this.redraw(cx); }))
-        .when(Boolean(this.meta.url), (el) => el.child(this.iconButton("rv-open", "ext", "Open in Bitbucket", (_e, cx) => cx.open_url(this.meta.url))))
-        .child(this.iconButton("rv-minimize", "minimize", "Minimize (Esc)", () => this.minimize())));
+        .child(button("rv-resolved", this.showResolved ? "Hide resolved" : "Show resolved",
+          (_e, cx) => { this.showResolved = !this.showResolved; this.redraw(cx); }, { kind: "ghost", icon: this.showResolved ? "check" : undefined }))
+        .child(iconButton("rv-refresh", "refresh-cw", "Refresh", (_e, cx) => { this.diffs.clear(); this.load(cx); this.redraw(cx); }))
+        .when(Boolean(this.meta.url), (el) => el.child(iconButton("rv-open", "external-link", "Open in Bitbucket", (_e, cx) => cx.open_url(this.meta.url))))
+        .child(iconButton("rv-minimize", "minimize-2", "Minimize (Esc)", () => this.minimize())));
   }
 
   fileList(t) {
@@ -547,15 +565,15 @@ export class ReviewView extends DiffReview {
     const badge = (threads) => {
       const open = threads.filter(countsAsOpen).length;
       if (!threads.length) return null;
-      return h_flex().gap(3).items_center().flex_none().text_size(11).text_color(open ? t.ansi3 : t.dim)
-        .child(svg(icon("comment")).size(12)).child(String(open || threads.length));
+      return h_flex().gap(3).items_center().flex_none().text_size(TEXT.meta).text_color(open ? t.ansi3 : t.dim)
+        .child(icon("message-square", { size: ICON.sm })).child(String(open || threads.length));
     };
     const row = (id, key, label, dir, status, threads) => {
       const b = badge(threads);
-      return h_flex().id(id).h(26).px(8).gap(7).items_center().rounded(6).cursor_pointer().text_size(12)
+      return h_flex().id(id).h(26).px(8).gap(7).items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.body)
         .when(this.selected === key, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.selected = key; this.focusThread = null; this.redraw(cx); })
-        .child(div().w(12).flex_none().text_size(11).font_semibold().text_color(status ? t[status[1]] : t.dim).child(status?.[0] ?? ""))
+        .child(div().w(12).flex_none().text_size(TEXT.meta).font_semibold().text_color(status ? t[status[1]] : t.dim).child(status?.[0] ?? ""))
         .child(h_flex().flex_1().min_w(0).child(div().min_w(0).truncate().text_color(t.dim).child(dir)).child(div().flex_none().max_w(200).truncate().child(label)))
         .when(Boolean(b), (el) => el.child(b));
     };
@@ -577,15 +595,15 @@ export class ReviewView extends DiffReview {
       : row(`rv-file-${r.i}`, r.file.path, r.file.path.split("/").pop(), "", STATUS[r.file.type], byPath.get(r.file.path) ?? []).pl(8 + r.depth * 12);
     const outdated = this.outdatedThreads();
     if (outdated.length) {
-      items.push({ key: "x1", el: () => div().px(8).pt(10).pb(4).text_size(10.5).text_color(t.dim).child("OUTDATED") });
+      items.push({ key: "x1", el: () => section("rv-sec-outdated", "Outdated").px(8).pt(6) });
       items.push({ key: "x2", el: () => row("rv-outdated", OUTDATED, "Files no longer in the PR", "", null, outdated) });
     }
     if (general.length) {
-      items.push({ key: "x3", el: () => div().px(8).pt(10).pb(4).text_size(10.5).text_color(t.dim).child("GENERAL") });
+      items.push({ key: "x3", el: () => section("rv-sec-general", "General").px(8).pt(6) });
       items.push({ key: "x4", el: () => row("rv-general", GENERAL, "PR comments", "", null, general) });
     }
-    if (!this.files) items.push({ key: "x5", el: () => div().p(8).text_color(t.dim).child(this.loading ? "Loading files…" : "") });
-    else if (!files.length) items.push({ key: "x6", el: () => div().p(8).text_color(t.dim).child("No files with threads") });
+    if (!this.files) items.push({ key: "x5", el: () => this.loading ? loading("Loading files…") : div() });
+    else if (!files.length) items.push({ key: "x6", el: () => empty({ icon: "message-square", title: "No files with threads" }) });
     return this.scrollBox("rv-files", this.near(this.treeScroll, items, draw), { p: 6, scroll: this.treeScroll }).w(260).flex_none();
   }
 
@@ -594,10 +612,10 @@ export class ReviewView extends DiffReview {
     this.tops = new Map();
     const box = (children) => this.scrollBox("rv-diff", children, { scroll: this.scroll, pb: 40 });
     const note = (text) => [div().p(16).text_color(t.dim).child(text)];
-    if (!this.selected) return box(note(this.files ? "Pick a file" : this.loading ? "Loading…" : "Nothing loaded"));
+    if (!this.selected) return box([this.files ? empty({ icon: "file", title: "Pick a file" }) : this.loading ? loading("Loading…") : empty({ icon: "file", title: "Nothing loaded" })]);
     const showThread = (th) => this.showResolved || !th.resolved || th.id === this.focusThread;
     if (this.selected === OUTDATED) {
-      const where = (th) => div().mx(12).mt(10).font_family(this.mono).text_size(11.5).text_color(t.muted).child(`${th.path}${th.line ? `:${th.line}` : ""}`);
+      const where = (th) => div().mx(12).mt(10).font_family(this.mono).text_size(TEXT.meta).text_color(t.muted).child(`${th.path}${th.line ? `:${th.line}` : ""}`);
       return box([this.fileHeader(t, "Outdated threads", "their files are no longer changed by this PR", null),
         ...this.outdatedThreads().filter(showThread).flatMap((th) => [where(th), this.card(t, th)])]);
     }
@@ -608,8 +626,8 @@ export class ReviewView extends DiffReview {
     const file = (this.files ?? []).find((f) => f.path === this.selected);
     const parts = this.selected.split("/");
     const header = this.fileHeader(t, parts.pop(), parts.join("/"), file);
-    if (entry.loading) return box([header, ...note("Loading diff…")]);
-    if (entry.error) return box([header, ...note(entry.error)]);
+    if (entry.loading) return box([header, loading("Loading diff…")]);
+    if (entry.error) return box([header, failure("Couldn’t load the diff", { text: entry.error })]);
     // Threads the activity feed has for this file but the diff endpoint left out still get a card.
     const known = new Set(entry.diff.threads.map((th) => th.id));
     const missing = this.threadsFor(this.selected).filter((th) => !known.has(th.id)).map((th) => ({ ...th, orphaned: true }));
@@ -649,8 +667,8 @@ export class ReviewView extends DiffReview {
     return h_flex().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.background)
       .child(div().font_medium().child(name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(dir))
-      .when(Boolean(file?.from && file.from !== file.path), (el) => el.child(div().text_color(t.dim).text_size(11.5).child(`from ${file.from}`)))
-      .when(Boolean(this.meta.url && file), (el) => el.child(this.iconButton("rv-file-open", "ext", "Open file in Bitbucket",
+      .when(Boolean(file?.from && file.from !== file.path), (el) => el.child(div().text_color(t.dim).text_size(TEXT.meta).child(`from ${file.from}`)))
+      .when(Boolean(this.meta.url && file), (el) => el.child(iconButton("rv-file-open", "external-link", "Open file in Bitbucket",
         (_e, cx) => cx.open_url(`${this.meta.url}/diff#${encodeURIComponent(file.path)}`))));
   }
 
@@ -663,77 +681,75 @@ export class ReviewView extends DiffReview {
       .child(h_flex().gap(8).items_center()
         .child(this.avatar(t, c.author))
         .child(div().font_semibold().child(c.author))
-        .child(div().text_size(11.5).text_color(t.dim).child(i === 0 && th.line ? `Line ${th.line} · ${this.ago(c.created)}` : this.ago(c.created)))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).child(i === 0 && th.line ? `Line ${th.line} · ${this.ago(c.created)}` : this.ago(c.created)))
         .child(div().flex_1())
-        .when(i === 0 && th.resolved, (el) => el.child(div().px(7).py(1).rounded(9).text_size(11).bg(`${t.ansi2}24`).text_color(t.ansi2).child("Resolved")))
-        .when(i === 0 && Boolean(this.threadUrl(th)), (el) => el.child(this.iconButton(`rv-open-${th.id}`, "ext", "Open thread in Bitbucket", (_e, cx) => cx.open_url(this.threadUrl(th))))))
+        .when(i === 0 && th.resolved, (el) => el.child(pill("Resolved", "done")))
+        .when(i === 0 && Boolean(this.threadUrl(th)), (el) => el.child(iconButton(`rv-open-${th.id}`, "external-link", "Open thread in Bitbucket", (_e, cx) => cx.open_url(this.threadUrl(th)), { size: "sm" }))))
       .when(c.pending, (el) => el.child(this.pendingBar(t, c)))
       .child(this.editing.has(c.id)
         ? v_flex().gap(6)
-          .child(div().id(`rv-edit-${c.id}`).p(8).rounded(7).border_1().border_color(t.accent).bg(t.background).cursor_text()
-            .child(Textarea.new(this.editing.get(c.id)).w_full().text_size(12.5).text_color(t.foreground)))
+          .child(div().id(`rv-edit-${c.id}`).p(8).rounded(RADIUS.control).border_1().border_color(t.accent).bg(t.background).cursor_text()
+            .child(Textarea.new(this.editing.get(c.id)).w_full().text_size(TEXT.body).text_color(t.foreground)))
           .child(h_flex().gap(6).justify_end()
-            .child(this.textButton(`rv-edit-cancel-${c.id}`, "Cancel", null, (_e, cx) => this.cancelEdit(c, cx)))
-            .child(this.textButton(`rv-edit-save-${c.id}`, this.writing === "Edit" ? "Saving…" : "Save", "check", (_e, cx) => this.saveEdit(c, cx), { strong: true })))
+            .child(button(`rv-edit-cancel-${c.id}`, "Cancel", (_e, cx) => this.cancelEdit(c, cx), { kind: "ghost", size: "sm" }))
+            .child(button(`rv-edit-save-${c.id}`, this.writing === "Edit" ? "Saving…" : "Save", (_e, cx) => this.saveEdit(c, cx), { size: "sm", icon: "check" })))
         : TextView.markdown(`rv-md-${c.id}`, c.text).selectable(true));
     const pendingRoot = th.pending;
-    return v_flex().id(`rv-card-${th.id}`).mx(12).ml(116).my(8).rounded(9).overflow_hidden().font_family(settings().ui_font ?? "Inter")
-      .bg(t.surface).border_1().border_color(pendingRoot ? `${t.ansi3}73` : focused ? t.accent : t.input).when(th.resolved && !focused, (el) => el.opacity(0.75))
+    return v_flex().id(`rv-card-${th.id}`).mx(12).ml(116).my(8).rounded(RADIUS.menu).overflow_hidden().font_family(settings().ui_font ?? "Inter")
+      .bg(t.surface).border_1().border_color(pendingRoot ? tint(t.ansi3, 0.45) : focused ? t.accent : t.input).when(th.resolved && !focused, (el) => el.opacity(0.75))
       .children(comments.map(entry))
       .when(Boolean(state), (el) => el.child(v_flex().mx(10).mb(8).gap(8)
-        .child(div().id(`rv-reply-${th.id}`).p(8).rounded(7).border_1().border_color(t.accent).bg(t.background).cursor_text()
+        .child(div().id(`rv-reply-${th.id}`).p(8).rounded(RADIUS.control).border_1().border_color(t.accent).bg(t.background).cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Textarea.new(state).w_full().text_size(12.5).text_color(t.foreground)))
+          .child(Textarea.new(state).w_full().text_size(TEXT.body).text_color(t.foreground)))
         .child(h_flex().gap(6).justify_end()
-          .child(this.textButton(`rv-cancel-${th.id}`, "Cancel", null, (_e, cx) => this.cancelReply(th, cx)))
-          .child(this.textButton(`rv-send-${th.id}`, busy ? "Sending…" : this.reviewing() ? "Add to review" : "Send", "reply", (_e, cx) => this.sendReply(th, cx), { strong: true, disabled: busy })))))
+          .child(button(`rv-cancel-${th.id}`, "Cancel", (_e, cx) => this.cancelReply(th, cx), { kind: "ghost", size: "sm" }))
+          .child(button(`rv-send-${th.id}`, busy ? "Sending…" : this.reviewing() ? "Add to review" : "Send", (_e, cx) => this.sendReply(th, cx), { size: "sm", icon: "reply", disabled: busy })))))
       .when(!pendingRoot, (el) => el.child(h_flex().px(10).py(8).gap(4).items_center().border_t(1).border_color(t.border)
-        .when(!state, (el) => el.child(this.textButton(`rv-reply-btn-${th.id}`, "Reply", "reply", (_e, cx) => this.startReply(th, cx))))
-        .child(this.textButton(`rv-resolve-${th.id}`, busy && !state ? "…" : th.resolved ? "Reopen" : "Resolve", th.resolved ? "refresh" : "check",
-          (_e, cx) => this.toggleResolved(th, cx), { disabled: busy }))
+        .when(!state, (el) => el.child(button(`rv-reply-btn-${th.id}`, "Reply", (_e, cx) => this.startReply(th, cx), { kind: "ghost", size: "sm", icon: "reply" })))
+        .child(button(`rv-resolve-${th.id}`, busy && !state ? "…" : th.resolved ? "Reopen" : "Resolve",
+          (_e, cx) => this.toggleResolved(th, cx), { kind: "ghost", size: "sm", icon: th.resolved ? "refresh-cw" : "check", disabled: busy }))
         .child(div().flex_1())
-        .child(this.textButton(`rv-agent-${th.id}`, "Add to agent prompt", "agent", (_e, cx) => this.addToAgent(th, cx)))));
+        .child(button(`rv-agent-${th.id}`, "Add to agent prompt", (_e, cx) => this.addToAgent(th, cx), { kind: "ghost", size: "sm", icon: "bot" }))));
   }
 
   pendingBar(t, c) {
     return h_flex().gap(4).items_center()
-      .child(div().px(7).py(1).rounded(9).text_size(11).bg(`${t.ansi3}24`).text_color(t.ansi3).child("Pending"))
+      .child(pill("Pending", "working"))
       .child(div().flex_1())
       .when(!this.editing.has(c.id), (el) => el
-        .child(this.textButton(`rv-pe-${c.id}`, "Edit", null, (_e, cx) => this.startEdit(c, cx)))
-        .child(this.textButton(`rv-pd-${c.id}`, "Delete", null, (_e, cx) => this.deletePending(c, cx))))
-      .child(div().text_size(11).text_color(t.dim).child("only you see it until you finish the review"));
+        .child(button(`rv-pe-${c.id}`, "Edit", (_e, cx) => this.startEdit(c, cx), { kind: "ghost", size: "sm" }))
+        .child(button(`rv-pd-${c.id}`, "Delete", (_e, cx) => this.deletePending(c, cx), { kind: "ghost", size: "sm" })))
+      .child(div().text_size(TEXT.meta).text_color(t.dim).child("only you see it until you finish the review"));
   }
 
   composerCard(t) {
     const c = this.composer, reviewing = this.reviewing(), busy = Boolean(this.writing);
-    return v_flex().id("rv-composer").mx(12).ml(116).my(8).rounded(9).overflow_hidden().font_family(settings().ui_font ?? "Inter")
+    return v_flex().id("rv-composer").mx(12).ml(116).my(8).rounded(RADIUS.menu).overflow_hidden().font_family(settings().ui_font ?? "Inter")
       .bg(t.surface).border_1().border_color(t.accent)
-      .child(div().id("rv-composer-input").m(10).p(8).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
-        .child(Textarea.new(c.state).w_full().text_size(12.5).text_color(t.foreground)))
+      .child(div().id("rv-composer-input").m(10).p(8).rounded(RADIUS.control).border_1().border_color(t.input).bg(t.background).cursor_text()
+        .child(Textarea.new(c.state).w_full().text_size(TEXT.body).text_color(t.foreground)))
       .child(h_flex().px(10).pb(10).gap(6).items_center()
-        .child(div().text_size(11.5).text_color(t.dim).child(`${c.anchor.fileType === "FROM" ? "old" : "new"} line ${c.anchor.line}`))
+        .child(div().text_size(TEXT.meta).text_color(t.dim).child(`${c.anchor.fileType === "FROM" ? "old" : "new"} line ${c.anchor.line}`))
         .child(div().flex_1())
-        .child(this.textButton("rv-composer-cancel", "Cancel", null, (_e, cx) => this.closeComposer(cx)))
-        .child(this.textButton("rv-composer-now", "Comment now", null, (_e, cx) => this.submitComposer(false, cx), { strong: true, disabled: busy }))
-        .child(this.textButton("rv-composer-draft", busy ? "Saving…" : reviewing ? "Add to review" : "Start review", "comment",
-          (_e, cx) => this.submitComposer(true, cx), { strong: true, disabled: busy })));
+        .child(button("rv-composer-cancel", "Cancel", (_e, cx) => this.closeComposer(cx), { kind: "ghost", size: "sm" }))
+        .child(button("rv-composer-now", "Comment now", (_e, cx) => this.submitComposer(false, cx), { size: "sm", disabled: busy }))
+        .child(button("rv-composer-draft", busy ? "Saving…" : reviewing ? "Add to review" : "Start review",
+          (_e, cx) => this.submitComposer(true, cx), { size: "sm", icon: "message-square", disabled: busy })));
   }
 
   reviewControls(t) {
     const drafts = this.draftCount(), status = this.myStatus();
-    const verdict = (id, label, done, value, color) => this.textButton(id, status === value ? done : label, status === value ? "check" : null,
-      (_e, cx) => this.verdict(value, cx), { strong: status === value, disabled: Boolean(this.writing) })
+    const verdict = (id, label, done, value, color) => button(id, status === value ? done : label,
+      (_e, cx) => this.verdict(value, cx), { kind: status === value ? "secondary" : "ghost", icon: status === value ? "check" : undefined, disabled: Boolean(this.writing) })
       .when(status === value, (el) => el.text_color(color));
     const out = [];
     if (this.reviewing()) {
-      out.push(div().px(8).py(2).rounded(10).text_size(11.5).font_semibold().bg(`${t.ansi3}24`).text_color(t.ansi3)
-        .child(drafts ? `Reviewing · ${drafts} pending` : "Reviewing"));
-      out.push(this.textButton("rv-discard", this.confirmDiscard ? `Discard ${drafts} pending?` : "Discard", null, (_e, cx) => this.discard(cx),
-        { disabled: Boolean(this.writing) }).when(this.confirmDiscard, (el) => el.text_color(t.ansi1)));
-      out.push(this.textButton("rv-finish", "Finish review…", null, (_e, cx) => this.openFinish(null, cx), { strong: true }));
+      out.push(pill(drafts ? `Reviewing · ${drafts} pending` : "Reviewing", "working"));
+      out.push(button("rv-discard", "Discard", (_e, cx) => this.discard(cx), { kind: "ghost", disabled: Boolean(this.writing) }));
+      out.push(button("rv-finish", "Finish review…", (_e, cx) => this.openFinish(null, cx)));
     } else {
-      out.push(this.textButton("rv-start", "Start review", "comment", (_e, cx) => { this.reviewMode = true; this.redraw(cx); }, { strong: true }));
+      out.push(button("rv-start", "Start review", (_e, cx) => { this.reviewMode = true; this.redraw(cx); }, { icon: "message-square" }));
     }
     if (this.mine() || (this.loading && !this.prState)) return out; // not known yet whose PR it is
     out.push(verdict("rv-approve", "Approve", "Approved", "APPROVED", t.ansi2));
@@ -741,33 +757,32 @@ export class ReviewView extends DiffReview {
     return out;
   }
 
-  finishDialog(t) {
-    const f = this.finishing, drafts = pendingComments(this.draft);
-    const option = (value, title, hint, color) => h_flex().id(`rv-opt-${value}`).gap(10).items_start().p(10).rounded(8).cursor_pointer()
-      .border_1().border_color(f.status === value ? t.accent : t.border).when(f.status === value, (el) => el.bg(`${t.accent}0f`))
-      .on_click((_e, cx) => { f.status = value; this.redraw(cx); })
+  finishDialog(t, f, summary) {
+    const drafts = pendingComments(this.draft);
+    const option = (value, title, hint, color) => h_flex().id(`rv-opt-${value}`).gap(10).items_start().p(10).rounded(RADIUS.menu).cursor_pointer()
+      .border_1().border_color(f.status === value ? t.accent : t.border).when(f.status === value, (el) => el.bg(tint(t.accent, 0.06)))
+      .on_click((_e, cx) => { f.status = value; cx.notify(); })
       .child(div().mt(2).size(14).rounded_full().border_color(f.status === value ? t.accent : t.muted).border_1().when(f.status === value, (el) => el.border_4()))
-      .child(v_flex().child(div().font_semibold().text_color(color ?? t.foreground).child(title)).child(div().text_size(11.5).text_color(t.muted).child(hint)));
+      .child(v_flex().child(div().font_semibold().text_color(color ?? t.foreground).child(title)).child(div().text_size(TEXT.meta).text_color(t.muted).child(hint)));
     const where = (root) => root.path ? `${root.path.split("/").pop()}${root.line ? `:${root.line}` : ""}` : "general";
-    return div().id("rv-finish-layer").absolute().inset_0().bg("#00000073").flex().justify_center().pt(70)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(v_flex().id("rv-finish").w(560).max_h(620).p(18).gap(12).rounded(12).bg(t.surface).border_1().border_color(t.input)
-        .child(div().text_size(14).font_semibold().child(`Finish review · PR #${this.ref.id}`))
-        .child(div().text_color(t.muted).child(drafts.length ? `${drafts.length} pending comment${drafts.length === 1 ? "" : "s"} will be published together.` : this.mine() ? "No pending comments: only the summary is published." : "No pending comments: only the verdict and the summary are published."))
-        .child(div().id("rv-finish-text").p(8).rounded(7).border_1().border_color(t.input).bg(t.background).cursor_text()
-          .child(Textarea.new(f.state).w_full().text_size(12.5).text_color(t.foreground)))
+    return v_flex().id("rv-finish").size_full().p(16).gap(12).rounded(RADIUS.dialog).bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
+      .child(div().text_size(TEXT.title).font_semibold().child(`Finish review · PR #${this.ref.id}`))
+      .child(v_flex().id("rv-finish-body").flex_1().min_h(0).overflow_y_scroll().gap(12)
+        .child(div().text_color(t.muted).whitespace_normal().child(drafts.length ? `${drafts.length} pending comment${drafts.length === 1 ? "" : "s"} will be published together.` : this.mine() ? "No pending comments: only the summary is published." : "No pending comments: only the verdict and the summary are published."))
+        .child(div().id("rv-finish-text").p(8).rounded(RADIUS.control).border_1().border_color(t.input).bg(t.background).cursor_text().flex_shrink_0()
+          .child(Textarea.new(summary).w_full().text_size(TEXT.body).text_color(t.foreground)))
         .when(!this.mine(), (el) => el.child(option("UNAPPROVED", "Comment", "Publish without a verdict"))
           .child(option("APPROVED", "Approve", "The PR can be merged", t.ansi2))
           .child(option("NEEDS_WORK", "Needs work", "The author has to change something first", t.ansi3)))
-        .when(drafts.length > 0, (el) => el.child(v_flex().gap(4)
-          .child(div().text_size(11).text_color(t.dim).child("PENDING"))
-          .children(drafts.slice(0, 6).map(({ comment, root }) => h_flex().gap(8).px(10).py(6).rounded(6).bg(t.background).text_size(12)
-            .child(div().flex_none().font_family(this.mono).text_color(t.muted).child(where(root)))
+        .when(drafts.length > 0, (el) => el.child(v_flex().gap(4).flex_shrink_0()
+          .child(section("rv-finish-pending", "Pending"))
+          .children(drafts.slice(0, 6).map(({ comment, root }) => h_flex().gap(8).px(10).py(6).rounded(RADIUS.control).bg(t.background)
+            .child(div().flex_none().font_family(mono()).text_color(t.muted).child(where(root)))
             .child(div().min_w(0).truncate().child(comment.text.split("\n")[0]))))
-          .when(drafts.length > 6, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`+${drafts.length - 6} more`)))))
-        .child(h_flex().gap(8).justify_end()
-          .child(this.textButton("rv-finish-cancel", "Cancel", null, (_e, cx) => this.closeFinish(cx)))
-          .child(this.textButton("rv-finish-publish", this.writing ? "Publishing…" : "Publish review", "check", (_e, cx) => this.publish(cx),
-            { strong: true, disabled: Boolean(this.writing) }).bg(t.solid).text_color(t.solid_foreground))));
+          .when(drafts.length > 6, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`+${drafts.length - 6} more`))))))
+      .child(h_flex().gap(8).justify_end()
+        .child(button("rv-finish-cancel", "Cancel", () => f.close?.(), { kind: "ghost" }))
+        .child(button("rv-finish-publish", this.writing ? "Publishing…" : "Publish review", this.choose((cx) => this.publish(cx)),
+          { kind: "primary", icon: "check", disabled: Boolean(this.writing) })));
   }
 }

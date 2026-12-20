@@ -15,16 +15,16 @@ export function botState({ data, started }, now) {
   const run = data?.runs?.[0] ?? null, pr = data?.pr ?? {};
   const said = pr.verdict && (!run || pr.verdict_date > run.timestamp);
   const base = { url: run?.url ?? null, at: run?.timestamp ?? null, busy: false };
-  if (started && !(run && run.timestamp > started - 60_000) && now - started < START) return { ...base, label: "Starting", tone: "warn", icon: "spin", at: started, busy: true };
-  if (run?.building) return { ...base, label: "Running", tone: "warn", icon: "spin", busy: true };
+  if (started && !(run && run.timestamp > started - 60_000) && now - started < START) return { ...base, label: "Starting", tone: "warn", icon: "loader-circle", at: started, busy: true };
+  if (run?.building) return { ...base, label: "Running", tone: "warn", icon: "loader-circle", busy: true };
   if (said) {
     const n = pr.inline_warnings_after_summary ?? 0, at = pr.verdict_date;
     return pr.verdict === "APPROVED" ? { ...base, at, label: "Approved", tone: "ok", icon: "check" }
       : { ...base, at, label: n ? `${n} comment${n > 1 ? "s" : ""}` : "Not approved", tone: "bad", icon: "x" };
   }
   if (run && run.result !== "SUCCESS") return { ...base, label: run.result === "ABORTED" ? "Aborted" : "Failed", tone: "bad", icon: "x" };
-  if (run && now - run.timestamp < VERDICT) return { ...base, label: "Waiting for the verdict", tone: "warn", icon: "spin", busy: true };
-  return { ...base, label: run ? "No verdict" : "Not run", tone: null, icon: "dot-pending" };
+  if (run && now - run.timestamp < VERDICT) return { ...base, label: "Waiting for the verdict", tone: "warn", icon: "loader-circle", busy: true };
+  return { ...base, label: run ? "No verdict" : "Not run", tone: null, icon: "circle-dashed" };
 }
 
 export class ReviewBot {
