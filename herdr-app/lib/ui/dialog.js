@@ -7,13 +7,22 @@ import { button, field } from "./controls.js";
 import { openDialog } from "./popover.js";
 
 const WIDTH = 420;
-const CHARS_PER_LINE = 54;
+const CHARS_PER_LINE = 50;
 
 /** Room Herdr's dialog frame takes from the height asked for. */
-const FRAME = 12;
+const FRAME = 16;
+const PADDING = 16;
+const GAP = 16;
 
-/** Height for a dialog with a title, `text` wrapped at its width, a row of buttons, and `extra` (a field). @param {string} [text] @param {number} [extra] */
-const dialogHeight = (text = "", extra = 0) => FRAME + 16 * 2 + 22 + Math.ceil(text.length / CHARS_PER_LINE) * 18 + 14 + 28 + extra;
+/**
+ * Height for a dialog: padding, the title, `text` wrapped at its width (lines of 18), `extra` (a field and its gap),
+ * the gap above the buttons and the buttons, and Herdr's frame.
+ * @param {string} [text] @param {number} [extra]
+ */
+const dialogHeight = (text = "", extra = 0) => {
+  const lines = Math.ceil(text.length / CHARS_PER_LINE);
+  return FRAME + PADDING * 2 + 20 + (lines ? 6 + lines * 18 : 0) + extra + GAP + 28;
+};
 
 /** @param {any} t @param {string} title @param {string} [text] */
 const heading = (t, title, text) =>
@@ -49,13 +58,12 @@ export function confirm({ title, text, ok = "OK", danger = false }) {
         return v_flex()
           .id("kit-confirm")
           .size_full()
-          .p(16)
-          .gap(14)
+          .p(PADDING)
+          .justify_between()
           .bg(t.popover)
           .rounded(RADIUS.dialog)
           .on_key_down((/** @type {any} */ e) => e.key === "enter" && answerWith(true))
           .child(heading(t, title, text))
-          .child(div().flex_1())
           .child(
             h_flex()
               .gap(8)
@@ -94,13 +102,16 @@ export function prompt({ title, text, value = "", placeholder = "", ok = "OK", v
         return v_flex()
           .id("kit-prompt")
           .size_full()
-          .p(16)
-          .gap(12)
+          .p(PADDING)
+          .justify_between()
           .bg(t.popover)
           .rounded(RADIUS.dialog)
-          .child(heading(t, title, text))
-          .child(field("kit-prompt-field", Input.new(state.input), { focused: true, invalid: current ? problem : null }))
-          .child(div().flex_1())
+          .child(
+            v_flex()
+              .gap(12)
+              .child(heading(t, title, text))
+              .child(field("kit-prompt-field", Input.new(state.input).w_full(), { focused: true, invalid: current ? problem : null })),
+          )
           .child(
             h_flex()
               .gap(8)
