@@ -1,9 +1,9 @@
 // @ts-check
 // Menus: a popover (popover.js) holding rows. One look and one behaviour for every menu in every mod.
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { setShared } from "herdr";
-import { ICON, MENU, RADIUS, TEXT, colors, tint } from "./tokens.js";
+import { HEIGHT, ICON, MENU, RADIUS, TEXT, colors, tint } from "./tokens.js";
 import { icon } from "./icons.js";
 import { togglePopover } from "./popover.js";
 
@@ -19,10 +19,14 @@ import { togglePopover } from "./popover.js";
  *   confirm?: string,
  *   separated?: boolean,
  *   items?: MenuItem[],
- *   onSelect?: () => void,
+ *   pinned?: boolean,
+ *   onSelect?: (cx: any) => void | Promise<unknown>,
  * }} MenuItem
  *   hint: a key or a short note on the right · checked: a check on the right · confirm: a dangerous item asks
- *   "click again" with this text first · separated: a line above it · items: a submenu, opened as a page in the same popup.
+ *   "click again" with this text first · separated: a line above it · items: a submenu, opened as a page in the same popup ·
+ *   pinned: stays when a filter hides the rest (an "Add…" at the end) ·
+ *   onSelect: gets the popup's cx (clipboard, open_url); when it returns a promise, the menu stays until it settles
+ *   (closing a popup cancels what it started).
  * @typedef {import("./popover.js").Placement} Placement
  */
 
@@ -40,17 +44,36 @@ export function menuHeight(items, title) {
   return Math.max(...pages(items, Boolean(title)));
 }
 
+/** A filtered menu is never taller than this; its rows scroll. */
+const FILTERED_MAX = 460;
+
 /**
- * Opens the menu of control `key` (or closes it when open). Each item's onSelect runs after the menu closed;
- * the mods redraw after a choice.
+ * Opens the menu of control `key` (or closes it when open). A choice runs its onSelect, then the menu closes and
+ * the mods redraw.
  * @param {string} key the control's popover key (pass the same key to its button's `popover` option)
  * @param {MenuItem[]} items
- * @param {{ title?: string, placement?: Placement, width?: number, at?: { x: number, y: number } }} [options]
- *   at: a right-click's position, for a context menu
+ * @param {{ title?: string, placement?: Placement, width?: number, at?: { x: number, y: number }, bounds?: import("./popover.js").Bounds, filter?: string }} [options]
+ *   at: a right-click's position, for a context menu · bounds: the control's, when the kit didn't anchor it ·
+ *   filter: a search field on top with this placeholder (long lists: branches, worktrees); the rows scroll
  */
-export function openMenu(key, items, { title, placement = "below-end", width = MENU.width, at } = {}) {
+export function openMenu(key, items, { title, placement = "below-end", width = MENU.width, at, bounds, filter } = {}) {
   const state = menuState(items, title);
-  return togglePopover(key, ({ close }) => menuView(key, state, close), { width, height: menuHeight(items, title), placement, at });
+  const height = filter ? Math.min(FILTERED_MAX, menuHeight(items, title) + HEIGHT.field + 6) : menuHeight(items, title);
+  return togglePopover(key, ({ close, state: popup }) => menuView(key, state, close, popup?.filter), {
+    width,
+    height,
+    placement,
+    at,
+    bounds,
+    setup: filter
+      ? (/** @type {any} */ cx) => {
+          const input = InputState.new({ placeholder: filter });
+          input.on("change", (/** @type {any} */ _e, /** @type {any} */ c) => (c ?? cx)?.notify?.());
+          input.focus();
+          return { filter: input };
+        }
+      : undefined,
+  });
 }
 
 /**
@@ -62,17 +85,20 @@ export function openMenu(key, items, { title, placement = "below-end", width = M
 export const menuState = (items, title) => ({ pages: [{ title, items }], armed: /** @type {number | null} */ (null) });
 
 /**
- * Draws a menu; `close` is called before an item's onSelect runs.
+ * Draws a menu; `close` is called once a chosen item's onSelect is done.
  * @param {string} key unique ids for its rows
  * @param {{ pages: { title?: string, items: MenuItem[] }[], armed: number | null }} state from menuState()
  * @param {() => void} close
+ * @param {any} [filter] an InputState: a search field on top that hides rows whose label doesn't contain it
  */
-export function menuView(key, state, close) {
+export function menuView(key, state, close, filter) {
   const t = colors();
   const page = state.pages[state.pages.length - 1];
   const nested = state.pages.length > 1;
+  const query = !nested && filter ? String(filter.value()).trim().toLowerCase() : "";
+  const shown = query ? page.items.filter((it) => it.pinned || it.label.toLowerCase().includes(query)) : page.items;
   // Room for icons only when some row on this page has one: then every row keeps it, so labels line up.
-  const iconColumn = page.items.some((it) => it.icon);
+  const iconColumn = shown.some((it) => it.icon);
   const choose = (/** @type {MenuItem} */ it, /** @type {number} */ n, /** @type {any} */ cx) => {
     if (it.disabled) return;
     if (it.items) {
@@ -84,9 +110,13 @@ export function menuView(key, state, close) {
       state.armed = n;
       return cx.notify();
     }
-    close();
-    it.onSelect?.();
-    setShared("kit.chosen", Date.now());
+    const done = () => {
+      close();
+      setShared("kit.chosen", Date.now());
+    };
+    const result = it.onSelect?.(cx);
+    if (result && typeof (/** @type {any} */ (result).then) === "function") /** @type {Promise<unknown>} */ (result).finally(done);
+    else done();
   };
   return v_flex()
     .id(`menu-${key}`)
@@ -133,7 +163,30 @@ export function menuView(key, state, close) {
           .child(/** @type {string} */ (page.title).toUpperCase()),
       ),
     )
-    .children(page.items.map((it, n) => menuRow(key, it, n, state.armed === n, iconColumn, choose)));
+    .when(!nested && Boolean(filter), (/** @type {any} */ el) =>
+      el.child(
+        h_flex()
+          .h(HEIGHT.field)
+          .mb(6)
+          .px(9)
+          .gap(7)
+          .items_center()
+          .rounded(RADIUS.control)
+          .border_1()
+          .border_color(t.input)
+          .bg(t.surface)
+          .child(icon("search", { size: ICON.sm, color: t.dim }))
+          .child(div().flex_1().min_w(0).child(Input.new(filter).w_full().text_color(t.foreground))),
+      ),
+    )
+    .child(
+      v_flex()
+        .id(`menu-${key}-rows`)
+        .flex_1()
+        .min_h(0)
+        .when(Boolean(filter), (/** @type {any} */ el) => el.overflow_y_scrollbar())
+        .children(shown.map((it) => menuRow(key, it, page.items.indexOf(it), state.armed === page.items.indexOf(it), iconColumn, choose))),
+    );
 }
 
 /**

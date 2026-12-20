@@ -263,7 +263,7 @@ describe("menu", () => {
     expect(rows.filter(iconSlot)).toHaveLength(slots);
   });
 
-  test("a choice closes the menu, then runs", () => {
+  test("a choice runs, then closes the menu", () => {
     const order = [];
     openMenu("m", [{ label: "Copy", onSelect: () => order.push("ran") }]);
     const { drawn } = popupCopy();
@@ -273,6 +273,35 @@ describe("menu", () => {
 
     expect(world.closed).toEqual(["o1"]);
     expect(order).toEqual(["ran"]);
+  });
+
+  test("a choice that returns a promise keeps the menu until it settles", async () => {
+    let finish;
+    openMenu("m", [{ label: "Open in Zed", onSelect: () => new Promise((resolve) => (finish = resolve)) }]);
+    const { drawn } = popupCopy();
+    const rowEl = tree(drawn).find((node) => texts(node).includes("Open in Zed") && callsOf(node, "on_click").length);
+
+    callsOf(rowEl, "on_click")[0][0]({}, CX);
+    expect(world.closed).toEqual([]);
+    finish();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(world.closed).toEqual(["o1"]);
+  });
+
+  test("a filter hides the rows that don't match, but not pinned ones", () => {
+    openMenu("m", [{ label: "master" }, { label: "AVIA-13974" }, { label: "Add worktree…", pinned: true }], { filter: "Filter…" });
+    const { copy } = popupCopy();
+    globalThis.__herdrKit["test-mod"].state.get("m").filter.set_value("avia");
+
+    world.props = { ...world.overlays.at(-1).props, overlay: "o1" };
+    const shown = texts(copy.render(CX));
+    world.props = {};
+
+    expect(shown).toContain("AVIA-13974");
+    expect(shown).toContain("Add worktree…");
+    expect(shown).not.toContain("master");
   });
 
   test("a dangerous item asks to be clicked again before it runs", () => {
