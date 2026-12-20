@@ -323,9 +323,11 @@ export class LocalReview extends DiffReview {
     const state = TextareaState.new({ placeholder: "Comment for the agent…  ⌘↵ adds a draft · ⌥↵ asks the AI" });
     state.set_auto_grow(3, 12);
     state.on("submit", (_e, cx) => this.submitComposer(false, cx));
+    // The buttons wake up with the first character typed and go quiet when the field is empty again.
+    state.on("change", (_e, cx) => { const empty = !state.value().trim(); if (empty !== this.composer?.empty) { this.composer.empty = empty; this.redraw(cx); } });
     state.focus();
     const anchor = extra.anchor ?? (l ? this.anchorFor(key, l) : { path: null, line: null, oldLine: null, snippet: null });
-    this.composer = { key, anchor, state, kind: extra.kind ?? "fix", parent: extra.parent ?? null, afterThread: extra.afterThread ?? null };
+    this.composer = { key, anchor, state, kind: extra.kind ?? "fix", parent: extra.parent ?? null, afterThread: extra.afterThread ?? null, empty: true };
     this.redraw(cx);
   }
 
@@ -1200,9 +1202,9 @@ export class LocalReview extends DiffReview {
         .child(div().text_size(11.5).text_color(t.dim).child(where))
         .child(div().flex_1())
         .child(this.textButton("wr-composer-cancel", "Cancel", null, (_e, cx) => this.closeComposer(cx)))
-        .child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() }))
-        .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true }).tooltip("⌘↵"))
-        .child(this.textButton("wr-composer-ask", "Ask", "sparkles", (_e, cx) => this.submitComposer(false, cx, true))
+        .child(this.textButton("wr-composer-now", "Send now", null, (_e, cx) => this.submitComposer(true, cx), { disabled: busy || !this.agent() || c.empty }))
+        .child(this.textButton("wr-composer-draft", "Add draft", "comment", (_e, cx) => this.submitComposer(false, cx), { strong: true, disabled: c.empty }).tooltip("⌘↵"))
+        .child(this.textButton("wr-composer-ask", "Ask", "sparkles", (_e, cx) => this.submitComposer(false, cx, true), { disabled: c.empty })
           .tooltip("Ask the AI reviewer now: the answer comes under the line  ⌥↵")));
   }
 
