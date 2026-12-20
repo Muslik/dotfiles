@@ -562,6 +562,12 @@ def build_clone(clone):
     return HOME / "mods" / clone["dst"], files
 
 
+def write_in_place(path, data):
+    """Mod files are written in place: Herdr reloads a mod on a write to its file, but misses a rename from a hidden temp file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -705,7 +711,7 @@ def main():
         # Each file is replaced atomically; a clone's entry main.js goes last.
         for path in sorted(files, key=lambda p: (p.name == "main.js", str(p))):
             if not path.exists() or path.read_bytes() != files[path]:
-                write_atomic(path, files[path])
+                (write_in_place if path.relative_to(HOME).parts[0] == "mods" else write_atomic)(path, files[path])
         for f in strays(folders, files):
             f.unlink()
         write_atomic(GENERATED, (json.dumps(sorted(str(p.relative_to(HOME)) for p in files), indent=1) + "\n").encode())
