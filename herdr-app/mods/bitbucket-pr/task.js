@@ -166,7 +166,7 @@ export class TaskBlock {
     if (ask.length) cx.spawn(async (cx) => {
       for (const l of ask) {
         const r = await exec("confluence", ["get", "--json", l.id], { timeout: 20000 }).catch(() => null);
-        let page = null;
+        let page;
         try {
           const j = r?.code === 0 ? JSON.parse(r.stdout) : null;
           page = j ? { title: j.title ?? null, ancestors: (j.ancestors ?? []).map((a) => a.title ?? "") } : null;

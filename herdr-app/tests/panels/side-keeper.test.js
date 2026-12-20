@@ -1,157 +1,214 @@
-import { test, expect } from "vitest";
-import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-const dir = mkdtempSync(`${tmpdir()}/sk-`);
-writeFileSync(`${dir}/k.mjs`, readFileSync(new URL("../../mods/panels/side-keeper.js", import.meta.url)));
-const { SideKeeper } = await import(`${dir}/k.mjs`);
-const ALL = ["files", "agents", "git", "changes", "tasks", "pr"],
-  BARE = ["files", "agents"];
-// The layout, the tab in view and a clock, as the tab row has them.
-function world(sides) {
-  const w = { k: new SideKeeper(sides), tab: "a", now: null, px: 460, enabled: ALL, asked: null, time: 0, known: new Set(["a", "b", "c"]) };
-  w.step = () => {
-    const r = w.k.step(w);
-    if (r?.hide) w.now = null;
-    if (r?.show) {
-      w.now = r.show;
-      w.px = r.px;
+import { beforeEach, describe, expect, test } from "vitest";
+import { SideKeeper } from "../../mods/panels/side-keeper.js";
+
+const ALL_PANELS = ["files", "agents", "git", "changes", "tasks", "pr"];
+const BARE_PANELS = ["files", "agents"];
+
+class TabRow {
+  constructor(sides) {
+    this.keeper = new SideKeeper(sides);
+    this.tab = "a";
+    this.now = null;
+    this.px = 460;
+    this.enabled = ALL_PANELS;
+    this.asked = null;
+    this.time = 0;
+    this.known = new Set(["a", "b", "c"]);
+    this.settle();
+  }
+
+  step() {
+    const result = this.keeper.step(this);
+    if (result?.hide) this.now = null;
+    if (result?.show) {
+      this.now = result.show;
+      this.px = result.px;
     }
-    w.time += 50;
-    return r;
-  };
-  w.run = () => {
-    for (let i = 0; i < 4; i++) w.step();
-  };
-  w.open = (id) => {
-    w.now = id;
-    w.asked = { id, tab: w.tab, at: ++w.time };
-    w.run();
-  };
-  w.go = (tab, enabled = ALL) => {
-    w.tab = tab;
-    w.enabled = enabled;
-    w.run();
-  };
-  w.run();
-  return w;
+    this.time += 50;
+    return result;
+  }
+
+  settle() {
+    for (let i = 0; i < 4; i++) this.step();
+  }
+
+  open(panel) {
+    this.now = panel;
+    this.asked = { id: panel, tab: this.tab, at: ++this.time };
+    this.settle();
+  }
+
+  goTo(tab, enabled = ALL_PANELS) {
+    this.tab = tab;
+    this.enabled = enabled;
+    this.settle();
+  }
 }
-test("open in one tab, closed in the others, back with its width", () => {
-  const w = world();
-  w.open("git");
-  w.px = 900;
-  w.run();
-  w.go("b");
-  expect(w.now).toBe(null);
-  w.go("a");
-  expect(w.now).toBe("git");
-  expect(w.px).toBe(900);
-});
-test("closed by the person stays closed", () => {
-  const w = world();
-  w.open("git");
-  w.go("b");
-  w.go("a");
-  w.now = null;
-  w.run();
-  w.go("b");
-  w.go("a");
-  expect(w.now).toBe(null);
-});
-test("each tab its own panel", () => {
-  const w = world();
-  w.open("git");
-  w.go("b");
-  w.open("changes");
-  w.px = 700;
-  w.run();
-  w.go("a");
-  expect([w.now, w.px]).toEqual(["git", 460]);
-  w.go("b");
-  expect([w.now, w.px]).toEqual(["changes", 700]);
-});
-test("switched and opened at once (a worktree's Git button): the opening wins, the tab left keeps its own", () => {
-  const w = world();
-  w.open("files");
-  w.asked = { id: "git", tab: "b", at: 999 };
-  w.step();
-  w.tab = "b";
-  w.step();
-  w.now = "git";
-  w.run();
-  expect(w.now).toBe("git");
-  w.go("a");
-  expect(w.now).toBe("files");
-  w.go("b");
-  expect(w.now).toBe("git");
-});
-test("a folder without a repository: Git steps aside, and comes back with it", () => {
-  const w = world();
-  w.open("git");
-  w.enabled = BARE;
-  w.run();
-  expect(w.now).toBe(null);
-  w.enabled = ALL;
-  w.run();
-  expect(w.now).toBe("git");
-  w.enabled = BARE;
-  w.run();
-  w.open("files");
-  w.enabled = ALL;
-  w.run();
-  expect(w.now).toBe("files");
-});
-test("what is known of the folder comes late: the tab's panel still comes back", () => {
-  const w = world();
-  w.open("git");
-  w.go("b", BARE);
-  w.go("a", BARE);
-  expect(w.now).toBe(null);
-  w.enabled = ALL;
-  w.run();
-  expect(w.now).toBe("git");
-});
-test("opened where it has no use yet (a repository just made): stays", () => {
-  const w = world();
-  w.go("b", BARE);
-  w.open("git");
-  w.run();
-  expect(w.now).toBe("git");
-  w.enabled = ALL;
-  w.run();
-  expect(w.now).toBe("git");
-});
-test("a slow layout isn't taken for the person's choice", () => {
-  const w = world();
-  w.open("git");
-  w.tab = "b";
-  expect(w.k.step(w)).toEqual({ hide: true });
-  w.time += 50;
-  expect(w.k.step(w)).toBe(null);
-  w.now = null;
-  w.time += 50;
-  w.run();
-  w.tab = "a";
-  w.run();
-  w.go("b");
-  expect(w.now).toBe(null);
-});
-test("after a restart the tab in view keeps what the layout shows; closed tabs are forgotten", () => {
-  const w = world({ b: { id: "pr", px: 500 }, gone: { id: "git", px: 1 } });
-  w.open("git");
-  w.go("b");
-  expect(w.now).toBe("pr");
-  expect(Object.keys(w.k.sides).sort()).toEqual(["a", "b"]);
-});
-test("global panels (Agents) are neither remembered nor opened per tab", () => {
-  const w = world({ b: { id: "agents", px: 340 } });
-  w.k = new SideKeeper({ b: { id: "agents", px: 340 } }, ["agents"]);
-  w.run();
-  w.open("git");
-  w.asked = { id: "agents", tab: "a", at: ++w.time };
-  w.run();
-  w.go("b");
-  expect(w.now).toBe(null);
-  w.go("a");
-  expect(w.now).toBe("git");
-  expect(Object.values(w.k.sides).every((s) => s.id !== "agents")).toBeTruthy();
+
+describe("SideKeeper", () => {
+  let row;
+
+  beforeEach(() => {
+    row = new TabRow();
+  });
+
+  test("a panel is open in one tab, closed in the others, and back with its width", () => {
+    row.open("git");
+    row.px = 900;
+    row.settle();
+
+    row.goTo("b");
+    expect(row.now).toBeNull();
+
+    row.goTo("a");
+    expect(row.now).toBe("git");
+    expect(row.px).toBe(900);
+  });
+
+  test("a panel closed by the person stays closed", () => {
+    row.open("git");
+    row.goTo("b");
+    row.goTo("a");
+    row.now = null;
+    row.settle();
+
+    row.goTo("b");
+    row.goTo("a");
+
+    expect(row.now).toBeNull();
+  });
+
+  test("each tab has its own panel and width", () => {
+    row.open("git");
+    row.goTo("b");
+    row.open("changes");
+    row.px = 700;
+    row.settle();
+
+    row.goTo("a");
+    expect([row.now, row.px]).toEqual(["git", 460]);
+
+    row.goTo("b");
+    expect([row.now, row.px]).toEqual(["changes", 700]);
+  });
+
+  test("switching and opening at once (a worktree's Git button): the opening wins, the tab left keeps its own", () => {
+    row.open("files");
+    row.asked = { id: "git", tab: "b", at: 999 };
+    row.step();
+    row.tab = "b";
+    row.step();
+    row.now = "git";
+    row.settle();
+
+    expect(row.now).toBe("git");
+
+    row.goTo("a");
+    expect(row.now).toBe("files");
+
+    row.goTo("b");
+    expect(row.now).toBe("git");
+  });
+
+  describe("a folder without a repository", () => {
+    test("Git steps aside and comes back with the repository", () => {
+      row.open("git");
+
+      row.enabled = BARE_PANELS;
+      row.settle();
+      expect(row.now).toBeNull();
+
+      row.enabled = ALL_PANELS;
+      row.settle();
+      expect(row.now).toBe("git");
+    });
+
+    test("a panel opened meanwhile is the one kept when the repository comes", () => {
+      row.open("git");
+      row.enabled = BARE_PANELS;
+      row.settle();
+
+      row.open("files");
+      row.enabled = ALL_PANELS;
+      row.settle();
+
+      expect(row.now).toBe("files");
+    });
+
+    test("what is known of the folder comes late: the tab's panel still comes back", () => {
+      row.open("git");
+      row.goTo("b", BARE_PANELS);
+      row.goTo("a", BARE_PANELS);
+      expect(row.now).toBeNull();
+
+      row.enabled = ALL_PANELS;
+      row.settle();
+
+      expect(row.now).toBe("git");
+    });
+
+    test("a panel opened where it has no use yet (a repository just made) stays", () => {
+      row.goTo("b", BARE_PANELS);
+      row.open("git");
+      row.settle();
+      expect(row.now).toBe("git");
+
+      row.enabled = ALL_PANELS;
+      row.settle();
+
+      expect(row.now).toBe("git");
+    });
+  });
+
+  test("a slow layout isn't taken for the person's choice", () => {
+    row.open("git");
+    row.tab = "b";
+
+    expect(row.keeper.step(row)).toEqual({ hide: true });
+
+    row.time += 50;
+    expect(row.keeper.step(row)).toBeNull();
+
+    row.now = null;
+    row.time += 50;
+    row.settle();
+    row.tab = "a";
+    row.settle();
+    row.goTo("b");
+
+    expect(row.now).toBeNull();
+  });
+
+  test("after a restart the tab in view keeps what the layout shows; closed tabs are forgotten", () => {
+    row = new TabRow({ b: { id: "pr", px: 500 }, gone: { id: "git", px: 1 } });
+
+    row.open("git");
+    row.goTo("b");
+
+    expect(row.now).toBe("pr");
+    expect(Object.keys(row.keeper.sides).sort()).toEqual(["a", "b"]);
+  });
+
+  describe("global panels (Agents)", () => {
+    beforeEach(() => {
+      row = new TabRow({ b: { id: "agents", px: 340 } });
+      row.keeper = new SideKeeper({ b: { id: "agents", px: 340 } }, ["agents"]);
+      row.settle();
+      row.open("git");
+      row.asked = { id: "agents", tab: "a", at: ++row.time };
+      row.settle();
+    });
+
+    test("are not opened per tab", () => {
+      row.goTo("b");
+      expect(row.now).toBeNull();
+
+      row.goTo("a");
+      expect(row.now).toBe("git");
+    });
+
+    test("are not remembered", () => {
+      expect(Object.values(row.keeper.sides).every((side) => side.id !== "agents")).toBe(true);
+    });
+  });
 });

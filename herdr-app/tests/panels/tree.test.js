@@ -1,15 +1,21 @@
-import { test, expect } from "vitest";
-import { readFileSync } from "node:fs";
-// treeRows and fileTree taken out of review-core.js: the module itself needs Herdr.
-const src = readFileSync(new URL("../../mods/bitbucket-pr/review-core.js", import.meta.url), "utf8");
-const cut = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
-const fileTree = new Function(`${cut("export function fileTree", "\nexport const plain").replace("export ", "")}; return fileTree;`)();
-const treeRows = new Function(`return { ${cut("  treeRows(visible)", "\n  // A folder row")} }.treeRows;`)();
-test("a filter that matches nothing doesn't empty the list of all files", () => {
-  const files = ["src/a.js", "b.md"].map((path) => ({ path })),
-    all = new Set(files.map((f) => f.path));
-  const p = { files, collapsed: new Set(), tree: fileTree(files), treeRows };
-  expect(p.treeRows(new Set()).length).toBe(0);
-  expect(p.treeRows(all).filter((r) => r.kind === "file").length).toBe(2);
-  expect(p.treeRows(new Set(["b.md"])).length).toBe(1);
+import { describe, expect, test } from "vitest";
+import { DiffReview, fileTree } from "../../mods/bitbucket-pr/review-core.js";
+
+describe("DiffReview.treeRows", () => {
+  const files = ["src/a.js", "b.md"].map((path) => ({ path }));
+  const review = { files, collapsed: new Set(), tree: fileTree(files), treeRows: DiffReview.prototype.treeRows };
+
+  test("a filter that matches nothing leaves no rows", () => {
+    expect(review.treeRows(new Set())).toHaveLength(0);
+  });
+
+  test("a filter that matches every file lists all of them", () => {
+    const rows = review.treeRows(new Set(files.map((file) => file.path)));
+
+    expect(rows.filter((row) => row.kind === "file")).toHaveLength(2);
+  });
+
+  test("a filter that matches one file lists just that file", () => {
+    expect(review.treeRows(new Set(["b.md"]))).toHaveLength(1);
+  });
 });

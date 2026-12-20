@@ -1,13 +1,15 @@
-import { test, expect } from "vitest";
+import { describe, test, expect } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { W } from "herdr";
-import { loadKeys } from "./src/keys-view.js";
-import { actions, norm, pretty, chord } from "./src/keymap.js";
-import { PanelsView } from "./src/panels-view.js";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  CX = (globalThis.CX = { notify() {}, sleep, spawn: (f) => Promise.resolve(f(CX)) });
-const file = {
+import { loadKeys } from "../../mods/workbench/keys-view.js";
+import { actions, norm, pretty, chord } from "../../mods/workbench/keymap.js";
+import { PanelsView } from "../../mods/workbench/panels-view.js";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const CX = (globalThis.CX = { notify() {}, sleep, spawn: (task) => Promise.resolve(task(CX)) });
+
+const KEYS_JSON = {
   global: {
     "cmd-t": "tab.new",
     "ctrl-a": "prefix-keys.open",
@@ -19,200 +21,285 @@ const file = {
   "mod:prefix-keys": { "ctrl-a": "prefix-keys.literal" },
   "mod:other": { "ctrl-s": "other.save" },
 };
-const read = (n) => JSON.parse(readFileSync(`${W.home}/${n}`, "utf8"));
-const open = async (bench = {}, f = file) => {
+
+const readHomeJson = (name) => JSON.parse(readFileSync(`${W.home}/${name}`, "utf8"));
+const writeKeysJson = (text) => writeFileSync(`${W.home}/keys.json`, text);
+
+/** A Keys view over a fresh app home holding `keysJson`. */
+async function openKeys(workbench = {}, keysJson = KEYS_JSON) {
   W.home = mkdtempSync(`${tmpdir()}/wk-`);
-  writeFileSync(`${W.home}/keys.json`, JSON.stringify(f));
-  return loadKeys(bench);
-};
-const ev = (key, m = {}) => ({ key, modifiers: { control: false, alt: false, shift: false, platform: false, ...m } });
-const recordFails = async () => {
-  const v = await open();
-  writeFileSync(`${W.home}/keys.json`, "{ nope");
-  await v.record({ kind: "after", id: "zoom" }, CX);
-  return v;
-};
-const press = async (v, what, e) => {
-  await v.record(what, CX);
-  expect(v.recording.ready).toBeTruthy();
-  if (typeof e === "string") v.onCommand(`rec-${v.taken.indexOf(e)}`, [], CX);
-  else v.onKey(e, [], CX);
+  writeKeysJson(JSON.stringify(keysJson));
+  return loadKeys(workbench);
+}
+
+const keyEvent = (key, modifiers = {}) => ({ key, modifiers: { control: false, alt: false, shift: false, platform: false, ...modifiers } });
+
+/** Starts recording `what`, then presses `key`: a key event, or a chord bound elsewhere (it arrives as the view's own command). */
+async function recordKey(view, what, key) {
+  await view.record(what, CX);
+  expect(view.recording.ready).toBeTruthy();
+  if (typeof key === "string") view.onCommand(`rec-${view.taken.indexOf(key)}`, [], CX);
+  else view.onKey(key, [], CX);
   await sleep(20);
-};
-test("a key after the prefix: set, taken over, removed, back", async () => {
-  const v = await open();
-  await press(v, { kind: "after", id: "zoom" }, ev("m"));
-  expect(v.keys.zoom).toBe("m");
-  expect(v.recording).toBe(null);
-  expect(!("mod:workbench" in read("keys.json"))).toBeTruthy();
-  await press(v, { kind: "after", id: "zoom" }, ev("g"));
-  expect(v.conflict.other.id).toBe("git-history");
-  v.replace(CX);
-  expect(v.keys.zoom).toBe("g");
-  expect(v.keys["git-history"]).toBe(null);
-  await press(v, { kind: "after", id: "zoom" }, ev("backspace"));
-  expect(v.keys.zoom).toBe(null);
-  const saved = v.saved([]);
-  expect(saved.keys).toEqual({ zoom: null, "git-history": null });
-  expect(actions({ ...saved, panels: [] }).find((a) => a.id === "zoom").key).toBe(null);
+}
+
+const AFTER_PREFIX_ZOOM = { kind: "after", id: "zoom" };
+const rowOf = (view, action) => view.rows([]).find((row) => row.action === action);
+const direct = (row) => ({ kind: "direct", id: row.id, row });
+
+describe("a key after the prefix", () => {
+  test("is set, taken over from another action, removed and saved", async () => {
+    const view = await openKeys();
+
+    await recordKey(view, AFTER_PREFIX_ZOOM, keyEvent("m"));
+    expect(view.keys.zoom).toBe("m");
+    expect(view.recording).toBeNull();
+    expect(readHomeJson("keys.json")).not.toHaveProperty("mod:workbench");
+
+    await recordKey(view, AFTER_PREFIX_ZOOM, keyEvent("g"));
+    expect(view.conflict.other.id).toBe("git-history");
+    view.replace(CX);
+    expect(view.keys.zoom).toBe("g");
+    expect(view.keys["git-history"]).toBeNull();
+
+    await recordKey(view, AFTER_PREFIX_ZOOM, keyEvent("backspace"));
+    expect(view.keys.zoom).toBeNull();
+
+    const saved = view.saved([]);
+    expect(saved.keys).toEqual({ zoom: null, "git-history": null });
+    expect(actions({ ...saved, panels: [] }).find((a) => a.id === "zoom").key).toBeNull();
+  });
+
+  test("escape leaves everything as it was", async () => {
+    const view = await openKeys();
+
+    await recordKey(view, AFTER_PREFIX_ZOOM, keyEvent("escape"));
+
+    expect(view.keys).toEqual({});
+    expect(view.recording).toBeNull();
+  });
+
+  test.each([
+    ["a direct chord", "cmd-d", /works at once/],
+    ["the prefix itself", "ctrl-a", /prefix itself/],
+    ["a digit", keyEvent("4"), /digits/],
+  ])("%s is refused", async (_name, key, why) => {
+    const view = await openKeys();
+
+    await recordKey(view, AFTER_PREFIX_ZOOM, key);
+
+    expect(view.note).toMatch(why);
+    expect(view.keys).not.toHaveProperty("zoom");
+    await view.stop(CX);
+  });
+
+  test("cancelled while recording starts, the recording section doesn't stay in keys.json", async () => {
+    const view = await openKeys();
+
+    const starting = view.record(AFTER_PREFIX_ZOOM, CX);
+    await view.stop(CX);
+    await starting;
+
+    expect(readHomeJson("keys.json")).not.toHaveProperty("mod:workbench");
+  });
+
+  test("a keys.json broken meanwhile stops the recording and says so", async () => {
+    const view = await openKeys();
+    writeKeysJson("{ nope");
+
+    await view.record(AFTER_PREFIX_ZOOM, CX);
+
+    expect(view.recording).toBeNull();
+    expect(view.note).toMatch(/Can't record/);
+  });
+
+  test("going back to the usual key never takes it from another action", async () => {
+    const view = await openKeys();
+    view.keys = { zoom: "g", "git-history": null };
+
+    view.usual(
+      actions(view.draft([])).find((a) => a.id === "git-history"),
+      [],
+      CX,
+    );
+
+    expect(view.keys["git-history"]).toBeNull();
+  });
 });
-test("escape leaves everything as it was", async () => {
-  const v = await open();
-  await press(v, { kind: "after", id: "zoom" }, ev("escape"));
-  expect(v.keys).toEqual({});
-  expect(v.recording).toBe(null);
+
+describe("a direct key", () => {
+  test("bound elsewhere is recorded, not run, and only the change is written", async () => {
+    const view = await openKeys();
+
+    await recordKey(view, direct(rowOf(view, "pane.split:right")), "cmd-9");
+    expect(view.conflict.key).toBe("cmd-9");
+    view.replace(CX);
+    await sleep(10);
+
+    const meanwhile = readHomeJson("keys.json");
+    meanwhile.global["cmd-e"] = "added.meanwhile";
+    writeKeysJson(JSON.stringify(meanwhile));
+    await view.write();
+
+    const written = readHomeJson("keys.json");
+    expect(written.global).toEqual({ "cmd-t": "tab.new", "ctrl-a": "prefix-keys.open", "cmd-9": "pane.split:right", "cmd-e": "added.meanwhile" });
+    expect(written["mod:other"]).toEqual(KEYS_JSON["mod:other"]);
+    expect(written.terminal).toEqual(KEYS_JSON.terminal);
+    expect(readHomeJson("data/keys-baseline.json").global).toEqual(KEYS_JSON.global);
+  });
+
+  test("for a panel: a bare letter is refused, a chord is written", async () => {
+    const view = await openKeys();
+    const row = rowOf(view, "panels.changes");
+    expect(row.key).toBeNull();
+
+    await view.record(direct(row), CX);
+    view.onKey(keyEvent("g"), [], CX);
+    expect(view.recording).toBeTruthy();
+    expect(view.note).toMatch(/types a character/);
+
+    view.onKey(keyEvent("g", { platform: true, shift: true }), [], CX);
+    await sleep(10);
+    await view.write();
+    expect(readHomeJson("keys.json").global["cmd-shift-g"]).toBe("panels.changes");
+  });
+
+  test("a chord programs rely on is taken with a warning", async () => {
+    const view = await openKeys();
+
+    await recordKey(view, direct(rowOf(view, "panels.changes")), keyEvent("c", { control: true }));
+
+    expect(view.note).toMatch(/stops programs/);
+  });
+
+  test("the prefix can't be taken", async () => {
+    const view = await openKeys();
+
+    await recordKey(view, direct(rowOf(view, "pane.split:right")), "ctrl-a");
+
+    expect(view.note).toMatch(/is the prefix/);
+    expect(view.conflict).toBeNull();
+    await view.stop(CX);
+  });
+
+  test("one that an action after the prefix has asks first, then moves", async () => {
+    const view = await openKeys();
+    const nextSpace = actions({}).find((a) => a.key === "ctrl-n");
+
+    await recordKey(view, direct(rowOf(view, "pane.split:right")), keyEvent("n", { control: true }));
+    expect(view.conflict.other.id).toBe(nextSpace.id);
+    view.replace(CX);
+
+    expect(view.keys[nextSpace.id]).toBeNull();
+    expect(view.map.global["ctrl-n"]).toBe("pane.split:right");
+  });
+
+  test("the usual key comes back after a change", async () => {
+    const view = await openKeys();
+    await recordKey(view, direct(rowOf(view, "pane.split:right")), keyEvent("y", { platform: true }));
+    await view.write();
+
+    const reopened = await loadKeys({});
+    const row = rowOf(reopened, "pane.split:right");
+    expect(row.key).toBe("cmd-y");
+    reopened.restore(row, CX);
+    await reopened.write();
+
+    expect(readHomeJson("keys.json").global["cmd-d"]).toBe("pane.split:right");
+    expect(readHomeJson("keys.json").global).not.toHaveProperty("cmd-y");
+  });
+
+  test("a removed key keeps its row and can come back", async () => {
+    const view = await openKeys();
+    const split = () => rowOf(view, "pane.split:right");
+
+    await recordKey(view, direct(split()), keyEvent("backspace"));
+    expect(split().key).toBeNull();
+    await view.write();
+    expect(split().key).toBeNull();
+
+    const reopened = await loadKeys({});
+    const row = rowOf(reopened, "pane.split:right");
+    expect(row.key).toBeNull();
+    reopened.restore(row, CX);
+    expect(reopened.map.global["cmd-d"]).toBe("pane.split:right");
+  });
+
+  test("going back to the usual key never takes it from another action", async () => {
+    const view = await openKeys();
+    view.rebind("global", "cmd-d", "cmd-y", "pane.split:right");
+    view.rebind("global", null, "cmd-d", "space.new");
+
+    view.restore(rowOf(view, "pane.split:right"), CX);
+
+    expect(view.map.global["cmd-d"]).toBe("space.new");
+    expect(view.map.global["cmd-y"]).toBe("pane.split:right");
+    expect(view.note).toMatch(/New space/);
+  });
 });
-test("a direct key that is bound elsewhere is recorded, not run; only the change is written", async () => {
-  const v = await open();
-  const row = v.rows([]).find((x) => x.action === "pane.split:right");
-  await press(v, { kind: "direct", id: row.id, row }, "cmd-9");
-  expect(v.conflict.key).toBe("cmd-9");
-  v.replace(CX);
-  await sleep(10);
-  const now = read("keys.json");
-  now.global["cmd-e"] = "added.meanwhile";
-  writeFileSync(`${W.home}/keys.json`, JSON.stringify(now));
-  await v.write();
-  const g = read("keys.json");
-  expect(g.global).toEqual({ "cmd-t": "tab.new", "ctrl-a": "prefix-keys.open", "cmd-9": "pane.split:right", "cmd-e": "added.meanwhile" });
-  expect(g["mod:other"]).toEqual(file["mod:other"]);
-  expect(g.terminal).toEqual(file.terminal);
-  expect(read("data/keys-baseline.json").global).toEqual(file.global);
+
+describe("the prefix", () => {
+  test("another prefix moves both of its bindings", async () => {
+    const view = await openKeys();
+
+    await recordKey(view, { kind: "prefix" }, keyEvent("b", { control: true }));
+    await view.write();
+
+    const written = readHomeJson("keys.json");
+    expect(written.global["ctrl-b"]).toBe("prefix-keys.open");
+    expect(written.global).not.toHaveProperty("ctrl-a");
+    expect(written["mod:prefix-keys"]).toEqual({ "ctrl-b": "prefix-keys.literal" });
+    expect(view.saved([]).prefix).toBe("ctrl-b");
+  });
 });
-test("a panel gets a direct key; a bare letter is refused; what programs need is said", async () => {
-  const v = await open();
-  const row = v.rows([]).find((x) => x.action === "panels.changes");
-  expect(row.key).toBe(null);
-  await v.record({ kind: "direct", id: row.id, row }, CX);
-  v.onKey(ev("g"), [], CX);
-  expect(v.recording).toBeTruthy();
-  expect(v.note).toMatch(/types a character/);
-  v.onKey(ev("g", { platform: true, shift: true }), [], CX);
-  await sleep(10);
-  await v.write();
-  expect(read("keys.json").global["cmd-shift-g"]).toBe("panels.changes");
-  const again = v.rows([]).find((x) => x.action === "panels.changes");
-  await press(v, { kind: "direct", id: again.id, row: again }, ev("c", { control: true }));
-  expect(v.note).toMatch(/stops programs/);
+
+describe("keys.json", () => {
+  test("a broken file is left alone", async () => {
+    W.home = mkdtempSync(`${tmpdir()}/wk-`);
+    writeKeysJson("{ nope");
+
+    await expect(loadKeys({})).rejects.toThrow(/not valid JSON/);
+    expect(readFileSync(`${W.home}/keys.json`, "utf8")).toBe("{ nope");
+  });
 });
-test("another prefix moves both of its bindings", async () => {
-  const v = await open();
-  await press(v, { kind: "prefix" }, ev("b", { control: true }));
-  await v.write();
-  const k = read("keys.json");
-  expect(k.global["ctrl-b"]).toBe("prefix-keys.open");
-  expect(k.global["ctrl-a"]).toBe(undefined);
-  expect(k["mod:prefix-keys"]).toEqual({ "ctrl-b": "prefix-keys.literal" });
-  expect(v.saved([]).prefix).toBe("ctrl-b");
+
+describe("own commands", () => {
+  test("a new empty command isn't saved, nor keys of commands that are gone", async () => {
+    const view = await openKeys({ commands: [{ id: "a", name: "Tests", command: "npm test" }], keys: { "command-a": "m", gone: "x" } });
+
+    view.commands.push(view.command());
+
+    expect(view.saved([]).commands).toEqual([{ id: "a", name: "Tests", command: "npm test" }]);
+    expect(view.saved([]).keys).toEqual({ "command-a": "m" });
+  });
 });
-test("the usual direct key comes back", async () => {
-  const v = await open();
-  let row = v.rows([]).find((x) => x.action === "pane.split:right");
-  await press(v, { kind: "direct", id: row.id, row }, ev("y", { platform: true }));
-  await v.write();
-  const w = await loadKeys({});
-  row = w.rows([]).find((x) => x.action === "pane.split:right");
-  expect(row.key).toBe("cmd-y");
-  w.restore(row, CX);
-  await w.write();
-  expect(read("keys.json").global["cmd-d"]).toBe("pane.split:right");
-  expect(read("keys.json").global["cmd-y"]).toBe(undefined);
+
+describe("panels", () => {
+  test("keep the saved order and names; a move reorders them", () => {
+    const panels = new PanelsView({ panels: [{ id: "changes", name: "Гит", hidden: true }] });
+    expect(panels.rows[0].id).toBe("changes");
+
+    panels.move(0, 1);
+
+    expect(panels.value().slice(0, 2)).toEqual([{ id: "files" }, { id: "changes", name: "Гит", hidden: true }]);
+  });
 });
-test("a broken keys.json is left alone", async () => {
-  W.home = mkdtempSync(`${tmpdir()}/wk-`);
-  writeFileSync(`${W.home}/keys.json`, "{ nope");
-  await expect(loadKeys({})).rejects.toThrow(/not valid JSON/);
-  expect(readFileSync(`${W.home}/keys.json`, "utf8")).toBe("{ nope");
-});
-test("own commands and panels", async () => {
-  const v = await open({ commands: [{ id: "a", name: "Tests", command: "npm test" }], keys: { "command-a": "m", gone: "x" } });
-  v.commands.push(v.command());
-  expect(v.saved([]).commands).toEqual([{ id: "a", name: "Tests", command: "npm test" }]);
-  expect(v.saved([]).keys).toEqual({ "command-a": "m" });
-  const p = new PanelsView({ panels: [{ id: "changes", name: "Гит", hidden: true }] });
-  expect(p.rows[0].id).toBe("changes");
-  p.move(0, 1);
-  expect(p.value().slice(0, 2)).toEqual([{ id: "files" }, { id: "changes", name: "Гит", hidden: true }]);
-});
-test("chords are compared however they were written", () => {
-  expect(norm("shift-cmd-D")).toBe("cmd-shift-d");
-  expect(norm("cmd--")).toBe("cmd--");
-  expect(pretty("cmd-shift-d")).toBe("⇧⌘D");
-  expect(pretty("cmd--")).toBe("⌘-");
-  expect(chord(ev("shift", { shift: true }))).toBe(null);
-  expect(chord(ev("&", { shift: true }))).toBe("shift-7");
-});
-test("a removed direct key keeps its row and comes back", async () => {
-  const v = await open(),
-    find = () => v.rows([]).find((x) => x.action === "pane.split:right");
-  await press(v, { kind: "direct", id: find().id, row: find() }, ev("backspace"));
-  expect(find().key).toBe(null);
-  await v.write();
-  expect(find().key).toBe(null);
-  const w = await loadKeys({});
-  const row = w.rows([]).find((x) => x.action === "pane.split:right");
-  expect(row.key).toBe(null);
-  w.restore(row, CX);
-  expect(w.map.global["cmd-d"]).toBe("pane.split:right");
-});
-test("back to the usual key never takes it from another action", async () => {
-  const v = await open();
-  v.rebind("global", "cmd-d", "cmd-y", "pane.split:right");
-  v.rebind("global", null, "cmd-d", "space.new");
-  v.restore(
-    v.rows([]).find((x) => x.action === "pane.split:right"),
-    CX,
-  );
-  expect(v.map.global["cmd-d"]).toBe("space.new");
-  expect(v.map.global["cmd-y"]).toBe("pane.split:right");
-  expect(v.note).toMatch(/New space/);
-  v.keys = { zoom: "g", "git-history": null };
-  v.usual(
-    actions(v.draft([])).find((a) => a.id === "git-history"),
-    [],
-    CX,
-  );
-  expect(v.keys["git-history"]).toBe(null);
-});
-test("keys that can't follow the prefix are refused, and the prefix can't be taken", async () => {
-  const v = await open();
-  for (const [e, why] of [
-    ["cmd-d", /works at once/],
-    ["ctrl-a", /prefix itself/],
-    [ev("4"), /digits/],
-  ]) {
-    await press(v, { kind: "after", id: "zoom" }, e);
-    expect(v.note).toMatch(why);
-    expect(!("zoom" in v.keys)).toBeTruthy();
-    await v.stop(CX);
-  }
-  const row = v.rows([]).find((x) => x.action === "pane.split:right");
-  await press(v, { kind: "direct", id: row.id, row }, "ctrl-a");
-  expect(v.note).toMatch(/is the prefix/);
-  expect(v.conflict).toBe(null);
-  await v.stop(CX);
-});
-test("cancelled while it starts, the section doesn't stay; a broken file is said", async () => {
-  const v = await open();
-  const going = v.record({ kind: "after", id: "zoom" }, CX);
-  await v.stop(CX);
-  await going;
-  expect(!("mod:workbench" in read("keys.json"))).toBeTruthy();
-  const w = await recordFails();
-  expect(w.recording).toBe(null);
-  expect(w.note).toMatch(/Can't record/);
-});
-test("shifted signs are their keys", () => {
-  expect(chord(ev("?", { shift: true }))).toBe("shift-/");
-  expect(chord(ev("{", { shift: true, platform: true }))).toBe("cmd-shift-[");
-});
-test("a direct key that an action after the prefix has asks first", async () => {
-  const v = await open();
-  const row = v.rows([]).find((x) => x.action === "pane.split:right"),
-    next = actions({}).find((a) => a.key === "ctrl-n");
-  await press(v, { kind: "direct", id: row.id, row }, ev("n", { control: true }));
-  expect(v.conflict.other.id).toBe(next.id);
-  v.replace(CX);
-  expect(v.keys[next.id]).toBe(null);
-  expect(v.map.global["ctrl-n"]).toBe("pane.split:right");
+
+describe("chords", () => {
+  test("are compared however they were written", () => {
+    expect(norm("shift-cmd-D")).toBe("cmd-shift-d");
+    expect(norm("cmd--")).toBe("cmd--");
+  });
+
+  test("are shown with key signs", () => {
+    expect(pretty("cmd-shift-d")).toBe("⇧⌘D");
+    expect(pretty("cmd--")).toBe("⌘-");
+  });
+
+  test("a bare modifier is no chord; shifted signs are their keys", () => {
+    expect(chord(keyEvent("shift", { shift: true }))).toBeNull();
+    expect(chord(keyEvent("&", { shift: true }))).toBe("shift-7");
+    expect(chord(keyEvent("?", { shift: true }))).toBe("shift-/");
+    expect(chord(keyEvent("{", { shift: true, platform: true }))).toBe("cmd-shift-[");
+  });
 });

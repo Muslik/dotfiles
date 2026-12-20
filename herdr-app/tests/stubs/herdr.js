@@ -1,5 +1,5 @@
 // Stand-ins for Herdr's modules in tests: tests/setup.mjs resolves "herdr" here.
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 export const W = { panes: [], agents: [], shared: {}, notes: [], overlays: [], execDelay: null, terms: new Map(), ran: [] };
 const proc = (c, a, o) =>

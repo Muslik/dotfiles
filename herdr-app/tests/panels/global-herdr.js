@@ -1,19 +1,21 @@
-// herdr for global.test.js: layout commands change the layout at once.
-const H = globalThis.H;
-const find = (n, id) => (!n ? null : n.id === id ? n : (n.children ?? []).reduce((f, c) => f ?? find(c, id), null));
-export const layout = () => H.layout,
-  shared = (k) => H.shared[k],
-  setShared = (k, v) => {
-    H.shared[k] = v;
-  },
-  panes = () => H.panes ?? [],
-  agents = () => [],
-  notify = () => {},
-  openOverlay = () => {},
-  exec = async () => ({ code: 0 });
-export const spaces = () => [{ id: "s", active: true, machine: null, tabs: [{ id: H.tab, active: true }] }];
-export const run = (name, a) => {
-  H.ran.push([name, a]);
-  if (name === "layout.show" || name === "layout.hide") find(H.layout, a.id).hidden = name === "layout.hide";
-  if (name === "layout.select") find(H.layout, a.stack).active = a.child;
+export const state = { tab: "a", ran: [], panes: [], shared: {}, layout: null };
+
+const find = (node, id) => (!node ? null : node.id === id ? node : (node.children ?? []).reduce((found, child) => found ?? find(child, id), null));
+
+export const layout = () => state.layout;
+export const shared = (key) => state.shared[key];
+export const setShared = (key, value) => {
+  state.shared[key] = value;
+};
+export const panes = () => state.panes;
+export const agents = () => [];
+export const notify = () => {};
+export const openOverlay = () => {};
+export const exec = async () => ({ code: 0 });
+export const spaces = () => [{ id: "s", active: true, machine: null, tabs: [{ id: state.tab, active: true }] }];
+
+export const run = (name, args) => {
+  state.ran.push([name, args]);
+  if (name === "layout.show" || name === "layout.hide") find(state.layout, args.id).hidden = name === "layout.hide";
+  if (name === "layout.select") find(state.layout, args.stack).active = args.child;
 };

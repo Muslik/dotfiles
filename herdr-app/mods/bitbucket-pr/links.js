@@ -7,7 +7,7 @@ export const KINDS = [
   { kind: "loop", label: "Loop" },
 ];
 
-const URL_RE = /https?:\/\/[^\s<>"'()\[\]{}|\\^`]+/g;
+const URL_RE = /https?:\/\/[^\s<>"'()[\]{}|\\^`]+/g;
 const trim = (url) => url.replace(/[.,;:!?*_~]+$/, "");
 
 const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; } };
