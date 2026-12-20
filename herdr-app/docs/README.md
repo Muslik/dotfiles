@@ -52,8 +52,10 @@ piece of state lives is in [storage.md](storage.md). The UI kit is browsable liv
 - **Facts about a terminal** seen by every window: terminal labels (`hc label`), read through `terminals()`.
 - **Shared code**: `lib/` → `python3 tools/sync.py` → `mods/<mod>/lib/` (only what each mod imports; generated, not in
   git; git hooks rebuild it after checkout and merge). The same run rebuilds the `my-*` clones from Herdr's mods.
-- **Reload**: Herdr reloads a mod when its files change. After a burst of changes (many files at once) its file watcher
-  may stop; `herdr-app do app.restart` brings it back (terminals keep running).
+- **Reload**: Herdr reloads a mod when its files change. The first edit after a quiet spell shows in seconds; the next
+  ones to the same mod can take up to a minute. Not caused by `~/.config/herdr-app` being a symlink: through the
+  symlink every edit still arrives, only late. If nothing shows after a minute, `herdr-app do app.restart`
+  (terminals keep running).
 
 ## How to add…
 

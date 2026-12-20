@@ -24,8 +24,10 @@ See docs/README.md (map, data flow, how to add things) and the live gallery (pal
 - Colors: `colors()` / `tint(color, alpha)` / `mono()` from `lib/ui/tokens.js`; no hex, no `t.x + "26"`.
 - Actions and keys: one record in `lib/actions/registry.js`. Settings: `workbench.json` via `lib/config/workbench.js`.
   Shared state: `shared` / `setShared` from `lib/config/state.js`, every key listed there.
-- Herdr's file watcher can stop after a burst of file changes: if an edit doesn't show, `herdr-app do app.restart`
-  (ask the person first: it redraws their window).
+- A mod's reload can lag: the first edit after a quiet spell shows in seconds, the next ones to the same mod may take up
+  to a minute (seen after bursts of edits too). Wait and look again with `herdr-app shot`; only if nothing changed after
+  a minute, `herdr-app do app.restart` (ask the person first: it redraws their window). `herdr-app status` doesn't list
+  mod reload errors, so it can't tell whether a reload happened.
 
 ## Checks
 
