@@ -394,3 +394,81 @@ export function failure(title, { text, retry, retryLabel = "Try again" } = {}) {
   const t = colors();
   return empty({ icon: "circle-alert", tone: t.blocked, title, text, action: retry ? button("failure-retry", retryLabel, retry, { size: "sm" }) : null });
 }
+
+/**
+ * A checkbox: on, off, or partly on (2: some of a group).
+ * @param {string} id
+ * @param {boolean | 0 | 1 | 2} state
+ * @param {Handler} onClick
+ * @param {{ tip?: string }} [options]
+ */
+export function checkbox(id, state, onClick, { tip } = {}) {
+  const t = colors();
+  return div()
+    .id(id)
+    .size(18)
+    .flex_none()
+    .flex()
+    .items_center()
+    .justify_center()
+    .cursor_pointer()
+    .when(Boolean(tip), (/** @type {any} */ el) => el.tooltip(tip))
+    .on_mouse_down("left", stop)
+    .on_click((/** @type {any} */ e, /** @type {any} */ cx) => {
+      cx.stop_propagation();
+      onClick(e, cx);
+    })
+    .child(
+      div()
+        .size(14)
+        .rounded(4)
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(state ? t.accent : t.input)
+        .when(Boolean(state), (/** @type {any} */ el) =>
+          el.bg(t.accent).child(icon(state === 2 ? "minus" : "check", { size: 10, color: t.accent_foreground ?? t.background })),
+        ),
+    );
+}
+
+/**
+ * A labelled fact in a details block ("Status  In review"); with onClick it is a row that leads somewhere.
+ * @param {string} id
+ * @param {string} label
+ * @param {any} value text or an element
+ * @param {{ onClick?: Handler, go?: string }} [options] go: what the row opens ("Review"), shown with a chevron
+ */
+export function fact(id, label, value, { onClick, go } = {}) {
+  const t = colors();
+  return h_flex()
+    .id(id)
+    .h(HEIGHT.md)
+    .px(8)
+    .mx(-8)
+    .gap(10)
+    .items_center()
+    .rounded(RADIUS.control)
+    .text_size(TEXT.body)
+    .when(Boolean(onClick), (/** @type {any} */ el) =>
+      el
+        .cursor_pointer()
+        .hover((/** @type {any} */ s) => s.bg(t.hover))
+        .on_click(onClick),
+    )
+    .child(div().w(88).flex_none().text_color(t.dim).child(label))
+    .child(h_flex().flex_1().min_w(0).gap(6).items_center().child(value))
+    .when(Boolean(go), (/** @type {any} */ el) =>
+      el.child(
+        h_flex()
+          .flex_none()
+          .gap(2)
+          .items_center()
+          .text_size(TEXT.meta)
+          .text_color(t.dim)
+          .child(/** @type {string} */ (go))
+          .child(icon("chevron-right", { size: ICON.sm })),
+      ),
+    );
+}
