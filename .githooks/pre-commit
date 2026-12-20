@@ -2,6 +2,9 @@
 # herdr-app: fast checks when the commit touches it (copies untouched, lint, format, types). Full run: cd herdr-app && npm run check
 git diff --cached --name-only | grep -q '^herdr-app/' || exit 0
 cd herdr-app || exit 0
+# Git GUIs and bare shells may not have Node on PATH: take it from fnm (.nvmrc).
+command -v node >/dev/null || eval "$(/opt/homebrew/bin/fnm env 2>/dev/null)" && fnm use --silent-if-unchanged >/dev/null 2>&1
+command -v node >/dev/null || { echo "herdr-app: node not found (fnm)"; exit 1; }
 [ -d node_modules ] || { echo "herdr-app: npm install first (npm run check needs it)"; exit 1; }
 fail=0
 python3 tools/sync.py --check >/dev/null || { python3 tools/sync.py --check; fail=1; }

@@ -16,8 +16,8 @@ import { settings, theme } from "herdr";
 /** The current theme's colors, typed. @returns {Record<ThemeColor, Color>} */
 export const colors = () => /** @type {Record<ThemeColor, Color>} */ (theme());
 
-/** Control heights: sm for dense rows and toolbars, md for everything else. */
-export const HEIGHT = { sm: 24, md: 28 };
+/** Control heights: sm for dense rows and toolbars, md for buttons and rows, field for text inputs and selects. */
+export const HEIGHT = { sm: 24, md: 28, field: 34 };
 
 /** Corner radii: controls, menus and popovers, dialogs. */
 export const RADIUS = { control: 6, menu: 8, dialog: 10 };

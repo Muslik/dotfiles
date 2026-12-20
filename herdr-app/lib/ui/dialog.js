@@ -2,15 +2,18 @@
 // Dialogs: centered, one frame, Enter for the main button and Esc for Cancel. They answer as promises.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { RADIUS, TEXT, colors } from "./tokens.js";
+import { HEIGHT, RADIUS, TEXT, colors } from "./tokens.js";
 import { button, field } from "./controls.js";
 import { openDialog } from "./popover.js";
 
 const WIDTH = 420;
 const CHARS_PER_LINE = 54;
 
-/** Height for a dialog with a title, `text` wrapped at its width, and a row of buttons (+ extra). @param {string} [text] @param {number} [extra] */
-const dialogHeight = (text = "", extra = 0) => 16 * 2 + 22 + Math.max(0, Math.ceil(text.length / CHARS_PER_LINE)) * 18 + 14 + 28 + extra;
+/** Room Herdr's dialog frame takes from the height asked for. */
+const FRAME = 12;
+
+/** Height for a dialog with a title, `text` wrapped at its width, a row of buttons, and `extra` (a field). @param {string} [text] @param {number} [extra] */
+const dialogHeight = (text = "", extra = 0) => FRAME + 16 * 2 + 22 + Math.ceil(text.length / CHARS_PER_LINE) * 18 + 14 + 28 + extra;
 
 /** @param {any} t @param {string} title @param {string} [text] */
 const heading = (t, title, text) =>
@@ -108,7 +111,7 @@ export function prompt({ title, text, value = "", placeholder = "", ok = "OK", v
       },
       {
         width: WIDTH,
-        height: dialogHeight(text, 40),
+        height: dialogHeight(text, HEIGHT.field + 12),
         setup: (/** @type {any} */ cx) => {
           const state = { input: InputState.new({ value, placeholder }), submit: () => {} };
           state.input.on("submit", () => state.submit());
