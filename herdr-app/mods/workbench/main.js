@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared } from "herdr";
+import { props, theme, settings, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, window } from "herdr";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./space-icons.js";
 import { ui, icon } from "./ui.js";
 import { toggleOverlay, overlayClosed } from "./toggle.js";
@@ -332,7 +332,7 @@ export default class Workbench extends View {
       cx.notify();
     });
     load(cx);
-    cx.timer.every(60_000, (cx) => load(cx));
+    cx.timer.every(120_000, (cx) => { if (window()?.visible !== false) load(cx); });
   }
 
   shownUsage() {
