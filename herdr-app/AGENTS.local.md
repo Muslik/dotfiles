@@ -11,6 +11,22 @@ A mod may import only its own files, so code used by several mods has one source
 - After changing `lib/` or adding such an import: `python3 tools/sync.py`. `python3 tools/sync.py --check` says
   whether the copies are current (exit 3: rebuild) or were edited by hand (exit 4).
 
+## Drawing UI: the kit (lib/ui), nothing else
+
+See docs/README.md (map, data flow, how to add things) and the live gallery (palette → UI kit gallery).
+
+- Controls: `button`, `iconButton`, `segments`, `tabs`, `field`, `select`, `checkbox`, `count`, `tag`, `pill`,
+  `section`, `row`, `fact`, `empty`, `loading`, `failure` from `lib/ui/controls.js`. Primary = accent.
+- Popovers and menus: `togglePopover` / `openMenu` / `contextMenu` (one behaviour: hang from their control, a second
+  press closes them); dialogs: `openDialog`, `confirm`, `prompt`. A mod that opens any of them wraps its view:
+  `export default withKit("<mod>", View)`. Never `openOverlay({ kind: "popup" })` yourself (eslint refuses it).
+- Icons: `icon("<lucide name>")` only; add one with `node tools/icons.mjs add <name>`. No `svg("mods/…")`.
+- Colors: `colors()` / `tint(color, alpha)` / `mono()` from `lib/ui/tokens.js`; no hex, no `t.x + "26"`.
+- Actions and keys: one record in `lib/actions/registry.js`. Settings: `workbench.json` via `lib/config/workbench.js`.
+  Shared state: `shared` / `setShared` from `lib/config/state.js`, every key listed there.
+- Herdr's file watcher can stop after a burst of file changes: if an edit doesn't show, `herdr-app do app.restart`
+  (ask the person first: it redraws their window).
+
 ## Checks
 
 - `npm run check` — everything: sync, no hand copies, eslint, prettier, typecheck (a ratchet: no file may gain
