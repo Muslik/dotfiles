@@ -2,6 +2,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { shared, setShared, run, focused, spaces, agents, settings } from "herdr";
 import { openReview, REVIEW_PANES } from "../panels/panels.js";
+import { tint } from "../ui/tokens.js";
 
 // What waits for the person's decision, at the top of the sidebar's Agents block: "Needs you N" with Plannotator
 // reviews (plans, documents, code; accent) and agents that ask (blocked; yellow). Agents that are done stay in the
@@ -32,7 +33,7 @@ export function needsYou(t, narrow) {
       .when(selected, (el) => el.bg(t.selected)).when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
       .tooltip(String(i.sub || i.title || from || tag)).on_click(() => openReview(i))
       .child(div().h(18).px(6).flex().flex_none().items_center().rounded(5).text_size(10.5).font_semibold()
-        .bg(`${color}26`).text_color(color).child(tag))
+        .bg(tint(color, 0.15)).text_color(color).child(tag))
       .child(h_flex().flex_1().min_w(0).gap(6).items_baseline().overflow_hidden()
         .child(div().flex_none().max_w(160).truncate().text_size(13).text_color(t.foreground).child(String((ask ? from.split(" · ")[0] || i.title : i.title) || (ask ? "Agent" : "Review"))))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(String((ask ? from.split(" · ").slice(1).join(" · ") || i.title : from) ?? ""))))

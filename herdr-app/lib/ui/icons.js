@@ -1,8 +1,8 @@
 // @ts-check
 // Icons: Lucide, one folder (assets/icons), by name. Add one with `node tools/icons.mjs add <name>`.
-import { image, svg } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { ICON_NAMES } from "./icon-names.js";
-import { ICON } from "./tokens.js";
+import { ICON, colors } from "./tokens.js";
 
 /** @typedef {import("./icon-names.js").IconName} IconName */
 
@@ -25,3 +25,14 @@ export function icon(name, { size = ICON.md, color } = {}) {
  * @param {number} [size]
  */
 export const brand = (name, size = ICON.md) => image(`assets/brand/${name}.svg`).size(size).flex_none();
+
+/**
+ * A program's icon as Herdr names it (`p.program` of a pane, agent or terminal; an entry of knownAgents()):
+ * a one-color glyph tinted with the text color, or a picture in its own colors. Empty room when it has none.
+ * @param {{ icon?: string, tint?: boolean } | null | undefined} program
+ * @param {number} [size]
+ */
+export function programIcon(program, size = ICON.md) {
+  if (!program?.icon) return div().size(size).flex_none();
+  return program.tint ? svg(program.icon).size(size).flex_none().text_color(colors().foreground) : image(program.icon).size(size).flex_none();
+}

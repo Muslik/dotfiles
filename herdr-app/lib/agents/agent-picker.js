@@ -1,8 +1,15 @@
-import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, InputState } from "gpui-base";
+import { div } from "gpui-kit";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
 import { knownAgents } from "herdr";
 import { readJson, agentPrefs, agentArgv, reviewerArgv, AGENT_FLAGS, EFFORTS, PERMISSIONS, REVIEWERS } from "../config/workbench-config.js";
-import { programIcon, label, field, segments, select } from "../ui/widgets.js";
+import { field, segments, select } from "../ui/controls.js";
+import { programIcon } from "../ui/icons.js";
+import { openMenu } from "../ui/menu.js";
+import { TEXT, colors } from "../ui/tokens.js";
+
+const caption = (text) => div().pb(6).text_size(TEXT.meta).text_color(colors().dim).child(text);
+// Segments take strings: "default" stands for no choice (null).
+const pickOf = (value) => value ?? "default", valueOf = (pick) => (pick === "default" ? null : pick);
 
 function ago(ms) {
   const m = Math.floor((Date.now() - ms) / 60000);
@@ -22,7 +29,6 @@ export class AgentPicker {
     this.cwd = cwd;
     this.sessions = [];
     this.session = null;
-    this.sessionsOpen = false;
     if (sessions) cx.spawn(async (cx) => {
       this.sessions = await sessions.catch(() => []);
       cx.notify();
@@ -31,7 +37,6 @@ export class AgentPicker {
     this.agents = null;
     this.bench = {};
     this.key = null;
-    this.open = false;
     this.prompt = TextareaState.new({ placeholder });
     this.prompt.set_auto_grow(2, 6);
     this.command = InputState.new({ placeholder: "pnpm dev" });
@@ -83,11 +88,13 @@ export class AgentPicker {
   sessionSelect(t, id) {
     const list = this.sessions.filter((s) => s.agent === this.key), s = this.session;
     const about = (x) => [x.here && "here", x.live && "open", ago(x.at)].filter(Boolean).join(" · ");
-    return v_flex().child(label(t, "Session"))
-      .child(select(t, `${id}-session`, { open: this.sessionsOpen, onToggle: () => { this.sessionsOpen = !this.sessionsOpen; },
-        current: div().min_w(0).truncate().child(s ? s.title : "New session"),
-        items: [{ id: null, label: "New session" }, ...list.map((x) => ({ id: x.id, label: x.title, hint: about(x) }))],
-        onPick: (it) => { this.session = list.find((x) => x.id === it.id) ?? null; } }))
+    const key = `${id}-session`;
+    const choose = () => openMenu(key, [
+      { label: "New session", checked: !s, onSelect: () => { this.session = null; } },
+      ...list.map((x) => ({ label: x.title, hint: about(x), checked: s?.id === x.id, onSelect: () => { this.session = x; } })),
+    ], { placement: "below-start", width: 420, filter: list.length > 8 ? "Filter sessions…" : undefined });
+    return v_flex().child(caption("Session"))
+      .child(select(key, s ? s.title : "New session", choose, { popover: key }))
       .when(Boolean(s) && (s.live || !s.here), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.muted).whitespace_normal()
         .child(`${s.live ? "Open in another terminal" : "It worked in another folder"}, so it continues here as a copy with the same history. The original stays as it is.`)));
   }
@@ -96,29 +103,28 @@ export class AgentPicker {
     if (this.agents === null) return div().text_size(12).text_color(t.dim).child("Looking for agents…");
     const a = this.agent(), flags = a && AGENT_FLAGS[a.key], prefs = a ? agentPrefs(this.bench, a.key) : null;
     if (this.agentsOnly && !this.agents.length) return div().text_size(12).text_color(t.dim).child(this.reviewer ? "Neither Claude nor Codex is installed" : "No agent is installed");
+    const key = `${id}-agent`;
     const items = [
-      ...(this.agentsOnly ? [] : [{ id: "terminal", label: "Terminal", icon: svg("assets/icons/chevron-right.svg").size(14).text_color(t.muted) }]),
-      ...(this.allowCommand ? [{ id: "command", label: "Command…", icon: svg("assets/icons/file-diff.svg").size(14).text_color(t.muted) }] : []),
-      ...this.agents.map((x) => ({ id: x.key, label: x.name, icon: programIcon(x, 15, t), hint: x.key === this.bench.defaultAgent ? "default" : undefined })),
+      ...(this.agentsOnly ? [] : [{ id: "terminal", label: "Terminal", icon: "terminal" }]),
+      ...(this.allowCommand ? [{ id: "command", label: "Command…", icon: "square-terminal" }] : []),
+      ...this.agents.map((x) => ({ id: x.key, label: x.name, lead: programIcon(x, 15), hint: x.key === this.bench.defaultAgent ? "default" : undefined })),
     ];
+    const choose = () => openMenu(key, items.map(({ id: pick, ...it }) => ({ ...it, checked: pick === this.key, onSelect: () => this.pick(pick) })),
+      { placement: "below-start", width: 380 });
+    const row = (label, content) => h_flex().gap(10).items_center().child(div().w(84).text_size(TEXT.meta).text_color(t.dim).child(label)).child(content);
     return v_flex().gap(10)
-      .when(Boolean(this.fixed), (el) => el.child(h_flex().gap(8).items_center().child(a ? programIcon(a, 16, t) : div())
+      .when(Boolean(this.fixed), (el) => el.child(h_flex().gap(8).items_center().child(a ? programIcon(a, 16) : div())
         .child(div().text_size(14).font_semibold().child(a?.name ?? this.fixed))))
-      .when(!this.fixed, (el) => el.child(v_flex().child(label(t, "Run in it"))
-        .child(select(t, `${id}-agent`, { open: this.open, onToggle: () => { this.open = !this.open; },
-          current: h_flex().gap(8).items_center().min_w(0).child(a ? programIcon(a, 15, t) : div()).child(div().min_w(0).truncate().child(this.summary())),
-          items, onPick: (it) => this.pick(it.id) }))))
-      .when(!this.open && this.sessions.some((s) => s.agent === this.key), (el) => el.child(this.sessionSelect(t, id)))
-      .when(!this.open && Boolean(flags) && (prefs?.models?.length ?? 0) > 0, (el) => el.child(h_flex().gap(10).items_center()
-        .child(div().w(84).text_size(11.5).text_color(t.dim).child("Model"))
-        .child(segments(t, `${id}-model`, [[null, "Default"], ...prefs.models.map((m) => [m, m])], this.model, (v) => { this.model = v; }))))
-      .when(!this.open && Boolean(flags), (el) => el
-        .child(h_flex().gap(10).items_center().child(div().w(84).text_size(11.5).text_color(t.dim).child("Effort"))
-          .child(segments(t, `${id}-effort`, [[null, "Default"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])], this.effort, (v) => { this.effort = v; })))
-        .when(!this.reviewer, (el) => el.child(h_flex().gap(10).items_center().child(div().w(84).text_size(11.5).text_color(t.dim).child("Permissions"))
-          .child(segments(t, `${id}-perm`, [[null, "Default"], ...PERMISSIONS], this.permission, (v) => { this.permission = v; })))))
-      .when(!this.open && Boolean(a), (el) => el.child(div().id(`${id}-prompt`).p(8).rounded(7).border_1().border_color(t.input).bg(t.raised).cursor_text()
+      .when(!this.fixed, (el) => el.child(v_flex().child(caption("Run in it"))
+        .child(select(key, this.summary(), choose, { popover: key, lead: a ? programIcon(a, 15) : undefined }))))
+      .when(this.sessions.some((s) => s.agent === this.key), (el) => el.child(this.sessionSelect(t, id)))
+      .when(Boolean(flags) && (prefs?.models?.length ?? 0) > 0, (el) => el.child(row("Model",
+        segments(`${id}-model`, [{ value: "default", label: "Default" }, ...prefs.models.map((m) => ({ value: m, label: m }))], pickOf(this.model), (v) => { this.model = valueOf(v); }))))
+      .when(Boolean(flags), (el) => el
+        .child(row("Effort", segments(`${id}-effort`, [{ value: "default", label: "Default" }, ...EFFORTS.map((e) => ({ value: e, label: e[0].toUpperCase() + e.slice(1) }))], pickOf(this.effort), (v) => { this.effort = valueOf(v); })))
+        .when(!this.reviewer, (el) => el.child(row("Permissions", segments(`${id}-perm`, [{ value: "default", label: "Default" }, ...PERMISSIONS.map(([value, label]) => ({ value, label }))], pickOf(this.permission), (v) => { this.permission = valueOf(v); })))))
+      .when(Boolean(a), (el) => el.child(div().id(`${id}-prompt`).p(8).rounded(6).border_1().border_color(t.input).bg(t.surface).cursor_text()
         .child(Textarea.new(this.prompt).w_full().text_size(12.5).text_color(t.foreground))))
-      .when(!this.open && this.key === "command", (el) => el.child(field(t, `${id}-cmd`, this.command, { monospace: true })));
+      .when(this.key === "command", (el) => el.child(field(`${id}-cmd`, Input.new(this.command).w_full().text_color(t.foreground), { monospace: true })));
   }
 }

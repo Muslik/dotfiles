@@ -7,6 +7,7 @@ import { kitItems } from "./actions.js";
 import { checkoutOf, worktreesOf } from "./worktrees-git.js";
 import { goToWorktree, tabPlaces } from "./worktrees-entry.js";
 import { gitAt } from "../panels/panels.js";
+import { mono as monoFont, tint } from "../ui/tokens.js";
 
 // The sidebar's project tree: under a space (a project), the worktrees its terminals are in and the
 // agents in each, then worktrees with no terminal, then "Add worktree". Git is asked on a timer, never
@@ -20,7 +21,7 @@ const INFO_TTL = 20_000, LIST_TTL = 30_000;
 // "!" when it needs you, a filled dot when it finished, a faint one when idle.
 function statusMark(t, status) {
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
-  if (status === "blocked") return h_flex().h(16).px(4).flex_none().items_center().rounded(4).bg(t.blocked + "26").text_color(t.blocked).text_size(10).font_semibold().child("!");
+  if (status === "blocked") return h_flex().h(16).px(4).flex_none().items_center().rounded(4).bg(tint(t.blocked, 0.15)).text_color(t.blocked).text_size(10).font_semibold().child("!");
   if (status === "working") return slot.child(svg("assets/icons/loader-circle.svg").size(11).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
   if (status === "idle") return slot.child(div().size(5).rounded_full().bg(t.input));
@@ -149,7 +150,7 @@ export class WorktreeTree {
 
   rows(t, space) {
     if (shared("worktrees.folded")?.[space.id]) return [];
-    const mono = settings().font ?? "JetBrains Mono";
+    const mono = monoFont();
     const all = this.agentsOf(space);
     const mine = all.filter((x) => x.c), loose = all.filter((x) => !x.c).map((x) => x.a);
     const main = mine[0]?.c.main ?? this.mainOf(space);
@@ -237,7 +238,7 @@ export class WorktreeTree {
       const many = g.agents.length > 3, open = !many || this.expanded.has(`agents:${g.root}`);
       const w = { path: g.root, branch: g.branch };
       out.push(v_flex().id(id).ml(20).mr(2).my(2).px(8).py(6).gap(2).rounded(9).flex_none().cursor_pointer().border_1()
-        .when(here, (el) => el.bg(t.selected).border_color(t.input)).when(!here, (el) => el.border_color("#00000000").hover((s) => s.bg(t.hover)))
+        .when(here, (el) => el.bg(t.selected).border_color(t.input)).when(!here, (el) => el.border_color(tint(t.background, 0)).hover((s) => s.bg(t.hover)))
         .on_hover((h, cx) => { this.hover = h ? id : this.hover === id ? null : this.hover; cx.notify(); })
         .on_click(() => { if (places) return goToWorktree(space.id, { path: g.root }); run("space.select", { id: space.id }); run("tab.select", { id: g.agents[0].tab }); })
         .on_mouse_down("right", (e) => rowMenu(w.path, g.branch, menuFor(w), e))

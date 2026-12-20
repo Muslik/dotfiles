@@ -1,10 +1,9 @@
 import { div, svg } from "gpui-kit";
 import { shared, setShared } from "herdr";
-import { legacyIcon } from "./legacy-icons.js";
 
 // A space's mark: a monochrome icon (or the person's emoji) on a tile, with a fore and a back color.
 // Stored in shared("space.icons") = { <space id>: { icon?, emoji?, fg, bg } }. Colors are theme names
-// (ansi1, accent, …) or #hex. sync.py copies this file into my-sheet-side.
+// (ansi1, accent, …) or #hex (the person's pick).
 
 export const SPACE_ICONS = [
   "plane",
@@ -25,7 +24,9 @@ export const SPACE_ICONS = [
   "card",
 ];
 export const COLORS = ["ansi1", "ansi3", "ansi2", "ansi6", "ansi4", "ansi5", "accent", "foreground", "muted", "raised", "background"];
-export const iconPath = (name) => legacyIcon("workbench/space-icons", name);
+// The names marks are saved under (shared "space.icons"), as Lucide icons.
+const LUCIDE = { train: "train-front", home: "house", flask: "flask-conical", card: "credit-card" };
+export const iconPath = (name) => `assets/icons/${LUCIDE[name] ?? name}.svg`;
 
 export const spaceIcon = (spaceId) => shared("space.icons")?.[spaceId] ?? null;
 

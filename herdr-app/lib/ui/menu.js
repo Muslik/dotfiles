@@ -20,11 +20,12 @@ import { togglePopover } from "./popover.js";
  *   separated?: boolean,
  *   items?: MenuItem[],
  *   pinned?: boolean,
+ *   lead?: any,
  *   onSelect?: (cx: any) => void | Promise<unknown>,
  * }} MenuItem
  *   hint: a key or a short note on the right · checked: a check on the right · confirm: a dangerous item asks
  *   "click again" with this text first · separated: a line above it · items: a submenu, opened as a page in the same popup ·
- *   pinned: stays when a filter hides the rest (an "Add…" at the end) ·
+ *   pinned: stays when a filter hides the rest (an "Add…" at the end) · lead: an element in place of the icon (a program's icon) ·
  *   onSelect: gets the popup's cx (clipboard, open_url); when it returns a promise, the menu stays until it settles
  *   (closing a popup cancels what it started).
  * @typedef {import("./popover.js").Placement} Placement
@@ -99,7 +100,7 @@ export function menuView(key, state, close, filter, focus) {
   const query = !nested && filter ? String(filter.value()).trim().toLowerCase() : "";
   const shown = query ? page.items.filter((it) => it.pinned || it.label.toLowerCase().includes(query)) : page.items;
   // Room for icons only when some row on this page has one: then every row keeps it, so labels line up.
-  const iconColumn = shown.some((it) => it.icon);
+  const iconColumn = shown.some((it) => it.icon || it.lead);
   const choose = (/** @type {MenuItem} */ it, /** @type {number} */ n, /** @type {any} */ cx) => {
     if (it.disabled) return;
     if (it.items) {
@@ -242,7 +243,7 @@ function menuRow(key, it, n, armed, iconColumn, choose, active = false) {
             .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => choose(it, n, cx)),
         )
         .when(iconColumn, (/** @type {any} */ el) =>
-          el.child(it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none()),
+          el.child(it.lead ?? (it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none())),
         )
         .child(
           div()

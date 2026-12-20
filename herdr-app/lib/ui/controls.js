@@ -271,9 +271,9 @@ export function field(id, input, { icon: iconName, focused = false, invalid = nu
  * @param {string} id
  * @param {string} label the chosen option's label
  * @param {Handler} onClick
- * @param {{ popover?: string, placeholder?: boolean }} [options]
+ * @param {{ popover?: string, placeholder?: boolean, lead?: any }} [options] lead: an element before the label (a program's icon)
  */
-export function select(id, label, onClick, { popover, placeholder = false } = {}) {
+export function select(id, label, onClick, { popover, placeholder = false, lead } = {}) {
   const t = colors();
   let el = h_flex()
     .id(id)
@@ -287,6 +287,7 @@ export function select(id, label, onClick, { popover, placeholder = false } = {}
     .bg(t.surface)
     .text_size(TEXT.title)
     .cursor_pointer()
+    .when(Boolean(lead), (/** @type {any} */ el) => el.child(lead))
     .child(
       div()
         .flex_1()
