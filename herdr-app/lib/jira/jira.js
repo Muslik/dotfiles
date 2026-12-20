@@ -1,22 +1,12 @@
 import { exec } from "herdr";
 import { blockersOf, findJql, isLong, valueText } from "./task-data.js";
+import { readSecret, saveSecret } from "../config/secrets.js";
 
 // Jira Server/Data Center REST v2 + Agile, with a personal access token kept in the Keychain.
 export const DEFAULT_JIRA = "https://jira.twiket.com";
 const KEYCHAIN_SERVICE = "herdr-jira";
-const hostOf = (server) => /^https?:\/\/([^/:]+)/i.exec(server.trim())?.[1]?.toLowerCase() ?? null;
-
-export async function readJiraToken(server) {
-  const host = hostOf(server);
-  if (!host) return null;
-  const r = await exec("security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", host, "-w"]);
-  return r.code === 0 ? r.stdout.trim() || null : null;
-}
-
-export async function saveJiraToken(server, token) {
-  const r = await exec("security", ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", hostOf(server), "-l", "Herdr Jira token", "-w", token]);
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Keychain refused the token");
-}
+export const readJiraToken = (server) => readSecret(KEYCHAIN_SERVICE, server);
+export const saveJiraToken = (server, token) => saveSecret(KEYCHAIN_SERVICE, server, token, "Herdr Jira token");
 
 export class JiraError extends Error {
   constructor(status, url, detail) {

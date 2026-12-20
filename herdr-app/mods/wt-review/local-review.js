@@ -7,7 +7,9 @@ import { readJson, updateJson } from "./lib/config/workbench-config.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
 import { gateFor, answer } from "./plannotator.js";
-import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
+import { BUSY, message, lastReviewBlock, parseReview, readScreen, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
+import { agentsIn, appOf, send, takesMessages } from "./lib/agents/providers.js";
+import { gitSource } from "./lib/panels/panels.js";
 import { revertHunk, stagedCount } from "./lib/git-ui/git.js";
 import { plural } from "./lib/git-ui/widgets.js";
 import { button, checkbox, count, empty, iconButton, loading, pill, section, segments, tag } from "./lib/ui/controls.js";
@@ -32,6 +34,7 @@ const SEVERITY = { blocker: "blocked", major: "working", minor: "accent", nit: "
 const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const stateFile = (root) => `data/reviews/${hash(root).toString(16)}-${root.split("/").at(-1).replace(/[^\w.-]+/g, "_")}.json`;
 const firstLine = (text) => (text ?? "").trim().split("\n")[0];
+const agentName = (app) => appOf(app)?.id ?? app ?? "agent";
 const IGNORED = /\/(\.git|node_modules)(\/|$)/;
 
 export function ago(ms) {
@@ -163,7 +166,7 @@ export class LocalReview extends DiffReview {
     if (this.waiting) {
       const a = this.agent();
       if (!a) this.waiting = null;
-      else if (takesMessage(a)) {
+      else if (takesMessages(a)) {
         const list = this.state.comments.filter((c) => this.waiting.ids.includes(c.id));
         this.waiting = null;
         this.sendComments(list, cx);
@@ -467,7 +470,7 @@ export class LocalReview extends DiffReview {
   // ---- the agent
 
   agentList() {
-    return this.root ? agentsIn(this.root) : [];
+    return agentsIn(this.root, { source: gitSource()?.pane });
   }
 
   agent() {
@@ -489,7 +492,7 @@ export class LocalReview extends DiffReview {
       this.redraw(cx);
       return;
     }
-    if (!takesMessage(agent)) {
+    if (!takesMessages(agent)) {
       this.waiting = { ids: [...new Set([...(this.waiting?.ids ?? []), ...list.map((c) => c.id)])] };
       this.redraw(cx);
       return;
@@ -872,7 +875,7 @@ export class LocalReview extends DiffReview {
 
   sendButton(t) {
     const agent = this.agent(), list = this.agentList(), drafts = this.drafts().length;
-    const who = agent ? `${appName(agent.app)}${keyOf(this.branch) ? ` · ${keyOf(this.branch)}` : ""}` : "";
+    const who = agent ? `${agentName(agent.app)}${keyOf(this.branch) ? ` · ${keyOf(this.branch)}` : ""}` : "";
     const mark = agent?.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(ICON.md) : image(agent.program.icon).size(ICON.md)) : null;
     // The agent's own icon before the text: the kit button takes a Lucide name, so the label carries it.
     const marked = (text) => /** @type {any} */ (mark ? h_flex().gap(6).items_center().child(mark).child(text) : text);
@@ -884,14 +887,14 @@ export class LocalReview extends DiffReview {
           { kind: drafts ? "primary" : "secondary", icon: "play", tip: "No agent works in this worktree", popover: this.keys.start });
     } else if (this.sending) el = button("wr-send", "Sending…", () => {}, { disabled: true });
     else if (this.waiting) {
-      el = button("wr-send", agent.status === "blocked" ? `${appName(agent.app)} needs your answer first` : `Waiting for ${appName(agent.app)}…`,
+      el = button("wr-send", agent.status === "blocked" ? `${agentName(agent.app)} needs your answer first` : `Waiting for ${agentName(agent.app)}…`,
         (_e, cx) => { this.waiting = null; this.redraw(cx); },
         { icon: "clock", tip: agent.status === "blocked" ? "The agent asks you something in its terminal: sends once you answer. Click to cancel." : "Sends when the agent is free. Click to cancel." });
     } else if (!drafts) el = button("wr-send", marked(`Send to ${who}`), () => {}, { disabled: true });
     else {
       el = button("wr-send", marked(`Send to ${who} · ${drafts}`), (_e, cx) => this.sendComments(this.drafts(), cx), {
         kind: "primary",
-        tip: !takesMessage(agent) ? "Sends when the agent is free" : agent.status === "working" ? "One message with every draft. The agent works now and takes it as its next message" : "One message with every draft",
+        tip: !takesMessages(agent) ? "Sends when the agent is free" : agent.status === "working" ? "One message with every draft. The agent works now and takes it as its next message" : "One message with every draft",
       });
     }
     return h_flex().gap(2).items_center().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(el)
@@ -902,7 +905,7 @@ export class LocalReview extends DiffReview {
   agentChooser() {
     const key = this.keys.agents;
     return iconButton("wr-agents-button", "chevron-down", "Choose the agent", () => openMenu(key, this.agentList().map((a) => ({
-      label: a.pane_name || a.title || appName(a.app), hint: `${a.address} · ${a.status}`, checked: this.agent()?.address === a.address,
+      label: a.pane_name || a.title || agentName(a.app), hint: `${a.address} · ${a.status}`, checked: this.agent()?.address === a.address,
       onSelect: (cx) => { this.agentPick = a.address; this.redraw(cx); },
     })), { width: 300 }), { popover: key });
   }

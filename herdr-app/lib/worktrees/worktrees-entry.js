@@ -1,6 +1,7 @@
 import { shared, setShared, openOverlay, panes, spaces, run } from "herdr";
 import { openMenu } from "../ui/menu.js";
 import { kitItems } from "./actions.js";
+import { appOf } from "../agents/providers.js";
 
 // Entry points to the worktrees mod for other mods (the + menu, the tab-row branch chip, the space
 // menu). They read the index the sidebar tree publishes (shared "worktrees.index": main -> worktrees).
@@ -141,8 +142,8 @@ export function moveMenu(pane, at) {
   const p = panes().find((x) => x.pane === pane);
   const here = p && locate(p.cwd);
   if (!here) return false;
-  const who = p.app === "claude-code" ? "claude" : p.app ?? "shell";
-  const hint = p.app === "claude-code" ? "same session" : p.app ? "new session" : "cd";
+  const who = appOf(p.app)?.id ?? p.app ?? "shell";
+  const hint = who === "claude" ? "same session" : p.app ? "new session" : "cd";
   const items = ordered(here.list).filter((w) => w.path !== here.current.path).map((w) => ({ label: w.branch, hint: w.main ? "primary" : "",
     action: { type: "move", pane, target: { path: w.path, branch: w.branch, ...(w.main ? { main: true } : {}) } } }));
   pick(`move-pane-${pane}`, `Move ${who} to · ${hint}`, items, { label: "New worktree…", icon: "plus",

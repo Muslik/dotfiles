@@ -1,34 +1,17 @@
 import { exec } from "herdr";
 import { commitState } from "./builds.js";
+import { deleteSecret, hostOf, readSecret, saveSecret } from "./lib/config/secrets.js";
 
 export const DEFAULT_SERVER = "https://bitbucket.twiket.com";
-export const DEFAULT_JIRA = "https://jira.twiket.com";
+export { DEFAULT_JIRA } from "./lib/jira/jira.js";
 
 export const taskKey = (...texts) => texts.map((t) => /\b[A-Z][A-Z0-9]+-\d+\b/.exec(t ?? "")?.[0]).find(Boolean) ?? null;
 const KEYCHAIN_SERVICE = "herdr-bitbucket";
 
-export const hostOf = (server) => {
-  const match = /^https?:\/\/([^/:]+)/i.exec(server.trim());
-  return match ? match[1].toLowerCase() : null;
-};
-
-export async function readToken(server) {
-  const host = hostOf(server);
-  if (!host) return null;
-  const r = await exec("security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", host, "-w"]);
-  return r.code === 0 ? r.stdout.trim() || null : null;
-}
-
-export async function saveToken(server, token) {
-  const r = await exec("security", ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", hostOf(server), "-l", "Herdr Bitbucket token", "-w", token]);
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Keychain refused the token");
-}
-
-export async function deleteToken(server) {
-  const r = await exec("security", ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", hostOf(server)]);
-  // 44: no such item, already gone.
-  if (r.code !== 0 && r.code !== 44) throw new Error(r.stderr.trim() || "Keychain refused to delete the token");
-}
+export { hostOf };
+export const readToken = (server) => readSecret(KEYCHAIN_SERVICE, server);
+export const saveToken = (server, token) => saveSecret(KEYCHAIN_SERVICE, server, token, "Herdr Bitbucket token");
+export const deleteToken = (server) => deleteSecret(KEYCHAIN_SERVICE, server);
 
 // ssh://git@host/proj/repo.git, git@host:proj/repo.git, https://host/scm/proj/repo.git
 export function parseRemote(url) {

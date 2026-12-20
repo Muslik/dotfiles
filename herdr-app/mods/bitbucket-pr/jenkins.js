@@ -1,22 +1,14 @@
 import { exec } from "herdr";
 import { basic, buildBase, rootStage, parseFailures } from "./builds.js";
+import { readSecret, saveSecret } from "./lib/config/secrets.js";
 
 // Why a build on Jenkins failed: the stage it broke in and the failed tests of that stage's log.
 // The token is "user:token" in the macOS Keychain (service herdr-jenkins, account: the Jenkins host).
 
 const SERVICE = "herdr-jenkins";
 export const JENKINS = "https://build.twiket.com";
-const hostOf = (url) => /^https?:\/\/([^/]+)/.exec(url ?? "")?.[1] ?? null;
-
-export async function readJenkinsToken(url = JENKINS) {
-  const r = await exec("security", ["find-generic-password", "-s", SERVICE, "-a", hostOf(url), "-w"]).catch(() => null);
-  return r?.code === 0 ? r.stdout.trim() || null : null;
-}
-
-export async function saveJenkinsToken(value, url = JENKINS) {
-  const r = await exec("security", ["add-generic-password", "-U", "-s", SERVICE, "-a", hostOf(url), "-l", "Herdr Jenkins token", "-w", value]);
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "security failed");
-}
+export const readJenkinsToken = (url = JENKINS) => readSecret(SERVICE, url);
+export const saveJenkinsToken = (value, url = JENKINS) => saveSecret(SERVICE, url, value, "Herdr Jenkins token");
 
 async function json(url, auth) {
   const r = await fetch(url, { headers: { Accept: "application/json", Authorization: auth } });

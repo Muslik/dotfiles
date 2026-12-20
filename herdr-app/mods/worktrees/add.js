@@ -11,6 +11,7 @@ import { openMenu } from "./lib/ui/menu.js";
 import { slug } from "./lib/worktrees/slug.js";
 import { worktreeTab, move } from "./actions.js";
 import { keyOf } from "./lib/worktrees/worktrees-git.js";
+import { services } from "./lib/config/workbench.js";
 
 const caption = (t, text, aside) => h_flex().mb(6).items_center().child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child(text)).when(Boolean(aside), (el) => el.child(aside));
 
@@ -94,7 +95,7 @@ export class AddWorktree {
 
   async loadTasks() {
     try {
-      const server = shared("bitbucket-pr.config")?.jira ?? DEFAULT_JIRA;
+      const server = services().jira;
       const token = await readJiraToken(server);
       if (!token) { this.taskError = "Connect Jira on the task board first"; return; }
       this.tasks = await jira(server, token).search("(assignee = currentUser() OR Reviewer = currentUser()) AND statusCategory != Done ORDER BY updated DESC", 100);

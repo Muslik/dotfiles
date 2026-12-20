@@ -7,13 +7,16 @@ import { readTextFile, writeTextFile, appHome } from "herdr";
 // Placeholders in a method's commands are shell-quoted: {branch} {base} {path} {repo} {main} {dir}.
 
 export const GIT_METHOD = {
-  id: "git", name: "git worktree", builtIn: true,
+  id: "git",
+  name: "git worktree",
+  builtIn: true,
   create: "git worktree add -b {branch} {dir}/{repo}/{branch} {base}",
   attach: "git worktree add {dir}/{repo}/{branch} {branch}",
   path: "echo {dir}/{repo}/{branch}",
   remove: "git worktree remove {path}",
   forceRemove: "git worktree remove --force {path}",
-  pattern: "", dir: "~/.worktrees",
+  pattern: "",
+  dir: "~/.worktrees",
 };
 
 export const METHOD_FIELDS = [
@@ -89,8 +92,9 @@ const q = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const home = (s) => String(s ?? "").replace(/^~(?=\/|$)/, '"$HOME"');
 
 export function fill(template, vars) {
-  return String(template ?? "").replace(/\{(branch|base|path|repo|main|dir)\}/g,
-    (_m, k) => (k === "dir" ? home(vars.dir ?? "~/.worktrees") : q(vars[k] ?? "")));
+  return String(template ?? "").replace(/\{(branch|base|path|repo|main|dir)\}/g, (_m, k) =>
+    k === "dir" ? home(vars.dir ?? "~/.worktrees") : q(vars[k] ?? ""),
+  );
 }
 
 export function patternError(pattern) {
@@ -106,7 +110,8 @@ export function patternError(pattern) {
 export function nameError(method, branch) {
   if (!branch) return "Name the branch";
   if (/\s/.test(branch)) return "No spaces in a branch name";
-  if (method.pattern && !patternError(method.pattern) && !new RegExp(method.pattern).test(branch)) return `Doesn't match ${method.patternHint || method.pattern}`;
+  if (method.pattern && !patternError(method.pattern) && !new RegExp(method.pattern).test(branch))
+    return `Doesn't match ${method.patternHint || method.pattern}`;
   return null;
 }
 
@@ -115,93 +120,39 @@ export const shellQuote = (a) => (a === "" ? "''" : /^[\w@%+=:,./-]+$/.test(a) ?
 export const shellLine = (argv) => argv.map(shellQuote).join(" ");
 export function shellWords(text) {
   const out = [];
-  let cur = null, i = 0;
-  const push = () => { if (cur !== null) out.push(cur); cur = null; };
+  let cur = null,
+    i = 0;
+  const push = () => {
+    if (cur !== null) out.push(cur);
+    cur = null;
+  };
   while (i < text.length) {
     const c = text[i];
-    if (/\s/.test(c)) { push(); i++; continue; }
+    if (/\s/.test(c)) {
+      push();
+      i++;
+      continue;
+    }
     cur ??= "";
-    if (c === "'") { const j = text.indexOf("'", i + 1); cur += text.slice(i + 1, j < 0 ? text.length : j); i = j < 0 ? text.length : j + 1; }
-    else if (c === '"') {
+    if (c === "'") {
+      const j = text.indexOf("'", i + 1);
+      cur += text.slice(i + 1, j < 0 ? text.length : j);
+      i = j < 0 ? text.length : j + 1;
+    } else if (c === '"') {
       i++;
-      while (i < text.length && text[i] !== '"') { if (text[i] === "\\" && i + 1 < text.length) i++; cur += text[i++]; }
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === "\\" && i + 1 < text.length) i++;
+        cur += text[i++];
+      }
       i++;
-    } else if (c === "\\" && i + 1 < text.length) { cur += text[i + 1]; i += 2; }
-    else { cur += c; i++; }
+    } else if (c === "\\" && i + 1 < text.length) {
+      cur += text[i + 1];
+      i += 2;
+    } else {
+      cur += c;
+      i++;
+    }
   }
   push();
   return out;
-}
-
-// ---- agents
-
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-export const PERMISSIONS = [["ask", "Ask"], ["edits", "Accept edits"], ["full", "Full access"]];
-
-// What each agent's CLI takes for model, effort and permissions. Others get only what's in their command.
-export const AGENT_FLAGS = {
-  claude: {
-    models: ["opus", "fable", "sonnet", "haiku"],
-    model: (m) => ["--model", m],
-    effort: (e) => ["--effort", e],
-    permission: (p) => ["--permission-mode", { ask: "default", edits: "acceptEdits", full: "bypassPermissions" }[p]],
-    // A copy (fork) when it's open elsewhere, so two terminals never write one transcript, and when it
-    // last worked in another worktree: the original would go back there.
-    resume: ([program, ...rest], s) => [program, ...rest, "--resume", s.id, ...(s.live || !s.here ? ["--fork-session"] : [])],
-  },
-  codex: {
-    models: [],
-    model: (m) => ["-m", m],
-    effort: (e) => ["-c", `model_reasoning_effort="${e === "max" ? "xhigh" : e}"`],
-    permission: (p) => (p === "full" ? ["--dangerously-bypass-approvals-and-sandbox"] : p === "edits" ? ["-s", "workspace-write", "-a", "on-request"] : ["-s", "read-only", "-a", "on-request"]),
-    resume: ([program, ...rest], s, cwd) => [program, "resume", ...rest, ...(cwd ? ["-C", cwd] : []), s.id],
-  },
-};
-
-export function agentPrefs(bench, key) {
-  return { enabled: true, models: AGENT_FLAGS[key]?.models ?? [], effort: null, permission: null, ...(bench?.agents?.[key] ?? {}) };
-}
-
-// Drops a run's own permission flags (and the value after those that take one) when choosing others.
-function strip(list) {
-  const lone = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--full-auto", "--yolo"];
-  const paired = ["--permission-mode", "-s", "--sandbox", "-a", "--ask-for-approval"];
-  const out = [];
-  for (let i = 0; i < list.length; i++) {
-    if (lone.includes(list[i])) continue;
-    if (paired.includes(list[i])) { i++; continue; }
-    if (/^--(permission-mode|sandbox|ask-for-approval)=/.test(list[i])) continue;
-    out.push(list[i]);
-  }
-  return out;
-}
-
-// How an agent takes a first prompt, when not as its last argument (OpenCode reads that as a folder).
-const PROMPT = { opencode: (p) => ["--prompt", p], antigravity: (p) => ["--prompt-interactive", p] };
-
-// The argv to start an agent: its run, with model / effort / permissions it understands.
-// session: a past one to continue ({ id, live, here }), in the folder cwd.
-export function agentArgv(agent, { model, effort, permission, prompt, session, cwd } = {}) {
-  const flags = AGENT_FLAGS[agent.key];
-  const run = [...agent.run];
-  let argv = run;
-  if (flags) {
-    if (permission) argv = [argv[0], ...strip(argv.slice(1))];
-    argv = [...argv, ...(model ? flags.model(model) : []), ...(effort ? flags.effort(effort) : []), ...(permission ? flags.permission(permission) : [])];
-  }
-  if (session && flags?.resume) argv = flags.resume(argv, session, cwd);
-  return prompt ? [...argv, ...(PROMPT[agent.key]?.(prompt) ?? [prompt])] : argv;
-}
-
-// The AI reviewer: the agent run once, without a UI and unable to write; the prompt comes on stdin.
-// Workbench → Agents → Reviewer keeps the default ({ agent, model, effort } in workbench.json "reviewer").
-export const REVIEWERS = ["claude", "codex"];
-
-export function reviewerArgv(agent, { model, effort } = {}) {
-  const flags = AGENT_FLAGS[agent.key];
-  const [program, ...rest] = agent.run;
-  const tune = [...(model ? flags.model(model) : []), ...(effort ? flags.effort(effort) : [])];
-  if (agent.key === "claude") return [program, ...strip(rest), "-p", "--permission-mode", "plan", ...tune];
-  if (agent.key === "codex") return [program, "exec", ...strip(rest), "-s", "read-only", ...tune, "-"];
-  return null;
 }

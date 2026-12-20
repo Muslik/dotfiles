@@ -358,7 +358,7 @@ CLONES = [
                 'import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";',
                 'import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";\n'
                 'import { addWorktree, openWorktreeMenu, tabFolder } from "./lib/worktrees/worktrees-entry.js";\n'
-                'import { readJson, agentPrefs, agentArgv } from "./lib/config/workbench-config.js";',
+                'import { readJson } from "./lib/config/store.js";\nimport { prefsOf, providerOf } from "./lib/agents/providers.js";',
             ),
             (
                 'run("tab.new", { space: space?.id }), shortcut("tab.new")',
@@ -371,11 +371,11 @@ CLONES = [
             (
                 '        this.agents = await knownAgents({ on: machine });',
                 '        this.bench = (await readJson("workbench.json")).data;\n'
-                '        this.agents = (await knownAgents({ on: machine })).filter(a => agentPrefs(this.bench, a.key).enabled);',
+                '        this.agents = (await knownAgents({ on: machine })).filter(a => prefsOf(this.bench, a.key).enabled);',
             ),
             (
                 '    const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });',
-                '    const startAgent = agent => { const pr = agentPrefs(this.bench, agent.key); run("tab.new", { space: space?.id, folder: tabFolder(space), argv: agentArgv(agent, { effort: pr.effort, permission: pr.permission }) }); };\n'
+                '    const startAgent = agent => { const pr = prefsOf(this.bench, agent.key), p = providerOf(agent.key); run("tab.new", { space: space?.id, folder: tabFolder(space), argv: p ? p.start({ effort: pr.effort, permission: pr.permission }, { run: agent.run }) : agent.run }); };\n'
                 '    const options = (agent) => openOverlay({ mod: "worktrees", kind: "popup", width: 420, height: 330, props: { view: "launch", agent: agent.key, space: space?.id } });\n'
                 '    const more = (a, i) => h_flex().gap(6).items_center().child(i < 9 ? String(i + 1) : "")\n'
                 '      .child(div().id(`more-${a.key}`).size(20).rounded(5).flex().items_center().justify_center().text_color(t.muted).hover(s => s.bg(t.raised).text_color(t.foreground))\n'

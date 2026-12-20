@@ -5,6 +5,7 @@ import { TEXT, colors } from "./lib/ui/tokens.js";
 import { button, field } from "./lib/ui/controls.js";
 import { menuState, menuView } from "./lib/ui/menu.js";
 import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, shared, setShared, props, closeOverlay, openOverlay, checking, window } from "herdr";
+import { services } from "./lib/config/workbench.js";
 
 // Work / Personal for every space, published for the sidebar and for any mod:
 //   shared("contexts.of")     { <spaceId>: "work" | "personal" | … }
@@ -132,7 +133,7 @@ class Contexts {
   }
 
   workHosts() {
-    const bb = hostOf(shared("bitbucket-pr.config")?.server ?? "");
+    const bb = hostOf(services().server);
     return new Set([...(this.config.workHosts ?? []), ...(bb ? [bb] : [])].map((h) => h.toLowerCase()));
   }
 

@@ -1,11 +1,12 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
-import { props, settings, shared, setShared, panes, agents, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
+import { props, settings, shared, setShared, panes, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
 import { DiffReview, fileTree, highlightDiff, plain } from "../review/review-core.js";
 import * as git from "./git.js";
 import { Job } from "./run.js";
 import { panels, newId } from "./registry.js";
 import { GIT_AT, activeSpace, gitSource, sideShown, takeFocus } from "../panels/panels.js";
+import { agentsIn, send, takesMessages } from "../agents/providers.js";
 import { BranchPopup, HEIGHT } from "./branches.js";
 import { plural } from "./widgets.js";
 import { anchor, openDialog, togglePopover } from "../ui/popover.js";
@@ -872,19 +873,19 @@ export class GitPanel extends DiffReview {
   // ---- agents
 
   workers() {
-    const byPane = new Map(panes().map((p) => [p.pane, p]));
-    const machine = (a) => a.address.includes("/") ? a.address.split("/")[0] : null;
-    return agents().filter((a) => machine(a) === this.on && this.belongs(byPane.get(a.pane)?.cwd));
+    const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
+    return agentsIn(this.repo?.root, { on: this.on, source: gitSource()?.pane }).filter((a) => this.belongs(cwd.get(a.pane)));
   }
 
   askAgent(cx) {
-    const agent = this.workers().find((a) => a.status !== "blocked"), files = this.status.files.filter((f) => f.conflict).map((f) => `- ${f.path} (${f.why})`);
+    const agent = this.workers().find(takesMessages), files = this.status.files.filter((f) => f.conflict).map((f) => `- ${f.path} (${f.why})`);
     if (!agent) return notify({ title: "No free agent in this worktree", body: "Start one in a terminal of this folder.", level: "warning", timeout: 3500 });
     const text = `${this.op?.title ?? "There are git conflicts"}: resolve the conflicts in these files.\n${files.join("\n")}\n\nKeep the intent of both sides. Remove every conflict marker and \`git add\` each resolved file. Don't run \`git ${this.op?.kind ?? "stash"} --continue\`, commit or push: I will check the result first.`;
     cx.spawn(async (cx) => {
-      const r = await exec("hc", ["send", agent.address, text]);
-      if (r.code !== 0) this.error = (r.stderr || "Couldn't reach the agent").trim();
-      else notify({ title: `Sent to ${agent.program?.name ?? "the agent"}`, timeout: 2500 });
+      try {
+        await send(agent.address, text);
+        notify({ title: `Sent to ${agent.program?.name ?? "the agent"}`, timeout: 2500 });
+      } catch (e) { this.error = (e instanceof Error && e.message) || "Couldn't reach the agent"; }
       this.redraw(cx);
     });
   }

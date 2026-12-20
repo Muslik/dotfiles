@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { spaces, panes, focused, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec, agents } from "herdr";
+import { spaces, panes, focused, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec } from "herdr";
 import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./bitbucket.js";
 import { buildNews, fixMessage, duration } from "./builds.js";
 import { failureOf, saveJenkinsToken } from "./jenkins.js";
@@ -16,8 +16,10 @@ import { icon } from "./lib/ui/icons.js";
 import { button, count, empty, failure, field, iconButton, loading, pill, section, select, tabs } from "./lib/ui/controls.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
-import { sideShown } from "./lib/panels/panels.js";
-import { checkoutOf, inside } from "./lib/worktrees/worktrees-git.js";
+import { gitSource, sideShown } from "./lib/panels/panels.js";
+import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
+import { agentIn, appOf } from "./lib/agents/providers.js";
+import { saveServices, services } from "./lib/config/workbench.js";
 const INTERVALS = [30, 60, 120, 300];
 // Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
 const KEY = {
@@ -26,14 +28,14 @@ const KEY = {
   token: "bitbucket-pr.token-version",
   settings: "bitbucket-pr.open-settings",
   goto: "bitbucket-pr.review-goto",
-  config: "bitbucket-pr.config",
   summary: (space) => `bitbucket-pr.${space}`,
 };
 
 // Shared state, not per-copy storage: the poller and the panel have different props.
-const config = () => ({ server: DEFAULT_SERVER, jira: DEFAULT_JIRA, interval: 60, reviewBot: DEFAULT_SCRIPT, ...(shared(KEY.config) ?? {}) });
+// The services' settings live in workbench.json (lib/config/workbench.js); saving publishes them to every copy.
+const config = () => services();
 const jiraUrl = (key) => `${config().jira.replace(/\/+$/, "")}/browse/${key}`;
-const saveConfig = (next) => setShared(KEY.config, { ...config(), ...next });
+const saveConfig = (next) => saveServices(next).catch((e) => notify({ title: "Settings not saved", body: String(e?.message ?? e), level: "error" }));
 const setIfChanged = (key, value) => {
   if (JSON.stringify(shared(key) ?? null) !== JSON.stringify(value ?? null)) setShared(key, value);
 };
@@ -473,10 +475,9 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
   strip(t) {
     const w = this.wt;
     if (!w) return div().h(22);
-    const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
-    const agent = agents().filter((a) => inside(cwd.get(a.pane), w.root)).sort((a, b) => Number(b.focused) - Number(a.focused))[0];
+    const agent = agentIn(w.root, { source: gitSource()?.pane });
     const tone = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[agent?.status] ?? t.dim;
-    const name = agent ? (agent.app === "claude-code" ? "claude" : agent.app ?? "agent") : "no agent";
+    const name = agent ? appOf(agent.app)?.id ?? agent.app ?? "agent" : "no agent";
     const far = [w.ahead && `↑${w.ahead}`, w.behind && `↓${w.behind}`].filter(Boolean).join(" ");
     return h_flex().gap(8).items_center().text_size(TEXT.body).text_color(t.muted)
       .child(div().min_w(0).flex_shrink(1).px(6).py(1).rounded(RADIUS.control).bg(t.raised).text_color(t.foreground).font_family(mono()).truncate().child(w.branch))

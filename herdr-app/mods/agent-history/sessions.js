@@ -1,5 +1,6 @@
 import { exec, appHome, knownAgents, spaces, panes, run, notify } from "herdr";
-import { readJson, updateJson, agentArgv, agentPrefs, shellLine } from "./lib/config/workbench-config.js";
+import { readJson, updateJson, shellLine } from "./lib/config/workbench-config.js";
+import { PROVIDERS, prefsOf, providerOf, send } from "./lib/agents/providers.js";
 import { locate, tabPlaces } from "./lib/worktrees/worktrees-entry.js";
 import { activeSpace } from "./lib/panels/panels.js";
 
@@ -8,10 +9,9 @@ import { activeSpace } from "./lib/panels/panels.js";
 
 const NOTES = "data/sessions.json";
 export const keyOf = (s) => `${s.agent}:${s.id}`;
-export const NAMES = { claude: "Claude", codex: "Codex", opencode: "OpenCode", cursor: "Cursor", pi: "Pi", gemini: "Gemini", antigravity: "Antigravity" };
-const SEALED = new Set(["cursor", "antigravity"]); // messages in a format of their own: only names, dates and Resume
-export const readable = (s) => !SEALED.has(s.agent);
-export const toTrash = (s) => ["claude", "pi", "gemini"].includes(s.agent);
+export const NAMES = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.name]));
+export const readable = (s) => !providerOf(s.agent)?.sealed;
+export const toTrash = (s) => providerOf(s.agent)?.remove === "trash";
 
 async function index(...args) {
   const r = await exec("python3", [`${appHome()}/mods/agent-history/index.py`, ...args], { timeout: 120000 });
@@ -58,38 +58,30 @@ async function closed(s) {
 
 export async function archive(s, on) {
   await closed(s);
-  if (s.agent === "codex") return cli(s, on ? "archive" : "unarchive", s.id);
+  const own = providerOf(s.agent)?.archive;
+  if (own) return cli(s, ...own(s.id, on));
   return note("archived", s, on);
 }
 
 export async function remove(s) {
   await closed(s);
-  if (toTrash(s)) await index("trash", s.agent, s.id);
-  else if (s.agent === "codex") await cli(s, "delete", "--force", s.id);
-  else if (s.agent === "opencode") await cli(s, "session", "delete", s.id);
+  const how = providerOf(s.agent)?.remove;
+  if (how === "trash") await index("trash", s.agent, s.id);
+  else if (how) await cli(s, ...how(s.id));
   else throw new Error(`${NAMES[s.agent]} has no way to delete a chat from outside`);
   await updateJson(NOTES, (d) => { for (const f of ["titles", "archived"]) delete d[f]?.[keyOf(s)]; return d; });
 }
 
 // ---- starting one again
 
-// What each agent takes to continue a session, or a copy of it.
-const CONTINUE = {
-  claude: ([p, ...rest], id, fork) => [p, ...rest, "--resume", id, ...(fork ? ["--fork-session"] : [])],
-  codex: ([p, ...rest], id, fork) => [p, fork ? "fork" : "resume", ...rest, id],
-  opencode: ([p, ...rest], id, fork) => [p, ...rest, "--session", id, ...(fork ? ["--fork"] : [])],
-  cursor: ([p, ...rest], id) => [p, ...rest, "--resume", id],
-  pi: ([p, ...rest], id, fork) => [p, ...rest, fork ? "--fork" : "--session", id],
-  gemini: ([p, ...rest], id) => [p, ...rest, "--resume", id],
-  antigravity: ([p, ...rest], id) => [p, ...rest, "--conversation", id],
-};
-export const canFork = (s) => !["cursor", "gemini", "antigravity"].includes(s.agent);
+export const canFork = (s) => Boolean(providerOf(s.agent)?.fork);
 
 export async function resumeArgv(s, fork = false) {
-  const agent = await agentFor(s.agent);
-  if (!agent) throw new Error(`${NAMES[s.agent]} isn't set up here`);
-  const { data } = await readJson("workbench.json"), prefs = agentPrefs(data, s.agent);
-  return CONTINUE[s.agent](agentArgv(agent, { effort: prefs.effort, permission: prefs.permission }), s.id, fork);
+  const agent = await agentFor(s.agent), p = providerOf(s.agent);
+  if (!agent || !p) throw new Error(`${NAMES[s.agent] ?? s.agent} isn't set up here`);
+  const { data } = await readJson("workbench.json"), { effort, permission } = prefsOf(data, s.agent);
+  const opts = { run: agent.run, prefs: { effort, permission } };
+  return fork && p.fork ? p.fork(s.id, opts) : p.resume(s.id, opts);
 }
 
 // Claude's own session goes on from the folder it was started in, and returns to its worktree by itself; a copy or
@@ -117,9 +109,7 @@ export async function resume(s, { fork = false, newTab = false, fallback = null 
   const tab = activeSpace()?.tabs.find((tb) => tb.active)?.id, shell = newTab ? null : panes().find((p) => p.tab === tab && p.terminal && p.program?.shell && !p.app && p.cwd === folder);
   if (!shell) return inTab(folder, argv);
   run("pane.focus", { pane: shell.pane });
-  await exec("hc", ["keys", shell.terminal, "ctrl+u"]);
-  const r = await exec("hc", ["send", shell.terminal, shellLine(argv)]);
-  if (r.code !== 0) throw new Error(r.stderr.trim());
+  await send(shell.terminal, shellLine(argv), { clear: true });
 }
 
 export const start = inTab;

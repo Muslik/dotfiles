@@ -2,13 +2,12 @@ import { exec, run, spaces, panes, notify, openOverlay, readTextFile, appHome, s
 import { keyOf } from "./worktrees-git.js";
 import { methodOf, fill } from "../config/workbench-config.js";
 import { gitAt } from "../panels/panels.js";
+import { appOf, send as sendText } from "../agents/providers.js";
 import { goToWorktree } from "./worktrees-entry.js";
 
 const q = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const BUSY = new Set(["working", "blocked"]);
 const SHELL = ["sh", "-c", 'exec "${SHELL:-zsh}" -l'];
-
-export const appName = (app) => (app === "claude-code" ? "claude" : app ?? "shell");
 
 export const loadSaved = () => readTextFile(`${appHome()}/worktrees.json`).then((s) => JSON.parse(s)).catch(() => ({}));
 
@@ -44,7 +43,7 @@ export async function move({ pane, target }) {
   const p = panes().find((x) => x.pane === pane);
   if (!p?.terminal) return notify({ title: "Nothing to move", body: "The pane has no terminal.", level: "warning" });
   const app = p.app;
-  if (app === "claude-code") {
+  if (appOf(app)?.id === "claude") {
     if (BUSY.has(p.status)) return notify({ title: "Claude is busy", body: "Move it when it waits for you.", level: "warning" });
     const text = target.main ? "Вернись в основной чек-аут: вызови ExitWorktree (action: keep) и продолжай там."
       : target.create ? `Создай worktree и перейди в него: вызови EnterWorktree с name=${target.branch} и продолжай там.`
@@ -63,12 +62,11 @@ export async function move({ pane, target }) {
   const argv = await foregroundArgv(p.terminal) ?? [app];
   if (target.create || target.attach) worktreeTab({ tool, space: space?.id, main: target.mainPath, branch: target.branch, create: Boolean(target.create), base: target.base, argv });
   else run("tab.new", { space: space?.id, name: keyOf(target.branch) || target.branch, folder: target.path, argv, focus: true });
-  notify({ title: `${appName(app)} started in ${target.branch}`, body: "A new session: this program can't carry the conversation over.", level: "info" });
+  notify({ title: `${appOf(app)?.id ?? app} started in ${target.branch}`, body: "A new session: this program can't carry the conversation over.", level: "info" });
 }
 
-async function send(terminal, text) {
-  const r = await exec("hc", ["send", terminal, text]).catch((e) => ({ code: 1, stderr: String(e) }));
-  if (r.code !== 0) notify({ title: "Couldn't send to the terminal", body: r.stderr.trim(), level: "error" });
+function send(terminal, text) {
+  return sendText(terminal, text).catch((e) => notify({ title: "Couldn't send to the terminal", body: String(e?.message ?? e), level: "error" }));
 }
 
 async function foregroundArgv(terminal) {

@@ -6,18 +6,20 @@ import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
 import { HEIGHT, ICON, RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, failure, field, iconButton, loading, row, segments, tabs, tag } from "./lib/ui/controls.js";
-import { readJson, updateJson, methodsOf, defaultMethodId, normalized, METHOD_FIELDS, EFFORTS, PERMISSIONS, REVIEWERS, agentPrefs, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
+import { readJson, updateJson } from "./lib/config/store.js";
+import { migrateAndPublish, publish } from "./lib/config/workbench.js";
+import { methodsOf, defaultMethodId, normalized, METHOD_FIELDS, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
+import { EFFORTS, PERMISSIONS, PROVIDERS, prefsOf, providerOf } from "./lib/agents/providers.js";
 
 import { panelList } from "./lib/panels/panels.js";
 import { PanelsView } from "./panels-view.js";
 import { loadKeys, clearRecording } from "./keys-view.js";
 
 // What panels.js and keymap.js read in every mod.
-const publish = (b) => setShared("workbench.config", { panels: b.panels ?? [], prefix: b.prefix ?? null, keys: b.keys ?? {}, commands: b.commands ?? [] });
 
 const SECTIONS = [["worktrees", "Worktrees", "git-branch"], ["agents", "Agents", "bot"], ["spaces", "Spaces", "layers"], ["panels", "Panels", "panel-right"],
   ["keys", "Keys", "keyboard"], ["usage", "Usage", "clock"]];
-const USAGE_AGENTS = [["claude", "Claude", "icons/claude.svg"], ["codex", "Codex", "icons/codex.svg"]];
+const USAGE_AGENTS = PROVIDERS.filter((p) => p.usage).map((p) => [p.id, p.name, `icons/${p.id}.svg`]);
 
 function left(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
@@ -75,7 +77,7 @@ export default withKit("workbench", class Workbench extends View {
       this.saved = normalized(w.data);
       this.bench = { defaultAgent: null, agents: {}, ...b.data };
       this.agents = known;
-      for (const a of known) this.agentInputs[a.key] = { run: InputState.new({ value: line(a.run) }), models: InputState.new({ value: agentPrefs(this.bench, a.key).models.join(", ") }) };
+      for (const a of known) this.agentInputs[a.key] = { run: InputState.new({ value: line(a.run) }), models: InputState.new({ value: prefsOf(this.bench, a.key).models.join(", ") }) };
       this.select(this.saved.default);
       this.panels = new PanelsView(this.bench);
       try { this.keys = await loadKeys(this.bench); } catch (e) { this.keysError = String(e?.message ?? e); }
@@ -198,7 +200,7 @@ export default withKit("workbench", class Workbench extends View {
     const pic = (a) => (a.icon ? (a.tint ? svg(a.icon).size(ICON.lg).text_color(t.foreground) : image(a.icon).size(ICON.lg)) : div().size(ICON.lg));
     const set = (key, patch) => { this.bench.agents[key] = { ...(this.bench.agents[key] ?? {}), ...patch }; };
     const rows = installed.map((a, n) => {
-      const prefs = agentPrefs(this.bench, a.key), open = this.open === a.key, isDefault = this.bench.defaultAgent === a.key;
+      const prefs = prefsOf(this.bench, a.key), open = this.open === a.key, isDefault = this.bench.defaultAgent === a.key;
       return v_flex().when(n > 0, (el) => el.border_t(1).border_color(t.border))
         .child(h_flex().px(12).py(10).gap(10).items_center()
           .child(pic(a))
@@ -226,11 +228,11 @@ export default withKit("workbench", class Workbench extends View {
 
   // The AI reviewer of the worktree review window: which agent, model and effort it runs with by default.
   reviewerRow(t, installed) {
-    const reviewers = installed.filter((a) => REVIEWERS.includes(a.key));
+    const reviewers = installed.filter((a) => providerOf(a.key)?.ask);
     if (!reviewers.length) return div();
     const r = this.bench.reviewer ?? {};
     const agent = reviewers.some((a) => a.key === r.agent) ? r.agent : reviewers[0].key;
-    const models = agentPrefs(this.bench, agent).models;
+    const models = prefsOf(this.bench, agent).models;
     const set = (patch) => { this.bench.reviewer = { agent, model: r.model ?? null, effort: r.effort ?? null, ...patch }; };
     return v_flex().gap(8)
       .child(h_flex().gap(10).items_center().child(div().w(110).text_color(t.dim).child("Reviewer"))
@@ -275,7 +277,7 @@ export default withKit("workbench", class Workbench extends View {
   initWatch(cx) {
     this.watching = true;
     if (checking()) return;
-    cx.spawn(async () => publish((await readJson("workbench.json")).data));
+    cx.spawn(async () => migrateAndPublish().catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })));
     const sync = `${appHome()}/tools/sync.py`;
     cx.spawn(async () => {
       const check = await exec("python3", [sync, "--check"]).catch(() => null);
@@ -392,8 +394,7 @@ export default withKit("workbench", class Workbench extends View {
     cx.spawn(async (cx) => {
       try {
         await updateJson("worktrees.json", (d) => ({ ...d, tool: undefined, methods: saved.methods, default: saved.default }));
-        await updateJson("workbench.json", (d) => ({ ...d, defaultAgent: bench.defaultAgent, agents: bench.agents, usage: bench.usage ?? d.usage, reviewer: bench.reviewer ?? d.reviewer, ...own }));
-        publish(own);
+        publish(await updateJson("workbench.json", (d) => ({ ...d, defaultAgent: bench.defaultAgent, agents: bench.agents, usage: bench.usage ?? d.usage, reviewer: bench.reviewer ?? d.reviewer, ...own })));
         if (this.keys) {
           await this.keys.write();
           const palette = panelList(panels).map((p) => ({ title: p.name, command: `panels.${p.id}`, words: `panel ${p.id}` }));

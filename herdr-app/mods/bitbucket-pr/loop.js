@@ -1,4 +1,5 @@
 import { exec } from "herdr";
+import { readSecret, saveSecret } from "./lib/config/secrets.js";
 
 // Loop (Mattermost) for the Task tab: read only. The token is in the macOS Keychain (service herdr-loop,
 // account: the Loop host).
@@ -7,15 +8,8 @@ export const LOOP = "https://onetwotrip.loop.ru";
 const SERVICE = "herdr-loop";
 const host = (url) => /^https?:\/\/([^/]+)/.exec(url)?.[1];
 
-export async function readLoopToken(url = LOOP) {
-  const r = await exec("security", ["find-generic-password", "-s", SERVICE, "-a", host(url), "-w"]).catch(() => null);
-  return r?.code === 0 ? r.stdout.trim() || null : null;
-}
-
-export async function saveLoopToken(value, url = LOOP) {
-  const r = await exec("security", ["add-generic-password", "-U", "-s", SERVICE, "-a", host(url), "-l", "Herdr Loop token", "-w", value]);
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "security failed");
-}
+export const readLoopToken = (url = LOOP) => readSecret(SERVICE, url);
+export const saveLoopToken = (value, url = LOOP) => saveSecret(SERVICE, url, value, "Herdr Loop token");
 
 export function loopClient(token, base = LOOP) {
   const users = new Map(), channels = new Map();

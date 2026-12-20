@@ -25,13 +25,15 @@ export function ago(ms) {
 }
 
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
-export const ctxColor = (t, pct) => pct >= 80 ? t.ansi1 : pct >= 50 ? t.ansi3 : t.ansi2;
-const short = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+export const ctxColor = (t, pct) => (pct >= 80 ? t.ansi1 : pct >= 50 ? t.ansi3 : t.ansi2);
+const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 // Asked when an agent's status changes (a turn ended, one started), else every 15 s, only while the window shows.
 export function pollLive(cx) {
   if (checking()) return;
-  let sig = "", last = 0, busy = false;
+  let sig = "",
+    last = 0,
+    busy = false;
   const ask = (cx) => {
     busy = true;
     cx.spawn(async () => {
@@ -40,14 +42,23 @@ export function pollLive(cx) {
         if (r.code !== 0) return;
         const found = JSON.parse(r.stdout).terminals ?? {};
         if (JSON.stringify(found) !== JSON.stringify(shared(KEY) ?? {})) setShared(KEY, found);
-      } catch {} finally { busy = false; last = Date.now(); }
+      } catch {
+      } finally {
+        busy = false;
+        last = Date.now();
+      }
     });
   };
   ask(cx);
   cx.timer.every(3000, (cx) => {
     if (busy || window()?.visible === false) return;
-    const now = agents().map((a) => `${a.address}:${a.status}`).join(",");
-    if (now !== sig || Date.now() - last > 15000) { sig = now; ask(cx); }
+    const now = agents()
+      .map((a) => `${a.address}:${a.status}`)
+      .join(",");
+    if (now !== sig || Date.now() - last > 15000) {
+      sig = now;
+      ask(cx);
+    }
   });
 }
 
@@ -55,11 +66,29 @@ export function pollLive(cx) {
 export function liveLine(t, a, live, duration) {
   const bits = live ? [live.model, live.effort].filter(Boolean) : [a.program?.name].filter(Boolean);
   const when = live?.replyAt ? ago(Date.now() - live.replyAt) : duration;
-  const tip = live ? [live.model, live.effort && `effort ${live.effort}`, live.ctx != null && `context ${live.ctx}%${live.tokens ? ` (${short(live.tokens)} of ${short(live.window ?? 0)})` : ""}`,
-    live.replyAt && `replied ${ago(Date.now() - live.replyAt)} ago`, live.cacheUntil && `cache ${live.cacheUntil > Date.now() ? "until" : "expired at"} ${clock(live.cacheUntil)}`].filter(Boolean).join(" · ") : null;
-  return h_flex().id(`live-${a.address}`).min_w(0).gap(4).items_center().text_size(10.5).text_color(t.dim).when(Boolean(tip), (el) => el.tooltip(tip))
+  const tip = live
+    ? [
+        live.model,
+        live.effort && `effort ${live.effort}`,
+        live.ctx != null && `context ${live.ctx}%${live.tokens ? ` (${short(live.tokens)} of ${short(live.window ?? 0)})` : ""}`,
+        live.replyAt && `replied ${ago(Date.now() - live.replyAt)} ago`,
+        live.cacheUntil && `cache ${live.cacheUntil > Date.now() ? "until" : "expired at"} ${clock(live.cacheUntil)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+  return h_flex()
+    .id(`live-${a.address}`)
+    .min_w(0)
+    .gap(4)
+    .items_center()
+    .text_size(10.5)
+    .text_color(t.dim)
+    .when(Boolean(tip), (el) => el.tooltip(tip))
     .child(div().min_w(0).truncate().child(bits.join(" \u00b7 ")))
-    .when(live?.ctx != null, (el) => el.child(div().flex_none().child("\u00b7")).child(div().flex_none().text_color(ctxColor(t, live.ctx)).child(`${live.ctx}%`)))
+    .when(live?.ctx != null, (el) =>
+      el.child(div().flex_none().child("\u00b7")).child(div().flex_none().text_color(ctxColor(t, live.ctx)).child(`${live.ctx}%`)),
+    )
     .when(Boolean(when), (el) => el.child(div().flex_none().child(`\u00b7 ${when}`)));
 }
 
@@ -69,15 +98,33 @@ export const expired = (a, live) => live?.agent === "claude" && live.cacheUntil 
 export function expPill(t, a, live, holder) {
   if (!expired(a, live)) return null;
   const armed = holder.expArmed === a.address;
-  return h_flex().id(`exp-${a.address}`).h(18).px(5).flex_none().items_center().rounded(4).text_size(10.5).text_color(t.ansi1).cursor_pointer()
+  return h_flex()
+    .id(`exp-${a.address}`)
+    .h(18)
+    .px(5)
+    .flex_none()
+    .items_center()
+    .rounded(4)
+    .text_size(10.5)
+    .text_color(t.ansi1)
+    .cursor_pointer()
     .when(armed, (el) => el.bg(tint(t.ansi1, 0.15)).font_semibold())
     .hover((s) => s.bg(tint(t.ansi1, 0.1)))
-    .tooltip(armed ? "Click again: the agent writes a recap, then /clear and it goes on from the recap" : "Prompt cache expired: the next prompt re-reads the whole chat. Click for clear + recap")
+    .tooltip(
+      armed
+        ? "Click again: the agent writes a recap, then /clear and it goes on from the recap"
+        : "Prompt cache expired: the next prompt re-reads the whole chat. Click for clear + recap",
+    )
     .on_click((_e, cx) => {
       cx.stop_propagation();
       if (!armed) {
         holder.expArmed = a.address;
-        cx.timer.after(4000, (cx) => { if (holder.expArmed === a.address) { holder.expArmed = null; cx.notify(); } });
+        cx.timer.after(4000, (cx) => {
+          if (holder.expArmed === a.address) {
+            holder.expArmed = null;
+            cx.notify();
+          }
+        });
       } else {
         holder.expArmed = null;
         recap(a, live, cx);
@@ -92,7 +139,13 @@ const pause = (s) => exec("sleep", [String(s)]);
 const hc = (args, timeout = 30000) => exec("hc", args, { timeout });
 const statusOf = (address) => agents().find((x) => x.address === address)?.status ?? null;
 const between = (status) => status === "idle" || status === "done";
-const sessionOf = async (pid) => { try { return JSON.parse(await readTextFile(`${home()}/.claude/sessions/${pid}.json`)).sessionId ?? null; } catch { return null; } };
+const sessionOf = async (pid) => {
+  try {
+    return JSON.parse(await readTextFile(`${home()}/.claude/sessions/${pid}.json`)).sessionId ?? null;
+  } catch {
+    return null;
+  }
+};
 
 // The agent answers with a recap (in its reply: no file to ask permission for), then /clear, then the recap goes back in
 // as the first message of the new conversation.
@@ -100,8 +153,17 @@ function recap(a, live, cx) {
   cx.spawn(async () => {
     try {
       if (!between(statusOf(a.address))) throw new Error("the agent is busy: try once its turn ends");
-      const asked = await hc(["send", "--wait", "--timeout", "600", a.address,
-        "Reply with a recap of this whole conversation, to go on from it after /clear: the goal, decisions made, the current state, files touched, open questions and the next step. Don't use tools: answer only with the recap."], 610000);
+      const asked = await hc(
+        [
+          "send",
+          "--wait",
+          "--timeout",
+          "600",
+          a.address,
+          "Reply with a recap of this whole conversation, to go on from it after /clear: the goal, decisions made, the current state, files touched, open questions and the next step. Don't use tools: answer only with the recap.",
+        ],
+        610000,
+      );
       if (asked.code !== 0) throw new Error((asked.stderr || asked.stdout || "the agent didn't answer").trim().split("\n").at(-1));
       if (!between(statusOf(a.address))) throw new Error("the agent didn't finish its recap");
       const reply = await exec("python3", [SCRIPT(), "reply", live.session]);
@@ -115,11 +177,18 @@ function recap(a, live, cx) {
       await hc(["keys", a.address, "enter"]);
       // Until Claude Code starts the new conversation (its session file names it), and its start hooks have run.
       let moved = false;
-      for (let i = 0; i < 30 && !moved; i++) { await pause(0.5); moved = (await sessionOf(live.pid)) !== before; }
+      for (let i = 0; i < 30 && !moved; i++) {
+        await pause(0.5);
+        moved = (await sessionOf(live.pid)) !== before;
+      }
       if (!moved) throw new Error("/clear didn't start a new conversation: the recap is the agent's last reply");
       for (let i = 0; i < 30 && !between(statusOf(a.address)); i++) await pause(0.5);
       await pause(1);
-      const sent = await hc(["send", a.address, `Here is the recap of our previous conversation, cleared to save tokens. Read it and wait for my next message.\n\n${text}`]);
+      const sent = await hc([
+        "send",
+        a.address,
+        `Here is the recap of our previous conversation, cleared to save tokens. Read it and wait for my next message.\n\n${text}`,
+      ]);
       if (sent.code !== 0) throw new Error((sent.stderr || "the recap wasn't sent").trim().split("\n").at(-1));
     } catch (e) {
       notify({ title: "Clear + recap failed", body: String(e?.message ?? e), level: "error" });
@@ -131,9 +200,13 @@ function recap(a, live, cx) {
 export function foldParts(t, members) {
   const counts = new Map();
   for (const m of members) counts.set(m.kind ?? "agent", (counts.get(m.kind ?? "agent") ?? 0) + 1);
-  return [...counts].map(([kind, n]) => h_flex().gap(1).items_center()
-    .child(icon(KIND_ICON[kind] ?? "terminal", { size: 10 }))
-    .child(String(n)));
+  return [...counts].map(([kind, n]) =>
+    h_flex()
+      .gap(1)
+      .items_center()
+      .child(icon(KIND_ICON[kind] ?? "terminal", { size: 10 }))
+      .child(String(n)),
+  );
 }
 
 async function peek(task) {
@@ -149,11 +222,15 @@ async function peek(task) {
 
 // Claude Code takes a message while it works (it reads it at its next step); one that asks the person something doesn't.
 function stop(a, task) {
-  if (statusOf(a.address) === "blocked") return notify({ title: "The agent is asking you something", body: "Answer it first, then stop the task.", level: "warning" });
+  if (statusOf(a.address) === "blocked")
+    return notify({ title: "The agent is asking you something", body: "Answer it first, then stop the task.", level: "warning" });
   const ask = task.kind === "cron" ? `Delete the scheduled job ${task.id} with CronDelete.` : `Stop background task ${task.id} with TaskStop.`;
-  hc(["send", a.address, ask]).then((r) => {
-    if (r.code !== 0) notify({ title: "Couldn't ask the agent", body: (r.stderr || r.stdout || "").trim().split("\n").at(-1), level: "error" });
-  }, (e) => notify({ title: "Couldn't ask the agent", body: String(e?.message ?? e), level: "error" }));
+  hc(["send", a.address, ask]).then(
+    (r) => {
+      if (r.code !== 0) notify({ title: "Couldn't ask the agent", body: (r.stderr || r.stdout || "").trim().split("\n").at(-1), level: "error" });
+    },
+    (e) => notify({ title: "Couldn't ask the agent", body: String(e?.message ?? e), level: "error" }),
+  );
 }
 
 // The agent's background work, under its helper terminals, on the same rail. `lead`: true when helper rows
@@ -165,19 +242,63 @@ export function taskRows(t, a, tasks, holder) {
     const canPeek = Boolean(task.file);
     const canStop = task.kind !== "wakeup";
     const id = `task-${a.address}-${task.id}`;
-    const when = task.kind === "wakeup" && task.at ? `at ${clock(task.at)}` : task.kind === "cron" ? task.schedule ?? "" : ago(now - task.started);
-    return h_flex().id(id).h(24).pl(28).pr(8).rounded(7).flex_none().items_center().text_size(12)
-      .hover((s) => s.bg(t.hover)).when(canPeek, (el) => el.cursor_pointer().on_click(() => peek(task)))
+    const when = task.kind === "wakeup" && task.at ? `at ${clock(task.at)}` : task.kind === "cron" ? (task.schedule ?? "") : ago(now - task.started);
+    return h_flex()
+      .id(id)
+      .h(24)
+      .pl(28)
+      .pr(8)
+      .rounded(7)
+      .flex_none()
+      .items_center()
+      .text_size(12)
+      .hover((s) => s.bg(t.hover))
+      .when(canPeek, (el) => el.cursor_pointer().on_click(() => peek(task)))
       .tooltip(`${KIND_NAME[task.kind]}${task.type ? ` (${task.type})` : ""}: ${task.title}${canPeek ? " \u00b7 click to watch it" : ""}`)
-      .on_hover((over, cx) => { holder.hoveredTask = over ? id : holder.hoveredTask === id ? null : holder.hoveredTask; cx.notify(); })
-      .child(div().self_start().mt(-4).w(9).h(16).mr(4).flex_none().border_l(1.5).border_color(t.input).when(last, (el) => el.border_b(1.5).rounded_bl(6)))
+      .on_hover((over, cx) => {
+        holder.hoveredTask = over ? id : holder.hoveredTask === id ? null : holder.hoveredTask;
+        cx.notify();
+      })
+      .child(
+        div()
+          .self_start()
+          .mt(-4)
+          .w(9)
+          .h(16)
+          .mr(4)
+          .flex_none()
+          .border_l(1.5)
+          .border_color(t.input)
+          .when(last, (el) => el.border_b(1.5).rounded_bl(6)),
+      )
       .child(icon(KIND_ICON[task.kind], { size: 13, color: task.status === "working" ? t.working : t.dim }).mr(7))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(task.title || KIND_NAME[task.kind]))
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .text_color(t.muted)
+          .child(task.title || KIND_NAME[task.kind]),
+      )
       .child(div().flex_none().ml(6).text_size(10.5).text_color(t.dim).child(when))
-      .when(canStop && holder.hoveredTask === id, (el) => el.child(div().id(`${id}-stop`).ml(4).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-        .hover((s) => s.bg(t.raised).text_color(t.foreground))
-        .tooltip("Ask the agent to stop it")
-        .on_click((_e, cx) => { cx.stop_propagation(); stop(a, task); })
-        .child(icon("x", { size: 11 }))));
+      .when(canStop && holder.hoveredTask === id, (el) =>
+        el.child(
+          div()
+            .id(`${id}-stop`)
+            .ml(4)
+            .p(2)
+            .rounded(4)
+            .flex_none()
+            .text_color(t.dim)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.raised).text_color(t.foreground))
+            .tooltip("Ask the agent to stop it")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              stop(a, task);
+            })
+            .child(icon("x", { size: 11 })),
+        ),
+      );
   });
 }

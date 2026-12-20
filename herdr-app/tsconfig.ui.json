@@ -10,7 +10,12 @@
     "lib/ui/controls.js",
     "lib/ui/popover.js",
     "lib/ui/menu.js",
-    "lib/ui/dialog.js"
+    "lib/ui/dialog.js",
+    "lib/agents/providers.js",
+    "lib/config/state.js",
+    "lib/config/secrets.js",
+    "lib/config/workbench.js",
+    "lib/config/store.js"
   ],
   "exclude": []
 }

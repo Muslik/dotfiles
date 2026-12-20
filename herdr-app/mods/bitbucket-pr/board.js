@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { notify, shared, setShared, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
-import { activeSpace, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
+import { activeSpace, config, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
 import { openDialog } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
@@ -9,7 +9,8 @@ import { icon } from "./lib/ui/icons.js";
 import { button, count, empty, fact, failure, field, iconButton, loading, row, section, segments, tabs, tag } from "./lib/ui/controls.js";
 
 /** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
-import { methodOf, fill } from "./lib/config/workbench-config.js";
+import { methodOf, fill, readJson, updateJson } from "./lib/config/workbench-config.js";
+import { prefsOf, providerOf } from "./lib/agents/providers.js";
 import { worktreesOf } from "./lib/worktrees/worktrees-git.js";
 import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
 import { readToken, myPullRequests } from "./bitbucket.js";
@@ -21,6 +22,8 @@ const FILE = () => `${appHome()}/board.json`;
 const STATE = "bitbucket-pr.board-state";
 const PR_COLUMN = "Pull requests";
 const tabNow = () => activeSpace()?.tabs.find((tb) => tb.active)?.id;
+/** @returns {{ board?: { firstMessage?: string } }} */
+const workbench = () => /** @type {any} */ (config());
 
 const say = (text, color) => div().text_size(TEXT.meta).text_color(color ?? colors().dim).child(text);
 const dot = (color, size = 7) => div().size(size).flex_none().rounded_full().bg(color);
@@ -29,11 +32,11 @@ const keyText = (text) => div().font_family(mono()).text_size(TEXT.meta).text_co
 const branchText = (text) => h_flex().gap(4).items_center().min_w(0).text_size(TEXT.meta).text_color(colors().dim)
   .child(icon("git-branch", { size: 11 })).child(div().min_w(0).truncate().child(text));
 
-// What any Jira can show; the person's own views, boards and first message are in board.json.
+// What any Jira can show; the person's own views and boards are in board.json. The first message of a session is
+// Workbench's (workbench.json board.firstMessage); this one only stands in while it has none.
 export const DEFAULT_BOARD = {
   defaultView: "my-work",
   columnsBoard: null,
-  agent: "claude",
   firstMessage: "{key} — {url}",
   views: [
     { id: "my-work", name: "My work", source: "jql", jql: "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", prs: [], columns: "status", hide: [] },
@@ -324,7 +327,7 @@ export class BoardView {
     this.showDialog(d, (t, d) => this.settingsDialog(t, d), {
       height: 640,
       setup: () => {
-        const message = TextareaState.new({ value: this.board.firstMessage });
+        const message = TextareaState.new({ value: this.firstMessage() });
         message.set_auto_grow(2, 6);
         return { message, add: this.boardPicker() };
       },
@@ -442,7 +445,7 @@ export class BoardView {
     return this.dialogFrame(t, "bd-settings", div().text_size(TEXT.title).font_semibold().child("Tasks settings"), body, [
       button("bd-s-done", "Done", () => {
         const text = d.message.value().trim();
-        if (text && text !== this.board.firstMessage) this.onBoard(d, (cx) => this.updateBoard({ firstMessage: text }, cx))();
+        if (text && text !== this.firstMessage()) this.onBoard(d, (cx) => this.saveFirstMessage(text, cx))();
         d.close();
       }, { kind: "primary" }),
     ]);
@@ -619,10 +622,10 @@ export class BoardView {
     const { ordered, why } = this.suggestRepos(card, pr);
     const reviewing = pr && pr.role === "REVIEWER";
     const branch = wt ? wt.dir : pr ? pr.branch : `${card.key}${slug(card.summary) ? `-${slug(card.summary)}` : ""}`;
-    const text = this.board.firstMessage.replaceAll("{key}", card.key)
+    const text = this.firstMessage().replaceAll("{key}", card.key)
       .replaceAll("{url}", `${this.server()}/browse/${card.key}`).replaceAll("{pr}", pr?.url ?? "");
     const d = { kind: "start", card, wt, pr, reviewing, repo: wt?.repo ?? ordered[0] ?? null, repos: ordered, why,
-      agent: this.board.agent, agents: [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: null, label: "Shell only" }] };
+      agent: null, agents: [{ id: null, label: "Shell only" }], launchers: [] };
     this.showDialog(d, (t, d) => this.startDialog(t, d), {
       height: 620,
       setup: () => {
@@ -632,13 +635,41 @@ export class BoardView {
       },
     });
     cx.spawn(async () => {
-      const known = await knownAgents({}).catch(() => null);
-      if (known && this.dialog === d) {
-        d.agents = [...known.filter((a) => a.installed).slice(0, 4).map((a) => ({ id: a.run, label: a.name ?? a.run.join(" ") })), { id: null, label: "Shell only" }];
-        d.agent = d.agents[0]?.id ?? null;
-        d.redraw?.();
-      }
+      const { list, preferred } = await this.launchers();
+      if (this.dialog !== d) return;
+      d.launchers = list;
+      d.agents = [...list.map((a) => ({ id: a.id, label: a.label })), { id: null, label: "Shell only" }];
+      d.agent = preferred;
+      d.redraw?.();
     });
+  }
+
+  firstMessage() {
+    return workbench().board?.firstMessage ?? this.board.firstMessage;
+  }
+
+  saveFirstMessage(text, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const bench = await updateJson("workbench.json", (w) => ({ ...w, board: { ...(w.board ?? {}), firstMessage: text } }));
+        setShared("workbench.config", { ...workbench(), board: bench.board });
+      } catch (e) {
+        this.error = `Couldn’t save workbench.json: ${this.describe(e)}`;
+      }
+      cx.notify();
+    });
+  }
+
+  // The agents Workbench has enabled, each started with the person's effort and permissions and a first message;
+  // preferred: Workbench's default agent, else the first.
+  async launchers() {
+    const [known, bench] = await Promise.all([knownAgents({}).catch(() => []), readJson("workbench.json")]);
+    const list = known.filter((a) => a.installed && prefsOf(bench.data, a.key).enabled).map((a) => {
+      const { effort, permission } = prefsOf(bench.data, a.key), p = providerOf(a.key);
+      return { id: a.key, label: a.name, argv: (prompt) => p ? p.start({ effort, permission }, { run: a.run, prompt }) : [...a.run, ...(prompt ? [prompt] : [])] };
+    });
+    const wanted = bench.data.defaultAgent;
+    return { list, preferred: list.some((a) => a.id === wanted) ? wanted : list[0]?.id ?? null };
   }
 
   // One space per task. Its terminal creates (or attaches) the worktree with wt, then runs the agent
@@ -647,8 +678,8 @@ export class BoardView {
     const repo = this.repos.find((r) => r.name === d.repo);
     const branch = d.branchInput.value().trim();
     if (!branch || (!d.wt && !repo)) return;
-    const agent = Array.isArray(d.agent) ? d.agent : d.agent ? [d.agent] : null;
-    const run_ = agent ? [...agent, d.message.value().trim()] : ["sh", "-c", 'exec "${SHELL:-zsh}" -l'];
+    const agent = d.launchers.find((a) => a.id === d.agent);
+    const run_ = agent ? agent.argv(d.message.value().trim()) : ["sh", "-c", 'exec "${SHELL:-zsh}" -l'];
     const repoName = d.wt?.repo ?? repo.name;
     const project = this.projectSpace(repoName, d.wt ? null : repo.path);
     const open = (folder, argv) => {
@@ -699,10 +730,13 @@ export class BoardView {
   newSession(card, cx) {
     const { space, wt } = this.local(card.key);
     if (!space) return this.openStart(card, cx);
-    const msg = this.board.firstMessage.replaceAll("{key}", card.key).replaceAll("{url}", `${this.server()}/browse/${card.key}`);
-    run("tab.new", { space: space.id, name: card.key, ...(wt ? { folder: wt.path } : {}), argv: [this.board.agent, msg], focus: true });
-    run("space.select", { id: space.id });
-    this.save();
+    const msg = this.firstMessage().replaceAll("{key}", card.key).replaceAll("{url}", `${this.server()}/browse/${card.key}`);
+    cx.spawn(async () => {
+      const { list, preferred } = await this.launchers(), agent = list.find((a) => a.id === preferred);
+      run("tab.new", { space: space.id, name: card.key, ...(wt ? { folder: wt.path } : {}), argv: agent ? agent.argv(msg) : ["sh", "-c", 'exec "${SHELL:-zsh}" -l'], focus: true });
+      run("space.select", { id: space.id });
+      this.save();
+    });
   }
 
   // ---- views

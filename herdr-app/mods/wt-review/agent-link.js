@@ -1,16 +1,10 @@
-import { exec, agents, panes, readTextFile, appHome } from "herdr";
-import { inside, checkoutOf, worktreesOf } from "./lib/worktrees/worktrees-git.js";
-import { gitSource } from "./lib/panels/panels.js";
+import { exec, readTextFile, appHome } from "herdr";
+import { checkoutOf, worktreesOf } from "./lib/worktrees/worktrees-git.js";
 
 // Talking to the coding agent of a worktree: one message with every comment, its REVIEW: reply line,
 // and the read-only AI reviewer.
 
-export const appName = (app) => (app === "claude-code" ? "claude" : app ?? "agent");
 export const BUSY = new Set(["working", "blocked"]);
-// Programs that queue a message typed while they work. Claude also counts as working while only a
-// background shell runs. A blocked one shows a dialog, and typing could answer it: never then.
-const QUEUES = new Set(["claude-code", "codex"]);
-export const takesMessage = (a) => a.status !== "blocked" && (a.status !== "working" || QUEUES.has(a.app));
 
 // Past sessions of this repository's checkouts, those that last worked in this one first.
 export async function pastSessions(root) {
@@ -19,13 +13,6 @@ export async function pastSessions(root) {
   const r = await exec("python3", [`${appHome()}/mods/wt-review/sessions.py`, root, ...others]);
   if (r.code !== 0) throw new Error(r.stderr.trim());
   return JSON.parse(r.stdout);
-}
-
-// Agents whose terminal works in the worktree, the one in use first, also while the sidebar has the keyboard.
-export function agentsIn(root) {
-  const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
-  const used = gitSource()?.pane;
-  return agents().filter((a) => inside(cwd.get(a.pane), root)).sort((a, b) => Number(b.pane === used) - Number(a.pane === used));
 }
 
 const where = (c) => (!c.path ? "общий комментарий" : `${c.path}${c.line ? `:${c.line}` : ""}${c.oldLine ? ` (у удалённой строки ${c.oldLine})` : ""}`);
@@ -83,11 +70,6 @@ export function parseReview(block) {
 export async function readScreen(terminal) {
   const r = await exec("hc", ["read", terminal, "--lines", "200"]).catch(() => null);
   return r?.code === 0 ? r.stdout : null;
-}
-
-export async function send(terminal, text) {
-  const r = await exec("hc", ["send", terminal, text], { timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout || "hc send failed").trim());
 }
 
 // ---- AI reviewer
