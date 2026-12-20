@@ -684,9 +684,40 @@ def expected():
 # the registry to that). The panels and own commands after them are Workbench's (it appends them on Save): kept as they are.
 REGISTRY = LIB / "actions/registry.js"
 PALETTE_MOD = HOME / "mods/prefix-keys/mod.json"
-RECORD = re.compile(r'^\s*\{ id: "([^"]+)", label: ("(?:[^"\\]|\\.)*"), group: "([^"]+)"(.*)$', re.M)
-WORDS = re.compile(r'\bwords: ("(?:[^"\\]|\\.)*")')
+STRING = r'("(?:[^"\\]|\\.)*")'
+FIELD = {name: re.compile(rf"\b{name}: {STRING}") for name in ("id", "label", "group", "words")}
+PALETTE_ON = re.compile(r"\bpalette: true\b")
 DYNAMIC = re.compile(r"^prefix-keys\.(panel|command)-")
+
+
+def records(body):
+    """The text of each top-level `{ … }` in an array literal's body, however prettier wrapped it."""
+    out, depth, start, quote, i = [], 0, 0, None, 0
+    while i < len(body):
+        c = body[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "\"'`":
+            quote = c
+        elif c == "/" and body[i + 1:i + 2] == "/":
+            i = body.find("\n", i)
+            if i < 0:
+                break
+        elif c == "/" and body[i + 1:i + 2] == "*":
+            i = body.find("*/", i) + 1
+        elif c == "{":
+            depth += 1
+            if depth == 1:
+                start = i
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                out.append(body[start:i + 1])
+        i += 1
+    return out
 
 
 def registry_actions(text):
@@ -696,10 +727,12 @@ def registry_actions(text):
     if start < 0 or end < 0:
         raise SystemExit(f"{REGISTRY.relative_to(HOME)}: no `export const ACTIONS = [ … ];`")
     out = []
-    for m in RECORD.finditer(text[start:end]):
-        words = WORDS.search(m.group(4))
-        out.append({"id": m.group(1), "label": json.loads(m.group(2)), "group": m.group(3), "palette": "palette: true" in m.group(4),
-                    **({"words": json.loads(words.group(1))} if words else {})})
+    for record in records(text[start + len("export const ACTIONS = ["):end]):
+        found = {name: m.group(1) for name, m in ((n, r.search(record)) for n, r in FIELD.items()) if m}
+        if not {"id", "label", "group"} <= found.keys():
+            raise SystemExit(f"{REGISTRY.relative_to(HOME)}: an action without id, label or group: {record[:80]}")
+        out.append({"id": json.loads(found["id"]), "label": json.loads(found["label"]), "group": json.loads(found["group"]),
+                    "palette": bool(PALETTE_ON.search(record)), **({"words": json.loads(found["words"])} if "words" in found else {})})
     if not out:
         raise SystemExit(f"{REGISTRY.relative_to(HOME)}: no actions found in ACTIONS")
     return out
