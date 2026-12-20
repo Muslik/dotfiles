@@ -26,6 +26,14 @@ export const world = {
   home: undefined,
   /** knownAgents() answer */
   known: undefined,
+  /** theme() answer */
+  theme: {},
+  /** settings() answer */
+  settings: {},
+  /** props() answer */
+  props: {},
+  /** closeOverlay() calls */
+  closed: [],
 };
 
 const PANEL_TREE = { id: "root", children: [{ id: "panel", children: [{ id: "panel-body", active: "side-git" }] }] };
@@ -92,9 +100,9 @@ export async function exec(command, args = [], options = {}) {
   }
 }
 
-export const props = () => ({});
-export const theme = () => ({});
-export const settings = () => ({});
+export const props = () => world.props;
+export const theme = () => world.theme;
+export const settings = () => world.settings;
 export const checking = () => false;
 export const home = () => "/home/nobody";
 export const appHome = () => world.home;
@@ -113,8 +121,9 @@ export const knownAgents = async () => world.known ?? [];
 
 export const run = () => {};
 export const notify = (note) => world.notes.push(note);
-export const openOverlay = (overlay) => world.overlays.push(overlay);
-export const closeOverlay = () => {};
+/** Returns the overlay's id, as Herdr does: `o<n>`. */
+export const openOverlay = (overlay) => `o${world.overlays.push(overlay)}`;
+export const closeOverlay = (id) => world.closed.push(id);
 export const nextCommand = () => new Promise(() => {});
 
 /** A watch that never fires until cancelled, as an idle folder. */

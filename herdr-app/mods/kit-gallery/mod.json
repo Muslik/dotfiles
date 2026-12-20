@@ -1,0 +1,4 @@
+{
+  "place": "none",
+  "palette": [{ "title": "UI kit gallery", "command": "tab.new", "args": { "mod": "kit-gallery", "name": "UI kit" }, "words": "components design icons" }]
+}

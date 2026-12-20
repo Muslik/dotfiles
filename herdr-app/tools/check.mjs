@@ -34,8 +34,9 @@ const steps = [
   ["sync --check", () => run("python3", ["tools/sync.py", "--check"])],
   ["no hand copies", duplicates],
   ["eslint", () => npx("eslint", [".", "--quiet"])],
-  ["prettier", () => npx("prettier", ["--check", "tests", "tools", "*.config.js"])],
+  ["prettier", () => npx("prettier", ["--check", "tests", "tools", "*.config.js", "lib/ui", "mods/kit-gallery"])],
   ["typecheck", () => run(process.execPath, ["tools/typecheck.mjs"])],
+  ["typecheck kit (strict)", () => run(process.execPath, [`${root}node_modules/typescript/bin/tsc`, "-p", "tsconfig.ui.json"])],
   ["vitest", () => npx("vitest", ["run"])],
   ["python tests", () => run("npm", ["run", "-s", "test:py"])],
 ];

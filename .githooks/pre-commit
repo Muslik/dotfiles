@@ -6,7 +6,7 @@ cd herdr-app || exit 0
 fail=0
 python3 tools/sync.py --check >/dev/null || { python3 tools/sync.py --check; fail=1; }
 npx --no-install eslint . --quiet || fail=1
-npx --no-install prettier --check tests tools '*.config.js' >/dev/null || { echo "prettier: run npm run format"; fail=1; }
+npx --no-install prettier --check tests tools '*.config.js' lib/ui mods/kit-gallery >/dev/null || { echo "prettier: run npm run format"; fail=1; }
 node tools/typecheck.mjs >/dev/null || { node tools/typecheck.mjs; fail=1; }
 [ $fail -eq 0 ] || echo "herdr-app pre-commit failed (bypass once: git commit --no-verify)"
 exit $fail
