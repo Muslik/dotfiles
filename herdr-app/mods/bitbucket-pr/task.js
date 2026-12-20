@@ -2,7 +2,10 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { settings, setShared, shared, window, exec, notify } from "herdr";
 import { LOOP_LINKS } from "./loop-watch.js";
-import { ui, icon, openMenu, menuToggled } from "./lib/ui/ui.js";
+import { ui, icon } from "./lib/ui/ui.js";
+import { anchor, popoverOpen, togglePopover } from "./lib/ui/popover.js";
+import { menuHeight, menuState, menuView } from "./lib/ui/menu.js";
+import { MENU } from "./lib/ui/tokens.js";
 import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
@@ -20,8 +23,35 @@ const TASKS = "tasks.json"; // { tasks: { <key>: { links: [url] } } }: what Jira
 const pages = new Map();    // confluence page id -> { title, ancestors } (null: unknown), once asked
 const above = new Map();    // key -> { data, at }: the parents and epics, asked again after ten minutes
 
-export const moveItems = (list) => list.map((tr) => ({ id: `move:${tr.id}`, label: tr.to || tr.name,
-  hint: tr.required.length ? "in Jira ↗" : tr.to && tr.to !== tr.name ? tr.name : undefined }));
+// A menu's onSelect runs in the popup's copy, without this copy's cx: chooser(cx)(run) makes an onSelect that runs
+// run(cx) in a task of this copy.
+export function chooser(cx) {
+  /** @type {(run: (cx: any) => void) => void} */
+  let wake = () => {};
+  cx.spawn(async (cx) => {
+    for (;;) {
+      (await new Promise((r) => (wake = r)))(cx);
+      cx.notify();
+    }
+  });
+  return (run) => () => wake(run);
+}
+
+// The status menus open once Jira has answered: a press that has just closed one (as a click outside) only closes it.
+const movesClosedAt = new Map();
+export const movesToggled = (key) => {
+  if (popoverOpen(key)) return !togglePopover(key, () => null, { width: 0, height: 0 });
+  return Date.now() - (movesClosedAt.get(key) ?? 0) < 400;
+};
+
+// The transitions of a task as a menu hanging from status button `key`; pick(transition) is the item's onSelect.
+export function openMoves(key, title, list, pick) {
+  const items = list.map((tr) => ({ label: tr.to || tr.name, onSelect: pick(tr),
+    hint: tr.required.length ? "in Jira ↗" : tr.to && tr.to !== tr.name ? tr.name : undefined }));
+  const state = menuState(items, title);
+  togglePopover(key, ({ close }) => menuView(key, state, close),
+    { width: MENU.width, height: menuHeight(items, title), onClose: () => movesClosedAt.set(key, Date.now()) });
+}
 
 export class TaskBlock {
   // config()/save(): the panel's settings; current(): the task's key on screen or null; pr(): the PR's number; editing(): the settings are open;
@@ -35,6 +65,7 @@ export class TaskBlock {
     this.all = null;          // every field of this Jira, for the settings
     this.search = InputState.new({ placeholder: "Add a field: type its name" });
     this.search.on("change", (_e, cx) => changed(cx));
+    this.choose = chooser(cx);
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
 
@@ -105,15 +136,15 @@ export class TaskBlock {
     });
   }
 
-  // The status button's menu; the choice comes back through onMenu.
+  // The status button's menu of moves.
   openMoves(e, cx) {
-    if (e.busy || menuToggled("task")) return;
+    if (e.busy || movesToggled("pt-status")) return;
     e.busy = true;
     this.changed(cx);
     cx.spawn(async (cx) => {
       try {
-        this.moves = { key: e.key, list: await (await this.api()).transitions(e.key) };
-        openMenu("task", `Move ${e.key} to`, moveItems(this.moves.list));
+        const list = await (await this.api()).transitions(e.key);
+        openMoves("pt-status", `Move ${e.key} to`, list, (tr) => this.choose((cx) => this.move(e.key, tr, cx)));
         e.moveError = null;
       } catch (err) {
         e.moveError = { to: "another status", text: this.describe(err) };
@@ -123,9 +154,9 @@ export class TaskBlock {
     });
   }
 
-  onMenu(id, cx) {
-    const e = this.entries.get(this.moves?.key), tr = this.moves?.list.find((x) => `move:${x.id}` === id);
-    if (!e || !tr || e.busy) return;
+  move(key, tr, cx) {
+    const e = this.entries.get(key);
+    if (!e || e.busy) return;
     if (tr.required.length) return cx.open_url(this.url(e.key));
     e.busy = true;
     this.changed(cx);
@@ -314,8 +345,8 @@ export class TaskBlock {
     if (!d) return v_flex().gap(4)
       .child(top.child(div().flex_1()).when(!e.error, (el) => el.child(bar(90))).child(k.iconButton("pt-jira", "ext", `Open ${key} in Jira`, (_e, cx) => cx.open_url(this.url(key)))))
       .child(e.error ? div().whitespace_normal().text_size(11.5).text_color(t.dim).child(e.error) : h_flex().h(17).items_center().child(bar(320)));
-    const status = k.button("pt-status", h_flex().gap(5).items_center().child(d.status).child(svg(icon(e.busy ? "spin" : "down")).size(11).when(Boolean(e.busy), (el) => el.spin(900))),
-      (_e, cx) => this.openMoves(e, cx)).h(26).px(9).when(Boolean(e.returned), (el) => el.text_color(tones.bad));
+    const status = anchor(k.button("pt-status", h_flex().gap(5).items_center().child(d.status).child(svg(icon(e.busy ? "spin" : "down")).size(11).when(Boolean(e.busy), (el) => el.spin(900))),
+      (_e, cx) => this.openMoves(e, cx)), "pt-status").h(26).px(9).when(Boolean(e.returned), (el) => el.text_color(tones.bad));
     return v_flex().gap(3)
       .child(top.child(k.tag(d.type)).child(div().flex_1())
         .child(k.iconButton("pt-context", "agent", "Give the task’s context to the agent", (_e, cx) => this.giveContext(e, cx)))

@@ -1,13 +1,17 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
-import { notify, shared, setShared, theme, settings, run, spaces, panes, agents, checking, nextCommand, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
+import { notify, shared, setShared, theme, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
 import { activeSpace, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
-import { ui, icon, SIZE, openMenu, takeMenuChoice, seenMenuChoices, menuToggled } from "./lib/ui/ui.js";
+import { ui, icon, SIZE } from "./lib/ui/ui.js";
+import { anchor } from "./lib/ui/popover.js";
+import { openMenu } from "./lib/ui/menu.js";
+
+/** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
 import { methodOf, fill } from "./lib/config/workbench-config.js";
 import { worktreesOf } from "./lib/worktrees/worktrees-git.js";
 import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
 import { readToken, myPullRequests } from "./bitbucket.js";
-import { OPEN_TASK, moveItems } from "./task.js";
+import { OPEN_TASK, chooser, movesToggled, openMoves } from "./task.js";
 
 const KEY_RE = /\b([A-Z][A-Z0-9]+-\d+)\b/;
 const keyIn = (text) => KEY_RE.exec(text ?? "")?.[1] ?? null;
@@ -90,19 +94,10 @@ export class BoardView {
     this.me = null;
     this.handle = cx.focus_handle();
     this.born = Date.now();
-    this.menuSeen = seenMenuChoices("board");
+    this.choose = chooser(cx);
     this.tokenInput = InputState.new({ placeholder: "Jira personal access token" });
     this.tokenInput.set_masked(true);
     if (checking()) return;
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const command = await nextCommand();
-        if (command === "menu") {
-          const choice = takeMenuChoice(this, "board");
-          if (choice) this.onMenu(choice, cx);
-        }
-      }
-    });
     this.start(cx);
     let seen = Date.now();
     cx.timer.every(200, (cx) => {
@@ -490,17 +485,16 @@ export class BoardView {
     });
   }
 
-  // The status button opens the transitions as a popover; the choice comes back as "move:<id>".
+  // The status button opens the transitions as a popover.
   openTransitions(cx) {
     const key = this.issue?.key;
-    if (!key || this.busy || menuToggled("board")) return;
+    if (!key || this.busy || movesToggled("bd-status")) return;
     this.busy = "transitions";
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const list = await (await this.api()).transitions(key);
-        this.transitionsList = list.map((tr) => ({ ...tr, key }));
-        openMenu("board", `Move ${key} to`, moveItems(list));
+        openMoves("bd-status", `Move ${key} to`, list, (tr) => this.choose((cx) => this.move({ ...tr, key }, cx)));
       } catch (e) {
         this.error = this.describe(e);
       }
@@ -765,53 +759,39 @@ export class BoardView {
     return pr.conflicted || pr.needsWork ? t.ansi1 : pr.approved ? t.ansi2 : t.ansi3;
   }
 
-  cardMenu(card) {
-    this.menuCard = card;
+  cardMenu(card, menu) {
+    const act = this.choose;
     if (card.prOnly) {
-      openMenu("board", `PR #${card.prOnly.id}`, [
-        { id: `review:${card.key}`, label: "Review changes", icon: "diff" },
-        { id: `prlink:${card.key}`, label: "Open in Bitbucket", icon: "ext" },
-        ...(keyIn(card.key) ? [{ id: `start:${card.key}`, label: "Start session", icon: "play", separated: true }] : []),
-      ]);
+      openMenu(menu, [
+        { label: "Review changes", icon: "file-diff", onSelect: act(() => this.openReview(card.prOnly)) },
+        { label: "Open in Bitbucket", icon: "external-link", onSelect: act((cx) => cx.open_url(card.prOnly.url)) },
+        .../** @type {MenuItem[]} */ (keyIn(card.key) ? [{ label: "Start session", icon: "play", separated: true, onSelect: act((cx) => this.openStart(card, cx)) }] : []),
+      ], { title: `PR #${card.prOnly.id}` });
       return;
     }
     const { space } = this.local(card.key);
-    openMenu("board", card.key, [
-      space ? { id: `open:${card.key}`, label: "Open session", icon: "play" } : { id: `start:${card.key}`, label: "Start session", icon: "play" },
-      ...(space ? [{ id: `new:${card.key}`, label: "New session in this worktree", icon: "play" }] : []),
-      { id: `details:${card.key}`, label: "Open details", icon: "details" },
-      { id: `jira:${card.key}`, label: "Open in Jira", icon: "ext", separated: true },
-      { id: `copy:${card.key}`, label: "Copy key", icon: "copy", hint: card.key },
-    ]);
+    /** @type {MenuItem[]} */
+    const start = space ? [{ label: "Open session", icon: "play", onSelect: act((cx) => this.openSession(card, cx)) },
+      { label: "New session in this worktree", icon: "play", onSelect: act((cx) => this.newSession(card, cx)) }]
+      : [{ label: "Start session", icon: "play", onSelect: act((cx) => this.openStart(card, cx)) }];
+    openMenu(menu, [
+      ...start,
+      { label: "Open details", icon: "file-text", onSelect: act((cx) => this.openIssue(card.key, cx)) },
+      { label: "Open in Jira", icon: "external-link", separated: true, onSelect: act((cx) => cx.open_url(`${this.server()}/browse/${card.key}`)) },
+      { label: "Copy key", icon: "copy", hint: card.key, onSelect: act((cx) => cx.write_to_clipboard(card.key)) },
+    ], { title: card.key });
   }
 
   viewMenu(view) {
-    openMenu("board", view.name, [
-      { id: `vdefault:${view.id}`, label: "Set as default", icon: "star" },
-      { id: `vedit:${view.id}`, label: "Edit…", icon: "gear" },
-      { id: `vduplicate:${view.id}`, label: "Duplicate", icon: "copy" },
-      { id: `vup:${view.id}`, label: "Move up", icon: "up", separated: true },
-      { id: `vdown:${view.id}`, label: "Move down", icon: "down" },
-      { id: `vdelete:${view.id}`, label: "Delete", icon: "x", danger: true, separated: true },
-    ]);
-  }
-
-  // A choice from one of the board's popovers.
-  onMenu(id, cx) {
-    const [action, arg] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
-    const card = () => (this.menuCard?.key === arg ? this.menuCard : null) ?? this.allCards().find((c) => c.key === arg) ?? { key: arg, summary: "", project: arg.split("-")[0] };
-    const view = () => this.board.views.find((v) => v.id === arg);
-    if (action === "open") this.openSession(card(), cx);
-    else if (action === "start") this.openStart(card(), cx);
-    else if (action === "new") this.newSession(card(), cx);
-    else if (action === "details") this.openIssue(arg, cx);
-    else if (action === "jira") cx.open_url(`${this.server()}/browse/${arg}`);
-    else if (action === "review" && card().prOnly) this.openReview(card().prOnly);
-    else if (action === "prlink" && card().prOnly) cx.open_url(card().prOnly.url);
-    else if (action === "copy") cx.write_to_clipboard(arg);
-    else if (action === "move") this.move(this.transitionsList?.find((tr) => tr.id === arg), cx);
-    else if (action.startsWith("v") && view()) this.viewAction(action.slice(1), view(), cx);
-    cx.notify();
+    const act = (action) => this.choose((cx) => { const v = this.board.views.find((x) => x.id === view.id); if (v) this.viewAction(action, v, cx); });
+    openMenu(`bd-vm-${view.id}`, [
+      { label: "Set as default", icon: "star", onSelect: act("default") },
+      { label: "Edit…", icon: "settings", onSelect: act("edit") },
+      { label: "Duplicate", icon: "copy", onSelect: act("duplicate") },
+      { label: "Move up", icon: "arrow-up", separated: true, onSelect: act("up") },
+      { label: "Move down", icon: "arrow-down", onSelect: act("down") },
+      { label: "Delete", icon: "trash-2", danger: true, separated: true, onSelect: act("delete") },
+    ], { title: view.name });
   }
 
   allCards() {
@@ -893,7 +873,7 @@ export class BoardView {
         .child(div().flex_1().min_w(0).truncate().child(v.name))
         .when(this.board.defaultView === v.id && !hovered, (el) => el.child(svg(icon("star")).size(11).text_color(t.dim)))
         .when(!hovered, (el) => el.child(k.text("meta", this.counts.get(v.id) == null ? "" : String(this.counts.get(v.id)), 11.5)))
-        .when(hovered, (el) => el.child(k.iconButton(`bd-vm-${v.id}`, "more", "View options", (_e, cx) => { cx.stop_propagation(); this.viewMenu(v); })));
+        .when(hovered, (el) => el.child(anchor(k.iconButton(`bd-vm-${v.id}`, "more", "View options", (_e, cx) => { cx.stop_propagation(); this.viewMenu(v); }), `bd-vm-${v.id}`)));
     });
     return v_flex().flex_none().p(8).gap(2).when(this.width < 760, (el) => el.w_full().border_b(1).border_color(t.border)).when(this.width >= 760, (el) => el.w(200).h_full())
       .child(div().px(9).pt(4).pb(4).text_size(10.5).text_color(t.dim).child("VIEWS"))
@@ -975,7 +955,7 @@ export class BoardView {
       .when(hovered, (el) => el.child(h_flex().absolute().top(4).right(4).gap(2)
         .child(k.iconButton(`bd-go-${card.key}`, "play", space ? "Open session" : "Start session",
           (_e, cx) => { cx.stop_propagation(); space ? this.openSession(card, cx) : this.openStart(card, cx); }))
-        .child(k.iconButton(`bd-more-${card.key}`, "more", "More", (_e, cx) => { cx.stop_propagation(); this.cardMenu(card); }))))
+        .child(anchor(k.iconButton(`bd-more-${card.key}`, "more", "More", (_e, cx) => { cx.stop_propagation(); this.cardMenu(card, `bd-more-${card.key}`); }), `bd-more-${card.key}`))))
       .child(div().line_height("17px").whitespace_normal().max_h(34).overflow_hidden().text_color(t.foreground).child(card.summary))
       .when(metas.length > 0, (el) => el.child(h_flex().gap(10).items_center().min_w(0).overflow_hidden().children(metas)));
   }
@@ -1006,14 +986,14 @@ export class BoardView {
           .child(k.mono(issue.key, "secondary"))
           .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(d ? [d.type, d.parent ? `in ${d.parent.key}` : null].filter(Boolean).join(" · ") : ""))
           .child(k.iconButton("bd-jira", "ext", "Open in Jira", (_e, cx) => cx.open_url(`${this.server()}/browse/${issue.key}`)))
-          .child(k.iconButton("bd-dmore", "more", "More", () => this.cardMenu(card)))
+          .child(anchor(k.iconButton("bd-dmore", "more", "More", () => this.cardMenu(card, "bd-dmore")), "bd-dmore"))
           .when(!this.solo, (el) => el.child(k.iconButton("bd-close", "x", "Close", (_e, cx) => this.back(cx)))))
         .when(Boolean(d), (el) => el
           .child(div().text_size(SIZE.title).font_semibold().line_height("21px").whitespace_normal().child(d.summary))
           .child(h_flex().gap(8)
             .child(space ? k.button("bd-session", "Open session", (_e, cx) => this.openSession(card, cx), { kind: "solid", name: "play" })
               : k.button("bd-session", "Start session", (_e, cx) => this.openStart(card, cx), { kind: "solid", name: "play" }))
-            .child(k.button("bd-status", `${d.status}`, (_e, cx) => this.openTransitions(cx), { name: "down", disabled: this.busy === "move" })))
+            .child(anchor(k.button("bd-status", `${d.status}`, (_e, cx) => this.openTransitions(cx), { name: "down", disabled: this.busy === "move" }), "bd-status")))
           .child(v_flex()
             .children([
               d.assignee && k.fact("bd-f-assignee", "Assignee", d.assignee),

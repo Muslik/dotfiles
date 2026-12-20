@@ -9,7 +9,8 @@ import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
 import { agentMessage } from "./loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
-import { renderMenu, seenMenuChoices, takeMenuChoice, ui, menuClosed } from "./lib/ui/ui.js";
+import { ui } from "./lib/ui/ui.js";
+import { withKit } from "./lib/ui/popover.js";
 import { TaskBlock } from "./task.js";
 import { ReviewBot, botState, DEFAULT_SCRIPT } from "./review-bot.js";
 import { sideShown } from "./lib/panels/panels.js";
@@ -201,12 +202,8 @@ class Poller {
   }
 }
 
-export default class BitbucketPr extends View {
+export default withKit("bitbucket-pr", class BitbucketPr extends View {
   init(_props, cx) {
-    if (props()?.view === "menu") {
-      this.menu = true;
-      return;
-    }
     if (props()?.view === "review") {
       this.review = new ReviewView(cx, { key: KEY, config, ago }).mount(cx);
       return;
@@ -238,7 +235,6 @@ export default class BitbucketPr extends View {
       changed: (cx) => cx.notify(),
       done: () => this.askRefresh(),
     });
-    this.menuSeen = { ...seenMenuChoices("task"), ...seenMenuChoices("links") };
     this.task = new TaskBlock(cx, {
       config, save: saveConfig, ago,
       current: () => { const r = shared(KEY.view)?.result; return sideShown() !== "pr" ? null : r?.kind === "pr" ? r.pr.task : r?.kind === "none" ? r.task : null; },
@@ -253,19 +249,6 @@ export default class BitbucketPr extends View {
     this.jenkinsInput = InputState.new({ placeholder: "user:token" });
     this.jenkinsInput.set_masked(true);
     if (!checking()) cx.timer.every(5000, (cx) => { this.loadCheckout(cx); this.loadFailure(cx); });
-    if (!checking()) cx.spawn(async (cx) => {
-      for (;;) {
-        if (await nextCommand() !== "menu") continue;
-        const choice = takeMenuChoice(this, "task");
-        if (choice) this.task.onMenu(choice, cx);
-        const link = takeMenuChoice(this, "links");
-        if (link) cx.open_url(link);
-      }
-    });
-  }
-
-  async close() {
-    if (this.menu) menuClosed(props()?.channel);
   }
 
   askRefresh() {
@@ -360,7 +343,6 @@ export default class BitbucketPr extends View {
   }
 
   render(cx) {
-    if (this.menu) return renderMenu(theme());
     if (this.review) return div().size_full().child(this.review);
     if (this.boardView) return this.boardView.render(cx);
     if (this.headless) {
@@ -797,4 +779,4 @@ export default class BitbucketPr extends View {
     }
     return [this.header(t, "Bitbucket settings", [], (_e, cx) => { this.screen = "pr"; cx.notify(); }), ...this.scroll("pr-settings", content)];
   }
-}
+});
