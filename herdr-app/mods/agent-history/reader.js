@@ -684,6 +684,8 @@ export class Reader {
         .child(div().flex_1())
         .when(ready, (el) => el.child(this.viewButtons(t)))
         .when(this.wide && ready, (el) => el
+          // Only the window goes: the review keeps waiting (in its pane, or in Needs you).
+          .when(Boolean(this.onBack), (x) => x.child(this.iconButton(t, "rd-hide", "minimize", "Hide the window: the review keeps waiting", (_e, cx) => this.onBack(cx))))
           .child(h_flex().id("rd-close").h(30).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer")
             .on_click((_e, cx) => this.close(cx)).child(svg(`${ICONS}/close.svg`).size(14)).child("Close"))
