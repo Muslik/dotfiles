@@ -1,5 +1,4 @@
-import { afterAll, test } from "vitest";
-import assert from "node:assert/strict";
+import { afterAll, test, expect } from "vitest";
 import { mkdtempSync, writeFileSync as wr, readFileSync as rd, realpathSync, chmodSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -66,11 +65,11 @@ test("follows its terminal, and a menu opened before does nothing there", async 
   p.act(old.run);
   pop.pick(() => did++);
   await sleep(300);
-  assert.equal(did, 0);
+  expect(did).toBe(0);
   openMenu(p, [{ label: "x", run: () => did++ }]);
   p.act(p.menu[0].run);
   await sleep(200);
-  assert.equal(did, 1);
+  expect(did).toBe(1);
   p.close();
 });
 test("a dialog opened while the switch is prepared keeps the panel there", async () => {
@@ -87,11 +86,11 @@ test("a dialog opened while the switch is prepared keeps the panel there", async
   go();
   W.execDelay = null;
   await sleep(700);
-  assert.equal(p.repo.root, a.root);
+  expect(p.repo.root).toBe(a.root);
   p.answer(p.dialog.buttons[0], CX);
   await until(() => a.head() !== bh && a.g("log", "--oneline").trim().split("\n").length === 1, "reset a");
-  assert.equal(b.head(), bh);
-  assert.equal(b.r("a.txt"), "b work\n");
+  expect(b.head()).toBe(bh);
+  expect(b.r("a.txt")).toBe("b work\n");
   await shows(p, b);
   p.close();
 });
@@ -103,13 +102,13 @@ test("stays while a message is being typed, then keeps it for that folder", asyn
   p.message.set_value("text a");
   p.cd(b);
   await sleep(1000);
-  assert.equal(p.repo.root, a.root);
+  expect(p.repo.root).toBe(a.root);
   p.message.blur();
   await shows(p, b);
-  assert.equal(p.message.value(), "");
+  expect(p.message.value()).toBe("");
   p.cd(a);
   await shows(p, a);
-  assert.equal(p.message.value(), "text a");
+  expect(p.message.value()).toBe("text a");
   p.close();
 });
 test("commit & push stays with its repository though the terminal left", async () => {
@@ -129,14 +128,11 @@ test("commit & push stays with its repository though the terminal left", async (
   await sleep(300);
   p.cd(b);
   await shows(p, b);
-  assert.deepEqual(
-    W.ran.map(([c, x]) => [c, x[0]]),
-    [
-      [a.root, "commit"],
-      [a.root, "push"],
-    ],
-  );
-  assert.equal(execFileSync("git", ["-C", up, "log", "-1", "--format=%s", "main"], { encoding: "utf8" }).trim(), "both");
+  expect(W.ran.map(([c, x]) => [c, x[0]])).toEqual([
+    [a.root, "commit"],
+    [a.root, "push"],
+  ]);
+  expect(execFileSync("git", ["-C", up, "log", "-1", "--format=%s", "main"], { encoding: "utf8" }).trim()).toBe("both");
   p.close();
 });
 test("two panels and a closed one share a running commit: one push, message cleared", async () => {
@@ -155,16 +151,13 @@ test("two panels and a closed one share a running commit: one push, message clea
   await until(() => p.job?.address, "started");
   await sleep(100);
   const q = await open(a);
-  assert.equal(q.job, p.job);
+  expect(q.job).toBe(p.job);
   p.close();
   await until(() => W.ran.length === 2 && q.job === null && !q.holding, "pushed");
   await sleep(500);
-  assert.deepEqual(
-    W.ran.map(([, x]) => x[0]),
-    ["commit", "push"],
-  );
-  assert.equal(q.message.value(), "");
-  assert.equal(W.shared[q.stateKey()] ?? null, null);
+  expect(W.ran.map(([, x]) => x[0])).toEqual(["commit", "push"]);
+  expect(q.message.value()).toBe("");
+  expect(W.shared[q.stateKey()] ?? null).toBe(null);
   q.close();
 });
 test("a submodule's chosen side lets the merge continue", async () => {
@@ -193,16 +186,16 @@ test("a submodule's chosen side lets the merge continue", async () => {
     r.g("merge", "x");
   } catch {}
   const p = await open(r);
-  assert.ok(p.openConflict());
+  expect(p.openConflict()).toBeTruthy();
   await until(() => p.conflicts.get("sub")?.whole, "whole");
   p.conflicts.get("sub").keepSide(3, CX);
   await until(() => !p.busy && !p.status.files.some((f) => f.conflict), "chosen");
-  assert.ok(!p.status.files.some((f) => p.unsolved(f)));
+  expect(!p.status.files.some((f) => p.unsolved(f))).toBeTruthy();
   p.toggleStage(p.files, CX);
   await sleep(300);
   p.continueOp("continue", CX);
   await until(() => !p.op, "merged");
-  assert.match(r.g("ls-tree", "HEAD", "sub"), new RegExp(X));
+  expect(r.g("ls-tree", "HEAD", "sub")).toMatch(new RegExp(X));
   p.close();
 });
 test("closing before the first look keeps what was saved; a folder that isn't a repository is left by cd", async () => {
@@ -212,14 +205,14 @@ test("closing before the first look keeps what was saved; a folder that isn't a 
   const q = new GitPanel(CX, { cwd: a.root, on: null, shown: () => true });
   await until(() => q.repo, "repo");
   q.close();
-  assert.equal(W.shared[key].message, "kept");
+  expect(W.shared[key].message).toBe("kept");
   const dir = realpathSync(mkdtempSync(`${tmpdir()}/gh-none-`));
   W.panes = [{ pane: `p${++n}`, terminal: "x", cwd: dir, tab: "tab" }];
   const p = new GitPanel(CX, { cwd: dir, on: null, shown: () => true });
   await until(() => p.noRepo, "no repository");
   W.panes.at(-1).cwd = a.root;
   await shows(p, a);
-  assert.equal(p.error, null);
+  expect(p.error).toBe(null);
   p.close();
 });
 test("looks at any branch without touching the checkout", async () => {
@@ -241,27 +234,21 @@ test("looks at any branch without touching the checkout", async () => {
   const b = (n) => pop.list.find((x) => x.name === n);
   p.show(b("other"), CX);
   await until(() => p.commit && p.files, "other");
-  assert.equal(p.commits[0].subject, "on other");
-  assert.deepEqual(
-    p.files.map((f) => f.path),
-    ["o"],
-  );
-  assert.ok(!p.historyList.some((r) => r.key === "wip"));
+  expect(p.commits[0].subject).toBe("on other");
+  expect(p.files.map((f) => f.path)).toEqual(["o"]);
+  expect(!p.historyList.some((r) => r.key === "wip")).toBeTruthy();
   await p.look(CX);
-  assert.equal(p.sel.kind, "commit");
-  assert.equal(a.head(), head);
-  assert.equal(a.g("branch", "--show-current").trim(), "main");
+  expect(p.sel.kind).toBe("commit");
+  expect(a.head()).toBe(head);
+  expect(a.g("branch", "--show-current").trim()).toBe("main");
   p.leaveView(CX);
   await until(() => p.files?.[0]?.path === "a.txt" && p.historyList.some((r) => r.key === "wip"), "back");
   p.show(b("tree"), CX);
   await until(() => p.repo?.root === realpathSync(wt) && p.status && !p.loading, "worktree");
-  assert.deepEqual(
-    p.files.map((f) => f.path),
-    ["w"],
-  );
+  expect(p.files.map((f) => f.path)).toEqual(["w"]);
   await sleep(800);
-  assert.equal(p.repo.root, realpathSync(wt));
-  assert.equal(a.head(), head);
+  expect(p.repo.root).toBe(realpathSync(wt));
+  expect(a.head()).toBe(head);
   const main = { name: "main", local: true, worktree: a.root };
   p.show(main, CX);
   await shows(p, a);
@@ -277,15 +264,12 @@ test("makes a repository when asked, and only then", async () => {
   wr(`${dir}/f`, "1");
   const p = new GitPanel(CX, { cwd: dir, on: null, shown: () => true });
   await until(() => p.noRepo, "no repository");
-  assert.equal(existsSync(`${dir}/.git`), false);
+  expect(existsSync(`${dir}/.git`)).toBe(false);
   p.init(CX);
   await until(() => p.status && !p.loading, "made");
-  assert.equal(p.noRepo, false);
-  assert.equal(p.error ?? null, null);
-  assert.deepEqual(
-    p.files.map((f) => f.path),
-    ["f"],
-  );
+  expect(p.noRepo).toBe(false);
+  expect(p.error ?? null).toBe(null);
+  expect(p.files.map((f) => f.path)).toEqual(["f"]);
   p.toggleStage(p.files, CX);
   await until(() => p.staged() && !p.busy, "staged");
   p.message.set_value("first");
@@ -300,14 +284,14 @@ test("another terminal's folder without a repository leaves nothing of the old o
     dir = realpathSync(mkdtempSync(`${tmpdir()}/gh-none-`));
   p.cd(dir);
   await until(() => p.noRepo, "no repository");
-  assert.equal(p.repo, null);
-  assert.equal(p.status, null);
+  expect(p.repo).toBe(null);
+  expect(p.status).toBe(null);
   p.cd(a);
   await shows(p, a);
   W.shared["panels.git"] = { path: b.root, on: null, at: 1 };
   await shows(p, b);
   await sleep(900);
-  assert.equal(p.repo.root, b.root);
+  expect(p.repo.root).toBe(b.root);
   p.cd(dir);
   await until(() => p.noRepo, "left");
   delete W.shared["panels.git"];
@@ -332,7 +316,7 @@ test("opens on the terminal used last, not on the one it had before, nor on an o
   q.mount(CX);
   await shows(q, a);
   await sleep(900);
-  assert.equal(q.repo.root, a.root);
+  expect(q.repo.root).toBe(a.root);
   delete W.shared["panels.git"];
   q.close();
 });
@@ -360,7 +344,7 @@ test("back before the other folder was looked at: stays; opened again: the termi
   go();
   W.execDelay = null;
   await sleep(900);
-  assert.equal(p.repo.root, a.root);
+  expect(p.repo.root).toBe(a.root);
   W.shared["panels.git"] = { path: b.root, on: null, at: Date.now() };
   await shows(p, b);
   W.shared["panels.focus"] = { id: "git", at: Date.now() };

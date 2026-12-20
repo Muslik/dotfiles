@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 // wt-review's agent-link.js with a herdr that does nothing: the prompt of an Ask in the Changes pane.
@@ -20,14 +19,14 @@ const { askPrompt } = await import(`${dir}/agent-link.js`);
 test("an Ask carries its line, the code around it and the thread so far; the last question is the one asked", () => {
   const c = { path: "src/a.js", line: 12, oldLine: null, snippet: ">   12  x()" };
   const p = askPrompt({ root: "/r", c, thread: [{ question: "why x?", answer: "because" }, { question: "and y?" }] });
-  assert.match(p, /About: src\/a\.js:12/);
-  assert.match(p, />   12  x\(\)/);
-  assert.match(p, /Q: why x\?\nA: because/);
-  assert.match(p, /Question: and y\?$/m);
-  assert.doesNotMatch(p, /Q: and y/);
+  expect(p).toMatch(/About: src\/a\.js:12/);
+  expect(p).toMatch(/>   12  x\(\)/);
+  expect(p).toMatch(/Q: why x\?\nA: because/);
+  expect(p).toMatch(/Question: and y\?$/m);
+  expect(p).not.toMatch(/Q: and y/);
 });
 test("a first question has no earlier thread; a removed line and a general question say so", () => {
-  assert.doesNotMatch(askPrompt({ root: "/r", c: { path: "a", line: 3, oldLine: 5 }, thread: [{ question: "q" }] }), /Earlier in this thread/);
-  assert.match(askPrompt({ root: "/r", c: { path: "a", line: 3, oldLine: 5 }, thread: [{ question: "q" }] }), /removed line, 5 in the old version/);
-  assert.match(askPrompt({ root: "/r", c: { path: null }, thread: [{ question: "q" }] }), /About: the change as a whole/);
+  expect(askPrompt({ root: "/r", c: { path: "a", line: 3, oldLine: 5 }, thread: [{ question: "q" }] })).not.toMatch(/Earlier in this thread/);
+  expect(askPrompt({ root: "/r", c: { path: "a", line: 3, oldLine: 5 }, thread: [{ question: "q" }] })).toMatch(/removed line, 5 in the old version/);
+  expect(askPrompt({ root: "/r", c: { path: null }, thread: [{ question: "q" }] })).toMatch(/About: the change as a whole/);
 });

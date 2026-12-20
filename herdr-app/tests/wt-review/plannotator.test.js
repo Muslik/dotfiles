@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -15,8 +14,8 @@ test("wt-review comments read as Plannotator's code review feedback", () => {
     { id: "c", kind: "ask", path: null, text: "Tests?" },
   ]);
   const out = execFileSync("bun", [script, JSON.stringify(list)], { encoding: "utf8" });
-  assert.match(out, /^# Code Review Feedback\n/);
-  assert.match(out, /## Global comments\n\nTests\?/);
-  assert.match(out, /### Line 12 \(new\)\nHandle null\n/);
-  assert.match(out, /### Line 7 \(old\)\nWhy removed\?/);
+  expect(out).toMatch(/^# Code Review Feedback\n/);
+  expect(out).toMatch(/## Global comments\n\nTests\?/);
+  expect(out).toMatch(/### Line 12 \(new\)\nHandle null\n/);
+  expect(out).toMatch(/### Line 7 \(old\)\nWhy removed\?/);
 });

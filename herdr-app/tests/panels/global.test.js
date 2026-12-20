@@ -1,5 +1,4 @@
-import { test, vi } from "vitest";
-import assert from "node:assert/strict";
+import { test, vi, expect } from "vitest";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 // panels.js with a herdr whose layout follows the commands at once: the sidebar stack; and the Inbox opening reviews.
@@ -28,14 +27,11 @@ test("the Inbox: reviews by terminal or tab, what waits", () => {
     { id: "b", kind: "blocked", terminal: "t2" },
     { id: "d", kind: "done", terminal: "t3" },
   ];
-  assert.equal(P.reviewOf({ terminal: "t1" }).id, "r");
-  assert.equal(P.reviewOf({ terminal: "t2" }), null);
-  assert.equal(P.reviewOf({ tab: "a" }).id, "r");
-  assert.equal(P.reviewLabel(P.reviewOf({ tab: "a" })), "\u25C6 Diff");
-  assert.deepEqual(
-    P.waiting().map((i) => i.id),
-    ["r", "b"],
-  );
+  expect(P.reviewOf({ terminal: "t1" }).id).toBe("r");
+  expect(P.reviewOf({ terminal: "t2" })).toBe(null);
+  expect(P.reviewOf({ tab: "a" }).id).toBe("r");
+  expect(P.reviewLabel(P.reviewOf({ tab: "a" }))).toBe("\u25C6 Diff");
+  expect(P.waiting().map((i) => i.id)).toEqual(["r", "b"]);
 });
 test("a review opens as a pane right of its agent's terminal, once; the reader claims it; again shows it", () => {
   fresh();
@@ -43,16 +39,15 @@ test("a review opens as a pane right of its agent's terminal, once; the reader c
   H.panes = [{ pane: "pa", terminal: "t1", tab: "a" }];
   P.openReview(plan);
   P.openReview(plan);
-  assert.deepEqual(
-    H.ran.filter(([n]) => n === "pane.split"),
-    [["pane.split", { direction: "right", pane: "pa", mod: "agent-history", props: { view: "reader", id: "p" } }]],
-  );
+  expect(H.ran.filter(([n]) => n === "pane.split")).toEqual([
+    ["pane.split", { direction: "right", pane: "pa", mod: "agent-history", props: { view: "reader", id: "p" } }],
+  ]);
   H.panes.push({ pane: "pr", terminal: null, mod: "agent-history", tab: "a" });
-  assert.equal(P.reviewPane("p", "a"), "pr");
+  expect(P.reviewPane("p", "a")).toBe("pr");
   H.ran = [];
   P.openReview(plan);
-  assert.deepEqual(H.ran.at(-1), ["pane.focus", { pane: "pr" }]);
-  assert.ok(!H.ran.some(([n]) => n === "pane.split"));
+  expect(H.ran.at(-1)).toEqual(["pane.focus", { pane: "pr" }]);
+  expect(!H.ran.some(([n]) => n === "pane.split")).toBeTruthy();
   P.openReview({ id: "b", kind: "blocked", terminal: "t2" });
-  assert.deepEqual(H.ran.at(-1), ["agent.focus", { terminal: "t2" }]);
+  expect(H.ran.at(-1)).toEqual(["agent.focus", { terminal: "t2" }]);
 });

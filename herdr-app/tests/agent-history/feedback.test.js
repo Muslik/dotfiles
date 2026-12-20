@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,9 +22,9 @@ test("notes on the source become Plannotator's feedback, in document order with 
       { type: "GLOBAL_COMMENT", text: "fine otherwise" },
     ],
   });
-  assert.match(feedback, /^# Plan Feedback\n/);
-  assert.match(feedback, /## 1\. General feedback about the plan\n> fine otherwise/);
-  assert.match(feedback, /## 2\. \(line 3\) Remove this\n```\nIntro\n```/);
-  assert.match(feedback, /## 3\. \(line 6\) Feedback on: "step two"\n> why\?/);
-  assert.equal(annotations.length, 3);
+  expect(feedback).toMatch(/^# Plan Feedback\n/);
+  expect(feedback).toMatch(/## 1\. General feedback about the plan\n> fine otherwise/);
+  expect(feedback).toMatch(/## 2\. \(line 3\) Remove this\n```\nIntro\n```/);
+  expect(feedback).toMatch(/## 3\. \(line 6\) Feedback on: "step two"\n> why\?/);
+  expect(annotations.length).toBe(3);
 });

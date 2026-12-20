@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/ln-`);
@@ -11,16 +10,16 @@ test("pages worth showing, whatever their link looks like", () => {
     const l = classify(u);
     return l && [l.kind, l.id, l.title];
   };
-  assert.deepEqual(kind("https://confluence.twiket.com/pages/viewpage.action?pageId=152510564"), ["confluence", "152510564", null]);
-  assert.deepEqual(kind("https://confluence.twiket.com/spaces/AVIA/pages/152510564/SA+Meals"), ["confluence", "152510564", null]);
-  assert.deepEqual(kind("https://confluence.twiket.com/display/AVIA/SA+%D0%9F%D0%B8%D1%82%D0%B0%D0%BD%D0%B8%D0%B5"), [
+  expect(kind("https://confluence.twiket.com/pages/viewpage.action?pageId=152510564")).toEqual(["confluence", "152510564", null]);
+  expect(kind("https://confluence.twiket.com/spaces/AVIA/pages/152510564/SA+Meals")).toEqual(["confluence", "152510564", null]);
+  expect(kind("https://confluence.twiket.com/display/AVIA/SA+%D0%9F%D0%B8%D1%82%D0%B0%D0%BD%D0%B8%D0%B5")).toEqual([
     "confluence",
     "AVIA/SA+%D0%9F%D0%B8%D1%82%D0%B0%D0%BD%D0%B8%D0%B5",
     "SA Питание",
   ]);
-  assert.deepEqual(kind("https://www.figma.com/design/AbC123/Meals-on-board?node-id=12-34"), ["figma", "AbC123#12-34", "Meals on board"]);
-  assert.deepEqual(kind("https://www.figma.com/design/AbC123/branch/Br9/Meals?node-id=1-2"), ["figma", "AbC123#1-2", "Meals"]);
-  assert.deepEqual(kind("https://onetwotrip.loop.ru/onetwotrip/pl/unps9zde5bbz9kaqe9jysewmtw."), ["loop", "unps9zde5bbz9kaqe9jysewmtw", null]);
+  expect(kind("https://www.figma.com/design/AbC123/Meals-on-board?node-id=12-34")).toEqual(["figma", "AbC123#12-34", "Meals on board"]);
+  expect(kind("https://www.figma.com/design/AbC123/branch/Br9/Meals?node-id=1-2")).toEqual(["figma", "AbC123#1-2", "Meals"]);
+  expect(kind("https://onetwotrip.loop.ru/onetwotrip/pl/unps9zde5bbz9kaqe9jysewmtw.")).toEqual(["loop", "unps9zde5bbz9kaqe9jysewmtw", null]);
   for (const u of [
     "https://jira.twiket.com/browse/AVIA-1",
     "https://onetwotrip.loop.ru/onetwotrip/channels/ai-tools",
@@ -28,7 +27,7 @@ test("pages worth showing, whatever their link looks like", () => {
     "https://confluence.twiket.com/",
     "not a url",
   ])
-    assert.equal(classify(u), null);
+    expect(classify(u)).toBe(null);
 });
 
 test("one entry per page from every source, the first source kept", () => {
@@ -39,27 +38,21 @@ test("one entry per page from every source, the first source kept", () => {
     { from: "hand", text: "https://onetwotrip.loop.ru/t/pl/bbbbbbbbbbbbbbbbbbbbbbbbbb" },
     { from: "jira", text: null },
   ]);
-  assert.deepEqual(
-    links.map((l) => [l.kind, l.id, l.from]),
-    [
-      ["confluence", "1", "jira"],
-      ["figma", "K1#1-2", "jira"],
-      ["loop", "aaaaaaaaaaaaaaaaaaaaaaaaaa", "jira"],
-      ["figma", "K1#5-6", "notes"],
-      ["loop", "bbbbbbbbbbbbbbbbbbbbbbbbbb", "hand"],
-    ],
-  );
-  assert.deepEqual(
-    groupLinks(links).map((g) => [g.label, g.links.length]),
-    [
-      ["Confluence", 1],
-      ["Figma", 2],
-      ["Loop", 2],
-    ],
-  );
-  assert.equal(linkTitle(links[0]), "Page 1");
-  assert.equal(linkTitle(links[1]), "Seat map · frame 1-2");
-  assert.equal(linkTitle(classify("https://www.figma.com/design/K1/Seat-map")), "Seat map");
+  expect(links.map((l) => [l.kind, l.id, l.from])).toEqual([
+    ["confluence", "1", "jira"],
+    ["figma", "K1#1-2", "jira"],
+    ["loop", "aaaaaaaaaaaaaaaaaaaaaaaaaa", "jira"],
+    ["figma", "K1#5-6", "notes"],
+    ["loop", "bbbbbbbbbbbbbbbbbbbbbbbbbb", "hand"],
+  ]);
+  expect(groupLinks(links).map((g) => [g.label, g.links.length])).toEqual([
+    ["Confluence", 1],
+    ["Figma", 2],
+    ["Loop", 2],
+  ]);
+  expect(linkTitle(links[0])).toBe("Page 1");
+  expect(linkTitle(links[1])).toBe("Seat map · frame 1-2");
+  expect(linkTitle(classify("https://www.figma.com/design/K1/Seat-map"))).toBe("Seat map");
 });
 
 test("the agent gets the task and every link in one message", () => {
@@ -72,19 +65,18 @@ test("the agent gets the task and every link in one message", () => {
     branch: "RR-1-seats",
     links: findLinks([{ from: "jira", text: "https://www.figma.com/design/K1/Seat-map https://onetwotrip.loop.ru/t/pl/aaaaaaaaaaaaaaaaaaaaaaaaaa" }]),
   });
-  assert.match(
-    text,
+  expect(text).toMatch(
     /^Контекст задачи RR-1 \(ветка RR-1-seats\)\.\nRR-1: Seats\nТип: Story · статус: In Progress\nJira: https:\/\/j\/browse\/RR-1\n\nFigma:\n- Seat map — https:\/\/www\.figma\.com\/design\/K1\/Seat-map\n\nLoop:\n- https:\/\/onetwotrip\.loop\.ru\/t\/pl\/a{26}\n/,
   );
 });
 
 test("system analysis: under its section, or named so", async () => {
   const { isAnalysis } = await import(`${dir}/l.mjs`);
-  assert.equal(isAnalysis({ title: "Ключ meal_images", ancestors: ["Flights", "Системная Аналитика", "Product(Avia)"] }), true);
-  assert.equal(isAnalysis({ title: "[FE] ЖД Оформление перевозки животных", ancestors: [] }), true);
-  assert.equal(isAnalysis({ title: "SA: Order page", ancestors: [] }), true);
-  assert.equal(isAnalysis({ title: "2025 Q4 - ключевые задачи", ancestors: ["2025 Q4 планы"] }), false);
-  assert.equal(isAnalysis(null), false);
+  expect(isAnalysis({ title: "Ключ meal_images", ancestors: ["Flights", "Системная Аналитика", "Product(Avia)"] })).toBe(true);
+  expect(isAnalysis({ title: "[FE] ЖД Оформление перевозки животных", ancestors: [] })).toBe(true);
+  expect(isAnalysis({ title: "SA: Order page", ancestors: [] })).toBe(true);
+  expect(isAnalysis({ title: "2025 Q4 - ключевые задачи", ancestors: ["2025 Q4 планы"] })).toBe(false);
+  expect(isAnalysis(null)).toBe(false);
 });
 
 test("docs: all of the task's own, of the tasks above only Figma and analysis", async () => {
@@ -106,24 +98,20 @@ test("docs: all of the task's own, of the tasks above only Figma and analysis", 
     ["2", { title: "[FE] Order", ancestors: [] }],
     ["3", { title: "2025 Q4 планы", ancestors: [] }],
   ]);
-  assert.deepEqual(
-    docsOf(links, "RR-2", pages).map((l) => [l.kind, l.id, l.title]),
-    [
-      ["confluence", "1", null],
-      ["loop", "aaaaaaaaaaaaaaaaaaaaaaaaaa", null],
-      ["confluence", "5", null],
-      ["confluence", "2", "[FE] Order"],
-      ["figma", "K#1-1", "F"],
-    ],
-  );
+  expect(docsOf(links, "RR-2", pages).map((l) => [l.kind, l.id, l.title])).toEqual([
+    ["confluence", "1", null],
+    ["loop", "aaaaaaaaaaaaaaaaaaaaaaaaaa", null],
+    ["confluence", "5", null],
+    ["confluence", "2", "[FE] Order"],
+    ["figma", "K#1-1", "F"],
+  ]);
   const chain = chainOf({ key: "RR-3" }, { key: "RR-2", summary: "Story" }, { key: "RR-1", summary: "Epic" });
-  assert.deepEqual(
-    chain.map((a) => [a.key, a.rel]),
-    [
-      ["RR-1", "epic"],
-      ["RR-2", "parent"],
-    ],
+  expect(chain.map((a) => [a.key, a.rel])).toEqual([
+    ["RR-1", "epic"],
+    ["RR-2", "parent"],
+  ]);
+  expect(chainOf({ key: "RR-3" }, null, null)).toEqual([]);
+  expect(contextMessage({ key: "RR-3", url: "u", summary: "s", status: "x", type: "y", links: [], chain })).toMatch(
+    /Эпик: RR-1 — Epic\nРодитель: RR-2 — Story/,
   );
-  assert.deepEqual(chainOf({ key: "RR-3" }, null, null), []);
-  assert.match(contextMessage({ key: "RR-3", url: "u", summary: "s", status: "x", type: "y", links: [], chain }), /Эпик: RR-1 — Epic\nРодитель: RR-2 — Story/);
 });

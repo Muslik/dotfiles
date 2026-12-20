@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/bd-`);
@@ -7,12 +6,11 @@ writeFileSync(`${dir}/b.mjs`, readFileSync(new URL("../../mods/bitbucket-pr/buil
 const { buildBase, rootStage, parseFailures, fixMessage, commitState, buildNews } = await import(`${dir}/b.mjs`);
 
 test("a build's own address from Bitbucket's link to it", () => {
-  assert.equal(
-    buildBase("https://build.twiket.com/job/front-avia/job/AVIA-1-x/35/display/redirect"),
+  expect(buildBase("https://build.twiket.com/job/front-avia/job/AVIA-1-x/35/display/redirect")).toBe(
     "https://build.twiket.com/job/front-avia/job/AVIA-1-x/35/",
   );
-  assert.equal(buildBase("https://jenkins.twiket.com/job/QA/job/autoCodeReview/36279/"), "https://jenkins.twiket.com/job/QA/job/autoCodeReview/36279/");
-  assert.equal(buildBase("https://build.twiket.com/job/front-avia/"), null);
+  expect(buildBase("https://jenkins.twiket.com/job/QA/job/autoCodeReview/36279/")).toBe("https://jenkins.twiket.com/job/QA/job/autoCodeReview/36279/");
+  expect(buildBase("https://build.twiket.com/job/front-avia/")).toBe(null);
 });
 
 test("the stage it broke in, not those a parallel branch stopped", () => {
@@ -23,8 +21,8 @@ test("the stage it broke in, not those a parallel branch stopped", () => {
     { id: "66", name: "Unit tests", status: "FAILED", durationMillis: 42272, error: { message: "script returned exit code 1" } },
     { id: "119", name: "Size limit", status: "FAILED", error: { message: "script returned exit code 1" } },
   ];
-  assert.deepEqual(rootStage({ stages }), { id: "66", name: "Unit tests", ms: 42272, message: "script returned exit code 1" });
-  assert.equal(rootStage({ stages: stages.slice(0, 1) }), null);
+  expect(rootStage({ stages })).toEqual({ id: "66", name: "Unit tests", ms: 42272, message: "script returned exit code 1" });
+  expect(rootStage({ stages: stages.slice(0, 1) })).toBe(null);
 });
 
 const JEST = `PASS unit src/a.test.ts
@@ -45,52 +43,47 @@ Tests:       2 failed, 1690 passed, 1692 total
 
 test("failed tests out of Jest's summary", () => {
   const f = parseFailures(JEST);
-  assert.deepEqual(f.tests, [
+  expect(f.tests).toEqual([
     { file: "src/app/services/sentry/__tests__/initSentry.test.ts", name: "initSentry › зависший чанк держит старт не дольше 2 с" },
     { file: "src/b.test.tsx", name: "B › renders > 0" },
   ]);
-  assert.equal(f.total, "2 failed, 1690 passed, 1692 total");
-  assert.equal(f.tail.at(-1), "[ELIFECYCLE] Command failed with exit code 1.");
+  expect(f.total).toBe("2 failed, 1690 passed, 1692 total");
+  expect(f.tail.at(-1)).toBe("[ELIFECYCLE] Command failed with exit code 1.");
 });
 
 test("no tests in the log: its end", () => {
   const f = parseFailures("<b>step</b>\n\nERROR: size limit exceeded\n   \nscript returned exit code 1");
-  assert.deepEqual([f.tests, f.total, f.tail], [[], null, ["step", "ERROR: size limit exceeded", "script returned exit code 1"]]);
+  expect([f.tests, f.total, f.tail]).toEqual([[], null, ["step", "ERROR: size limit exceeded", "script returned exit code 1"]]);
 });
 
 test("the agent gets the build, the stage and what failed", () => {
   const text = fixMessage({ key: "AVIA-1", branch: "AVIA-1-x", url: "https://b/35/", stage: { name: "Unit tests" }, failure: parseFailures(JEST) });
-  assert.match(
-    text,
+  expect(text).toMatch(
     /^Сборка AVIA-1-x \(AVIA-1\) упала на стадии «Unit tests»\.\nБилд: https:\/\/b\/35\/\nУпали тесты \(2 failed, 1690 passed, 1692 total\):\n- src\/app\/services\/sentry\/__tests__\/initSentry\.test\.ts › initSentry/,
   );
-  assert.match(
-    fixMessage({ branch: "b", url: "u", stage: { name: "Size" }, failure: parseFailures("ERROR: big") }),
+  expect(fixMessage({ branch: "b", url: "u", stage: { name: "Size" }, failure: parseFailures("ERROR: big") })).toMatch(
     /Конец лога стадии:\n```\nERROR: big\n```/,
   );
 });
 
 test("one state for a commit's builds, the AI reviewer left out", () => {
   const b = (name, state) => ({ name, state, url: `u/${name}` });
-  assert.equal(commitState([b("front-avia » x #3", "SUCCESSFUL"), b("front-avia-container » x", "FAILED")]).state, "FAILED");
-  assert.equal(commitState([b("a", "SUCCESSFUL"), b("b", "INPROGRESS")]).state, "INPROGRESS");
-  assert.deepEqual(commitState([b("a", "SUCCESSFUL"), b("AI Code Review v4", "FAILED")]), { state: "SUCCESSFUL", name: "a", url: "u/a" });
-  assert.equal(commitState([b("AI Code Review v4", "SUCCESSFUL")]), null);
+  expect(commitState([b("front-avia » x #3", "SUCCESSFUL"), b("front-avia-container » x", "FAILED")]).state).toBe("FAILED");
+  expect(commitState([b("a", "SUCCESSFUL"), b("b", "INPROGRESS")]).state).toBe("INPROGRESS");
+  expect(commitState([b("a", "SUCCESSFUL"), b("AI Code Review v4", "FAILED")])).toEqual({ state: "SUCCESSFUL", name: "a", url: "u/a" });
+  expect(commitState([b("AI Code Review v4", "SUCCESSFUL")])).toBe(null);
 });
 
 test("a toast for each commit's result once, none at the first look", () => {
   const s = (sha, state) => ({ sha, state });
   let r = buildNews({}, { 842: s("a", "SUCCESSFUL"), 911: s("b", "INPROGRESS") }, true);
-  assert.deepEqual(r.news, []);
+  expect(r.news).toEqual([]);
   r = buildNews(r.told, { 842: s("a", "SUCCESSFUL"), 911: s("b", "FAILED") }, false);
-  assert.deepEqual(
-    r.news.map((n) => [n.pr, n.state]),
-    [["911", "FAILED"]],
-  );
+  expect(r.news.map((n) => [n.pr, n.state])).toEqual([["911", "FAILED"]]);
   r = buildNews(r.told, { 842: s("c", "INPROGRESS"), 911: s("b", "FAILED") }, false);
-  assert.deepEqual(r.news, []);
+  expect(r.news).toEqual([]);
   r = buildNews(r.told, { 842: s("c", "SUCCESSFUL"), 911: s("b", "FAILED"), 277: s("d", "SUCCESSFUL") }, false);
-  assert.deepEqual(r.news.map((n) => [n.pr, n.state]).sort(), [
+  expect(r.news.map((n) => [n.pr, n.state]).sort()).toEqual([
     ["277", "SUCCESSFUL"],
     ["842", "SUCCESSFUL"],
   ]);

@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/rb-`);
@@ -19,14 +18,14 @@ const say = (data, started) => {
   return [s.label, s.busy];
 };
 test("states of the bot", () => {
-  assert.deepEqual(say({ runs: [], pr: { verdict: null } }), ["Not run", false]);
-  assert.deepEqual(say({ runs: [] }, now - M), ["Starting", true]);
-  assert.deepEqual(say({ runs: [run(90)] }, now - M), ["Starting", true]);
-  assert.deepEqual(say({ runs: [run(1, { building: true })] }, now - M), ["Running", true]);
-  assert.deepEqual(say({ runs: [run(5)], pr: { verdict: "APPROVED", verdict_date: now - 90 * M } }), ["Waiting for the verdict", true]);
-  assert.deepEqual(say({ runs: [run(9)], pr: { verdict: "APPROVED", verdict_date: now - M } }), ["Approved", false]);
-  assert.deepEqual(say({ runs: [], pr: { verdict: "REVIEWED", verdict_date: 1, inline_warnings_after_summary: 2 } }), ["2 comments", false]);
-  assert.deepEqual(say({ runs: [run(9, { result: "FAILURE" })], pr: {} }), ["Failed", false]);
-  assert.deepEqual(say({ runs: [run(300)], pr: {} }), ["No verdict", false]);
-  assert.deepEqual(say({ runs: [] }, now - 11 * M), ["Not run", false]);
+  expect(say({ runs: [], pr: { verdict: null } })).toEqual(["Not run", false]);
+  expect(say({ runs: [] }, now - M)).toEqual(["Starting", true]);
+  expect(say({ runs: [run(90)] }, now - M)).toEqual(["Starting", true]);
+  expect(say({ runs: [run(1, { building: true })] }, now - M)).toEqual(["Running", true]);
+  expect(say({ runs: [run(5)], pr: { verdict: "APPROVED", verdict_date: now - 90 * M } })).toEqual(["Waiting for the verdict", true]);
+  expect(say({ runs: [run(9)], pr: { verdict: "APPROVED", verdict_date: now - M } })).toEqual(["Approved", false]);
+  expect(say({ runs: [], pr: { verdict: "REVIEWED", verdict_date: 1, inline_warnings_after_summary: 2 } })).toEqual(["2 comments", false]);
+  expect(say({ runs: [run(9, { result: "FAILURE" })], pr: {} })).toEqual(["Failed", false]);
+  expect(say({ runs: [run(300)], pr: {} })).toEqual(["No verdict", false]);
+  expect(say({ runs: [] }, now - 11 * M)).toEqual(["Not run", false]);
 });

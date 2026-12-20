@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { mkdtempSync, writeFileSync as w, readFileSync as rd, existsSync, chmodSync, statSync, symlinkSync, unlinkSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -40,23 +39,20 @@ test("stages, unstages and reverts a single hunk", async () => {
   );
   let s = await g.loadStatus(r),
     d = await g.wipDiff(r, s.files[0]);
-  assert.equal(d.hunks.length, 2);
+  expect(d.hunks.length).toBe(2);
   await g.stageHunk(r, d.hunks[1]);
-  assert.match(r.g("diff", "--cached"), /X35/);
-  assert.doesNotMatch(r.g("diff", "--cached"), /X2\b/);
+  expect(r.g("diff", "--cached")).toMatch(/X35/);
+  expect(r.g("diff", "--cached")).not.toMatch(/X2\b/);
   s = await g.loadStatus(r);
-  assert.equal(s.files[0].check, 2);
+  expect(s.files[0].check).toBe(2);
   d = await g.wipDiff(r, s.files[0]);
-  assert.deepEqual(
-    d.hunks.map((h) => h.section),
-    ["staged", "unstaged"],
-  );
+  expect(d.hunks.map((h) => h.section)).toEqual(["staged", "unstaged"]);
   await g.unstageHunk(r, d.hunks[0]);
-  assert.equal(r.g("diff", "--cached"), "");
+  expect(r.g("diff", "--cached")).toBe("");
   d = await g.wipDiff(r, (await g.loadStatus(r)).files[0]);
   await g.revertHunk(r, d.hunks[0]);
-  assert.match(r.r("a.txt"), /^l2$/m);
-  assert.match(r.r("a.txt"), /^X35$/m);
+  expect(r.r("a.txt")).toMatch(/^l2$/m);
+  expect(r.r("a.txt")).toMatch(/^X35$/m);
 });
 test("hunk at a missing final newline and CRLF", async () => {
   const r = make();
@@ -66,7 +62,7 @@ test("hunk at a missing final newline and CRLF", async () => {
   r.w("n", "a\r\nb\r\nd");
   const f = (await g.loadStatus(r)).files[0];
   await g.stageHunk(r, (await g.wipDiff(r, f)).hunks[0]);
-  assert.equal(r.g("show", ":n"), "a\r\nb\r\nd");
+  expect(r.g("show", ":n")).toBe("a\r\nb\r\nd");
 });
 test("odd names, new, deleted and binary files", async () => {
   const r = make();
@@ -76,76 +72,72 @@ test("odd names, new, deleted and binary files", async () => {
   r.w("a.txt", "");
   r.w(" lead\nline", "z");
   let s = await g.loadStatus(r);
-  assert.equal(s.files.length, 5);
+  expect(s.files.length).toBe(5);
   for (const f of s.files) await g.wipDiff(r, f);
-  assert.equal(
+  expect(
     (
       await g.wipDiff(
         r,
         s.files.find((f) => f.path === "b.bin"),
       )
     ).binary,
-    true,
-  );
+  ).toBe(true);
   await g.stage(
     r,
     s.files.map((f) => f.path),
   );
   s = await g.loadStatus(r);
-  assert.ok(s.files.every((f) => f.check === 1));
+  expect(s.files.every((f) => f.check === 1)).toBeTruthy();
   await g.unstage(
     r,
     s.files.map((f) => f.path),
     true,
   );
-  assert.ok((await g.loadStatus(r)).files.every((f) => f.check === 0));
+  expect((await g.loadStatus(r)).files.every((f) => f.check === 0)).toBeTruthy();
   await g.stage(r, ["-x [1].txt"]);
   s = await g.loadStatus(r);
   await g.revertFiles(r, s.files, s);
-  assert.equal(r.st(), "");
+  expect(r.st()).toBe("");
 });
 test("repository without commits", async () => {
   const r = make(false);
   r.w("a", "1\n");
   r.w("b", "2\n");
   let s = await g.loadStatus(r);
-  assert.equal(s.oid, null);
+  expect(s.oid).toBe(null);
   await g.stage(r, ["a", "b"]);
   await g.unstage(r, ["b"], false);
   s = await g.loadStatus(r);
-  assert.equal(s.files.find((f) => f.path === "a").check, 1);
-  assert.equal(s.files.find((f) => f.path === "b").untracked, true);
-  assert.deepEqual(await g.loadLog(r), []);
+  expect(s.files.find((f) => f.path === "a").check).toBe(1);
+  expect(s.files.find((f) => f.path === "b").untracked).toBe(true);
+  expect(await g.loadLog(r)).toEqual([]);
   await g.wipDiff(r, s.files[0]);
   await g.revertFiles(r, s.files, s);
-  assert.ok(!existsSync(`${r.root}/a`));
+  expect(!existsSync(`${r.root}/a`)).toBeTruthy();
 });
 test("deleted from the index, still on disk", async () => {
   const r = make();
   r.g("rm", "-q", "--cached", "a.txt");
   const s = await g.loadStatus(r);
-  assert.equal(s.files.length, 1);
+  expect(s.files.length).toBe(1);
   await g.wipDiff(r, s.files[0]);
   await g.revertFiles(r, s.files, s);
-  assert.equal(r.st(), "");
+  expect(r.st()).toBe("");
 });
 test("log, commit, rename, root", async () => {
   const r = make();
   r.g("mv", "a.txt", "c.txt");
   r.g("commit", "-qm", "move [x] file\n\nbody");
   const l = await g.loadLog(r);
-  assert.deepEqual(
-    l.map((c) => c.subject),
-    ["move [x] file", "one"],
-  );
-  assert.deepEqual(l[0].refs, ["HEAD -> main"]);
+  expect(l.map((c) => c.subject)).toEqual(["move [x] file", "one"]);
+  expect(l[0].refs).toEqual(["HEAD -> main"]);
   const c = await g.loadCommit(r, l[0].sha);
-  assert.equal(c.message, "move [x] file\n\nbody");
+  expect(c.message).toBe("move [x] file\n\nbody");
   const f = await g.changedFiles(r, c.from, c.sha);
-  assert.equal(f[0].type, "RENAME");
-  assert.equal((await g.rangeDiff(r, c.from, c.sha, f[0])).hunks.length, 0);
+  expect(f[0].type).toBe("RENAME");
+  expect((await g.rangeDiff(r, c.from, c.sha, f[0])).hunks.length).toBe(0);
   const root = await g.loadCommit(r, l[1].sha);
-  assert.equal((await g.changedFiles(r, root.from, root.sha))[0].type, "ADD");
+  expect((await g.changedFiles(r, root.from, root.sha))[0].type).toBe("ADD");
   for (const [q, n] of [
     ["[x]", 1],
     ["@тест", 2],
@@ -154,7 +146,7 @@ test("log, commit, rename, root", async () => {
     [l[1].sha.slice(0, 8), 1],
     ["deadbeef0", 0],
   ])
-    assert.equal((await g.loadLog(r, { query: q })).length, n, q);
+    expect((await g.loadLog(r, { query: q })).length, q).toBe(n);
 });
 test("rebase conflict: sides by branch, resolve keeps mode, refuses a changed file", async () => {
   const r = make();
@@ -169,24 +161,24 @@ test("rebase conflict: sides by branch, resolve keeps mode, refuses a changed fi
   r.w("s.sh", "a\nM\nc\n");
   r.g("commit", "-qam", "m");
   r.g("switch", "-q", "feature");
-  assert.ok(!r.try("rebase", "main"));
+  expect(!r.try("rebase", "main")).toBeTruthy();
   const s = await g.loadStatus(r),
     op = await g.loadOperation(r, s.branch);
-  assert.equal(op.title, "Rebase feature onto main");
-  assert.equal(op.ours.name, "main");
-  assert.equal(op.theirs.name, "feature");
-  assert.equal(s.files[0].conflict, "UU");
+  expect(op.title).toBe("Rebase feature onto main");
+  expect(op.ours.name).toBe("main");
+  expect(op.theirs.name).toBe("feature");
+  expect(s.files[0].conflict).toBe("UU");
   const c = await g.readConflict(r, "s.sh"),
     p = g.splitConflicts(c.text).find((x) => x.conflict);
-  assert.equal(p.ours, "M\n");
-  assert.equal(p.theirs, "F\n");
-  assert.equal(g.baseFor(await g.conflictBases(r, "s.sh"), p), "b\n");
+  expect(p.ours).toBe("M\n");
+  expect(p.theirs).toBe("F\n");
+  expect(g.baseFor(await g.conflictBases(r, "s.sh"), p)).toBe("b\n");
   const done = c.text.slice(0, p.start) + p.theirs + c.text.slice(p.end);
-  assert.equal(await g.resolveText(r, "s.sh", done, "0".repeat(40)), false);
-  assert.ok(await g.resolveText(r, "s.sh", done, c.id));
-  assert.equal(r.r("s.sh"), "a\nF\nc\n");
-  assert.ok(statSync(`${r.root}/s.sh`).mode & 0o100);
-  assert.equal((await g.loadStatus(r)).files[0].check, 1);
+  expect(await g.resolveText(r, "s.sh", done, "0".repeat(40))).toBe(false);
+  expect(await g.resolveText(r, "s.sh", done, c.id)).toBeTruthy();
+  expect(r.r("s.sh")).toBe("a\nF\nc\n");
+  expect(statSync(`${r.root}/s.sh`).mode & 0o100).toBeTruthy();
+  expect((await g.loadStatus(r)).files[0].check).toBe(1);
 });
 test("modify/delete: either side", async () => {
   for (const side of [2, 3]) {
@@ -197,12 +189,12 @@ test("modify/delete: either side", async () => {
     r.g("switch", "-q", "main");
     r.w("a.txt", "new\n");
     r.g("commit", "-qam", "m");
-    assert.ok(!r.try("merge", "x"));
+    expect(!r.try("merge", "x")).toBeTruthy();
     const s = await g.loadStatus(r);
-    assert.equal((await g.loadOperation(r, s.branch)).title, "Merge x into main");
+    expect((await g.loadOperation(r, s.branch)).title).toBe("Merge x into main");
     await g.resolveSide(r, s.files[0], side);
-    assert.equal(existsSync(`${r.root}/a.txt`), side === 2);
-    assert.ok(!(await g.loadStatus(r)).files.some((f) => f.conflict));
+    expect(existsSync(`${r.root}/a.txt`)).toBe(side === 2);
+    expect(!(await g.loadStatus(r)).files.some((f) => f.conflict)).toBeTruthy();
   }
 });
 test("branches, unpushed, push arguments", async () => {
@@ -210,22 +202,22 @@ test("branches, unpushed, push arguments", async () => {
     up = mkdtempSync(`${tmpdir()}/gp-up-`);
   execFileSync("git", ["init", "-q", "--bare", up]);
   let s = await g.loadStatus(r);
-  await assert.rejects(g.pushPlan(r, s));
+  await expect(g.pushPlan(r, s)).rejects.toThrow();
   r.g("remote", "add", "origin", up);
-  assert.equal((await g.unpushed(r)).size, 1);
+  expect((await g.unpushed(r)).size).toBe(1);
   r.g(...(await g.pushPlan(r, s)).args(false));
-  assert.equal((await g.unpushed(r)).size, 0);
+  expect((await g.unpushed(r)).size).toBe(0);
   s = await g.loadStatus(r);
-  assert.equal(s.upstream, "origin/main");
-  assert.deepEqual((await g.pushPlan(r, s)).args(false), ["push", "origin", "refs/heads/main:refs/heads/main"]);
+  expect(s.upstream).toBe("origin/main");
+  expect((await g.pushPlan(r, s)).args(false)).toEqual(["push", "origin", "refs/heads/main:refs/heads/main"]);
   const wt = `${up}-wt`;
   r.g("worktree", "add", "-q", "-b", "other", wt);
   const b = await g.loadBranches(r);
-  assert.ok(b.find((x) => x.name === "other").worktree.endsWith("-wt"));
-  assert.ok(b.find((x) => x.name === "main").current);
-  assert.ok(b.some((x) => !x.local && x.name === "origin/main"));
-  assert.equal(await g.validBranch(r, "a..b"), false);
-  assert.equal(await g.validBranch(r, "ok/1"), true);
+  expect(b.find((x) => x.name === "other").worktree.endsWith("-wt")).toBeTruthy();
+  expect(b.find((x) => x.name === "main").current).toBeTruthy();
+  expect(b.some((x) => !x.local && x.name === "origin/main")).toBeTruthy();
+  expect(await g.validBranch(r, "a..b")).toBe(false);
+  expect(await g.validBranch(r, "ok/1")).toBe(true);
 });
 test("web addresses", () => {
   for (const [u, e] of [
@@ -236,13 +228,13 @@ test("web addresses", () => {
     ["/local/path", null],
     ["git@unknown.host:o/r", null],
   ])
-    assert.equal(g.webUrl(u, "S"), e);
+    expect(g.webUrl(u, "S")).toBe(e);
 });
 test("base of a block git cut differently", () => {
   const parts = g.splitConflicts("a\n<<<<<<< 1\nA\n||||||| b\nO\n=======\nB\n>>>>>>> 2\nmid\n<<<<<<< 1\nC\n||||||| b\nP\n=======\nD\n>>>>>>> 2\nz\n");
-  assert.equal(g.baseFor(parts, { ours: "A\nmid\nC\n", theirs: "B\nmid\nD\n" }), "O\nmid\nP\n");
-  assert.equal(g.baseFor(parts, { ours: "A\n", theirs: "B\n" }), "O\n");
-  assert.equal(g.baseFor(parts, { ours: "q\n", theirs: "w\n" }), null);
+  expect(g.baseFor(parts, { ours: "A\nmid\nC\n", theirs: "B\nmid\nD\n" })).toBe("O\nmid\nP\n");
+  expect(g.baseFor(parts, { ours: "A\n", theirs: "B\n" })).toBe("O\n");
+  expect(g.baseFor(parts, { ours: "q\n", theirs: "w\n" })).toBe(null);
 });
 
 test("push goes to a branch of its own name", async () => {
@@ -257,26 +249,26 @@ test("push goes to a branch of its own name", async () => {
   r.g("add", ".");
   r.g("commit", "-qm", "z");
   let s = await g.loadStatus(r);
-  assert.equal(s.upstream, "origin/main");
-  assert.equal(s.own, false);
+  expect(s.upstream).toBe("origin/main");
+  expect(s.own).toBe(false);
   r.g(...(await g.pushPlan(r, s)).args(false));
   s = await g.loadStatus(r);
-  assert.equal(s.upstream, "origin/feat");
-  assert.ok(s.own);
-  assert.notEqual(r.g("rev-parse", "origin/main"), r.g("rev-parse", "origin/feat"));
+  expect(s.upstream).toBe("origin/feat");
+  expect(s.own).toBeTruthy();
+  expect(r.g("rev-parse", "origin/main")).not.toBe(r.g("rev-parse", "origin/feat"));
   r.g("commit", "-q", "--amend", "-m", "zz");
   let p = await g.pushPlan(r, s);
-  assert.deepEqual([p.ahead, p.behind], [1, 1]);
+  expect([p.ahead, p.behind]).toEqual([1, 1]);
   r.g(...p.args(true));
-  assert.equal((await g.pushPlan(r, s)).ahead, 0);
+  expect((await g.pushPlan(r, s)).ahead).toBe(0);
   r.g("update-ref", "-d", "refs/remotes/origin/feat");
   s = await g.loadStatus(r);
-  assert.equal(s.own, false);
+  expect(s.own).toBe(false);
   r.g("remote", "add", "fork", fork);
   r.g("config", "remote.pushDefault", "fork");
-  assert.equal((await g.pushPlan(r, s)).name, "fork/feat");
+  expect((await g.pushPlan(r, s)).name).toBe("fork/feat");
   r.g("switch", "-q", "--detach");
-  await assert.rejects(g.pushPlan(r, await g.loadStatus(r)));
+  await expect(g.pushPlan(r, await g.loadStatus(r))).rejects.toThrow();
 });
 test("a side of a file resolved meanwhile is refused", async () => {
   const r = make();
@@ -290,8 +282,8 @@ test("a side of a file resolved meanwhile is refused", async () => {
   const f = (await g.loadStatus(r)).files[0];
   r.w("a.txt", "merged\n");
   r.g("add", "a.txt");
-  await assert.rejects(g.resolveSide(r, f, 3), /already resolved/);
-  assert.equal(r.r("a.txt"), "merged\n");
+  await expect(g.resolveSide(r, f, 3)).rejects.toThrow(/already resolved/);
+  expect(r.r("a.txt")).toBe("merged\n");
 });
 test("submodule and link conflicts", async () => {
   const r = make(),
@@ -319,27 +311,27 @@ test("submodule and link conflicts", async () => {
   at(A, "xx");
   r.g("switch", "-q", "main");
   at(B, "mm");
-  assert.ok(!r.try("merge", "x"));
+  expect(!r.try("merge", "x")).toBeTruthy();
   const s = await g.loadStatus(r);
   const f = (p) => s.files.find((y) => y.path === p);
-  assert.ok((await g.readConflict(r, "sub")).whole);
-  assert.ok((await g.readConflict(r, "ln")).whole);
+  expect((await g.readConflict(r, "sub")).whole).toBeTruthy();
+  expect((await g.readConflict(r, "ln")).whole).toBeTruthy();
   await g.resolveSide(r, f("sub"), 3);
-  assert.match(r.g("ls-files", "-s", "sub"), new RegExp(A));
+  expect(r.g("ls-files", "-s", "sub")).toMatch(new RegExp(A));
   await g.resolveSide(r, f("ln"), 3);
-  assert.equal(readlinkSync(`${r.root}/ln`), "xx");
+  expect(readlinkSync(`${r.root}/ln`)).toBe("xx");
 });
 test("revert: intent-to-add is new, and a moved HEAD stops it", async () => {
   const r = make();
   r.w("n", "1\n");
   r.g("add", "-N", "n");
   let s = await g.loadStatus(r);
-  assert.ok(g.isNew(s.files[0]));
-  assert.equal(s.files[0].type, "ADD");
+  expect(g.isNew(s.files[0])).toBeTruthy();
+  expect(s.files[0].type).toBe("ADD");
   r.g("add", "n");
   r.g("commit", "-qm", "n");
-  await assert.rejects(g.revertFiles(r, s.files, s), /changed meanwhile/);
-  assert.equal(r.r("n"), "1\n");
+  await expect(g.revertFiles(r, s.files, s)).rejects.toThrow(/changed meanwhile/);
+  expect(r.r("n")).toBe("1\n");
 });
 test("unstage an edited file before the first commit", async () => {
   const r = make(false);
@@ -347,8 +339,8 @@ test("unstage an edited file before the first commit", async () => {
   r.g("add", "a");
   r.w("a", "2\n");
   await g.unstage(r, ["a"], false);
-  assert.equal(r.r("a"), "2\n");
-  assert.ok((await g.loadStatus(r)).files[0].untracked);
+  expect(r.r("a")).toBe("2\n");
+  expect((await g.loadStatus(r)).files[0].untracked).toBeTruthy();
 });
 test("large resolution, odd marker size, names of branches at one commit", async () => {
   const r = make();
@@ -368,17 +360,17 @@ test("large resolution, odd marker size, names of branches at one commit", async
   r.g("commit", "-qam", "m");
   r.g("branch", "aaa");
   r.g("switch", "-q", "x");
-  assert.ok(!r.try("rebase", "main"));
+  expect(!r.try("rebase", "main")).toBeTruthy();
   const op = await g.loadOperation(r, null);
-  assert.equal(op.ours.name, "main");
+  expect(op.ours.name).toBe("main");
   const b = await g.readConflict(r, "b");
-  assert.equal(b.size, 9);
-  assert.ok(g.hasMarkers(b.text, 9));
-  assert.equal(g.splitConflicts(b.text, 9)[0].theirs, "x\n");
+  expect(b.size).toBe(9);
+  expect(g.hasMarkers(b.text, 9)).toBeTruthy();
+  expect(g.splitConflicts(b.text, 9)[0].theirs).toBe("x\n");
   const c = await g.readConflict(r, "a.txt");
-  assert.ok(await g.resolveText(r, "a.txt", big + "both\n", c.id));
-  assert.ok(r.r("a.txt") === big + "both\n");
+  expect(await g.resolveText(r, "a.txt", big + "both\n", c.id)).toBeTruthy();
+  expect(r.r("a.txt") === big + "both\n").toBeTruthy();
 });
 test("search with a quoted path", () => {
-  assert.deepEqual(g.parseSearch('fix path:"a b/c d" @me').paths, ["a b/c d"]);
+  expect(g.parseSearch('fix path:"a b/c d" @me').paths).toEqual(["a b/c d"]);
 });

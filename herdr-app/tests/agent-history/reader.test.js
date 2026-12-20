@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/rd-`);
@@ -11,31 +10,25 @@ test("blocks keep source offsets and cut what Plannotator annotates", () => {
   const md =
     "# Plan\n\nintro line\nsecond\n\n```\n# not a heading\n```\n\n- one\n  - nested\n- two\n\n1. first\n\n   more of first\n2. second\n\n| a | b |\n|---|---|\n\n> quote\n\n![shot](img/a.png)\n\n---\n";
   const bs = blocks(md);
-  for (const b of bs) assert.equal(md.slice(b.start, b.end), b.text);
-  assert.deepEqual(
-    bs.map((b) => b.kind),
-    ["heading", "paragraph", "code", "item", "item", "item", "item", "table", "quote", "image", "rule"],
-  );
-  assert.equal(bs[3].text, "- one\n  - nested");
-  assert.equal(bs[5].text, "1. first\n\n   more of first");
-  assert.deepEqual(bs[9].image, { alt: "shot", src: "img/a.png" });
-  assert.equal(bs[0].heading, "Plan");
+  for (const b of bs) expect(md.slice(b.start, b.end)).toBe(b.text);
+  expect(bs.map((b) => b.kind)).toEqual(["heading", "paragraph", "code", "item", "item", "item", "item", "table", "quote", "image", "rule"]);
+  expect(bs[3].text).toBe("- one\n  - nested");
+  expect(bs[5].text).toBe("1. first\n\n   more of first");
+  expect(bs[9].image).toEqual({ alt: "shot", src: "img/a.png" });
+  expect(bs[0].heading).toBe("Plan");
 });
 
 test("a longer fence holds shorter ones", () => {
   const md = "````md\n```\ninner\n```\n````\n\nafter";
-  assert.deepEqual(
-    blocks(md).map((b) => b.kind),
-    ["code", "paragraph"],
-  );
+  expect(blocks(md).map((b) => b.kind)).toEqual(["code", "paragraph"]);
 });
 
 test("blockLabel names a block for Pinpoint", () => {
-  assert.equal(blockLabel(blocks("- Хук `PermissionRequest` срабатывает на всё")[0], 20), "list item: “Хук PermissionReque…”");
+  expect(blockLabel(blocks("- Хук `PermissionRequest` срабатывает на всё")[0], 20)).toBe("list item: “Хук PermissionReque…”");
 });
 
 test("lineDiff marks added and removed lines", () => {
-  assert.deepEqual(lineDiff("a\nb\nc", "a\nx\nc"), [
+  expect(lineDiff("a\nb\nc", "a\nx\nc")).toEqual([
     { kind: "same", text: "a" },
     { kind: "del", text: "b" },
     { kind: "add", text: "x" },

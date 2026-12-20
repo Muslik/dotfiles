@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/sk-`);
@@ -42,10 +41,10 @@ test("open in one tab, closed in the others, back with its width", () => {
   w.px = 900;
   w.run();
   w.go("b");
-  assert.equal(w.now, null);
+  expect(w.now).toBe(null);
   w.go("a");
-  assert.equal(w.now, "git");
-  assert.equal(w.px, 900);
+  expect(w.now).toBe("git");
+  expect(w.px).toBe(900);
 });
 test("closed by the person stays closed", () => {
   const w = world();
@@ -56,7 +55,7 @@ test("closed by the person stays closed", () => {
   w.run();
   w.go("b");
   w.go("a");
-  assert.equal(w.now, null);
+  expect(w.now).toBe(null);
 });
 test("each tab its own panel", () => {
   const w = world();
@@ -66,9 +65,9 @@ test("each tab its own panel", () => {
   w.px = 700;
   w.run();
   w.go("a");
-  assert.deepEqual([w.now, w.px], ["git", 460]);
+  expect([w.now, w.px]).toEqual(["git", 460]);
   w.go("b");
-  assert.deepEqual([w.now, w.px], ["changes", 700]);
+  expect([w.now, w.px]).toEqual(["changes", 700]);
 });
 test("switched and opened at once (a worktree's Git button): the opening wins, the tab left keeps its own", () => {
   const w = world();
@@ -79,69 +78,69 @@ test("switched and opened at once (a worktree's Git button): the opening wins, t
   w.step();
   w.now = "git";
   w.run();
-  assert.equal(w.now, "git");
+  expect(w.now).toBe("git");
   w.go("a");
-  assert.equal(w.now, "files");
+  expect(w.now).toBe("files");
   w.go("b");
-  assert.equal(w.now, "git");
+  expect(w.now).toBe("git");
 });
 test("a folder without a repository: Git steps aside, and comes back with it", () => {
   const w = world();
   w.open("git");
   w.enabled = BARE;
   w.run();
-  assert.equal(w.now, null);
+  expect(w.now).toBe(null);
   w.enabled = ALL;
   w.run();
-  assert.equal(w.now, "git");
+  expect(w.now).toBe("git");
   w.enabled = BARE;
   w.run();
   w.open("files");
   w.enabled = ALL;
   w.run();
-  assert.equal(w.now, "files");
+  expect(w.now).toBe("files");
 });
 test("what is known of the folder comes late: the tab's panel still comes back", () => {
   const w = world();
   w.open("git");
   w.go("b", BARE);
   w.go("a", BARE);
-  assert.equal(w.now, null);
+  expect(w.now).toBe(null);
   w.enabled = ALL;
   w.run();
-  assert.equal(w.now, "git");
+  expect(w.now).toBe("git");
 });
 test("opened where it has no use yet (a repository just made): stays", () => {
   const w = world();
   w.go("b", BARE);
   w.open("git");
   w.run();
-  assert.equal(w.now, "git");
+  expect(w.now).toBe("git");
   w.enabled = ALL;
   w.run();
-  assert.equal(w.now, "git");
+  expect(w.now).toBe("git");
 });
 test("a slow layout isn't taken for the person's choice", () => {
   const w = world();
   w.open("git");
   w.tab = "b";
-  assert.deepEqual(w.k.step(w), { hide: true });
+  expect(w.k.step(w)).toEqual({ hide: true });
   w.time += 50;
-  assert.equal(w.k.step(w), null);
+  expect(w.k.step(w)).toBe(null);
   w.now = null;
   w.time += 50;
   w.run();
   w.tab = "a";
   w.run();
   w.go("b");
-  assert.equal(w.now, null);
+  expect(w.now).toBe(null);
 });
 test("after a restart the tab in view keeps what the layout shows; closed tabs are forgotten", () => {
   const w = world({ b: { id: "pr", px: 500 }, gone: { id: "git", px: 1 } });
   w.open("git");
   w.go("b");
-  assert.equal(w.now, "pr");
-  assert.deepEqual(Object.keys(w.k.sides).sort(), ["a", "b"]);
+  expect(w.now).toBe("pr");
+  expect(Object.keys(w.k.sides).sort()).toEqual(["a", "b"]);
 });
 test("global panels (Agents) are neither remembered nor opened per tab", () => {
   const w = world({ b: { id: "agents", px: 340 } });
@@ -151,8 +150,8 @@ test("global panels (Agents) are neither remembered nor opened per tab", () => {
   w.asked = { id: "agents", tab: "a", at: ++w.time };
   w.run();
   w.go("b");
-  assert.equal(w.now, null);
+  expect(w.now).toBe(null);
   w.go("a");
-  assert.equal(w.now, "git");
-  assert.ok(Object.values(w.k.sides).every((s) => s.id !== "agents"));
+  expect(w.now).toBe("git");
+  expect(Object.values(w.k.sides).every((s) => s.id !== "agents")).toBeTruthy();
 });

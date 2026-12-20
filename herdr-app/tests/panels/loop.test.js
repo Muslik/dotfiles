@@ -1,5 +1,4 @@
-import { test } from "vitest";
-import assert from "node:assert/strict";
+import { test, expect } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const dir = mkdtempSync(`${tmpdir()}/lp-`);
@@ -18,8 +17,8 @@ test("threads the key is in, not digests and Jira notices", () => {
       p4: post("p4", 4, "hook", "Удалили блокер", { props: { from_webhook: "true" } }),
     },
   };
-  assert.deepEqual(rootsOf(search), ["p1"]);
-  assert.deepEqual(rootsOf(null), []);
+  expect(rootsOf(search)).toEqual(["p1"]);
+  expect(rootsOf(null)).toEqual([]);
 });
 
 test("a thread: its start, its last reply, what is new since read", () => {
@@ -32,21 +31,18 @@ test("a thread: its start, its last reply, what is new since read", () => {
     },
   };
   const v = threadView(thread, { root: "r", seen: 15, me: "me" });
-  assert.deepEqual([v.title, v.last.text, v.replies, v.unread, v.fresh.map((p) => p.id), v.at], ["Вопрос", "ещё вопрос", 2, 1, ["b"], 30]);
-  assert.equal(threadView(thread, { root: "r", seen: null, me: "me" }).unread, 0);
-  assert.equal(threadView(thread, { root: "r", seen: 30, me: "me" }).unread, 0);
+  expect([v.title, v.last.text, v.replies, v.unread, v.fresh.map((p) => p.id), v.at]).toEqual(["Вопрос", "ещё вопрос", 2, 1, ["b"], 30]);
+  expect(threadView(thread, { root: "r", seen: null, me: "me" }).unread).toBe(0);
+  expect(threadView(thread, { root: "r", seen: 30, me: "me" }).unread).toBe(0);
 });
 
 test("each new reply toasted once, nothing at the first look", () => {
   const v = (fresh) => ({ root: "r", fresh: fresh.map((id) => ({ id })) });
   let r = loopNews(new Set(), [v(["a"])], true);
-  assert.deepEqual(r.news, []);
+  expect(r.news).toEqual([]);
   r = loopNews(r.told, [v(["a", "b"])], false);
-  assert.deepEqual(
-    r.news.map((p) => p.id),
-    ["b"],
-  );
-  assert.deepEqual(loopNews(r.told, [v(["a", "b"])], false).news, []);
+  expect(r.news.map((p) => p.id)).toEqual(["b"]);
+  expect(loopNews(r.told, [v(["a", "b"])], false).news).toEqual([]);
 });
 
 test("the agent gets the new replies to read, not to answer", () => {
@@ -57,9 +53,8 @@ test("the agent gets the new replies to read, not to answer", () => {
     posts: [{ user: "u2", text: "Можно без скелетона?" }],
     name: (u) => ({ u2: "Иван" })[u],
   });
-  assert.equal(
-    text,
+  expect(text).toBe(
     "Новые ответы в треде Loop по AVIA-1 (~avia-front): https://l/pl/r\n\n**Иван**:\nМожно без скелетона?\n\nПрочитай и скажи, что из этого нужно сделать в коде. В тред не пиши, пока не попрошу.",
   );
-  assert.equal(preview("  \n> **цитата** тут"), "цитата тут");
+  expect(preview("  \n> **цитата** тут")).toBe("цитата тут");
 });
