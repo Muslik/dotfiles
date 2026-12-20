@@ -1512,11 +1512,17 @@ export class GitPanel extends DiffReview {
     cx.spawn((cx) => this.follow(job, cx));
   }
 
-  branchMenu() {
-    togglePopover(`branches-${this.id}`, ({ close, state }) => state.render(colors(), close), {
+  /** The branch popover's key: its control is marked with anchor(el, branchKey()). */
+  branchKey() {
+    return `branches-${this.id}`;
+  }
+
+  /** @param {import("../ui/popover.js").Placement} [placement] */
+  branchMenu(placement = "below-start") {
+    togglePopover(this.branchKey(), ({ close, state }) => state.render(colors(), close), {
       width: 420,
       height: HEIGHT,
-      placement: "below-start",
+      placement,
       setup: (cx) => new BranchPopup(cx, this),
     });
   }
@@ -1681,7 +1687,7 @@ export class GitPanel extends DiffReview {
                 ),
             )
             .child(icon("chevron-down", { size: ICON.sm, color: t.dim })),
-          `branches-${this.id}`,
+          this.branchKey(),
         ),
       )
       .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) =>

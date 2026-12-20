@@ -5,6 +5,7 @@ import { barAction, syncCounts } from "./lib/clients/git.js";
 import { ago, plural } from "./lib/git-ui/widgets.js";
 import { button, iconButton } from "./lib/ui/controls.js";
 import { icon } from "./lib/ui/icons.js";
+import { anchor } from "./lib/ui/popover.js";
 import { HEIGHT, ICON, RADIUS, TEXT, tint } from "./lib/ui/tokens.js";
 
 // What goes to git in the Changes pane: History › under the tree, and the git bar across the bottom (branch, ↑↓, one
@@ -88,28 +89,28 @@ export function gitBar(review, g, t) {
     .border_color(t.border)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .child(
-      h_flex()
-        .id("wr-branch")
-        .h(HEIGHT.md)
-        .px(7)
-        .gap(6)
-        .min_w(0)
-        .items_center()
-        .rounded(RADIUS.control)
-        .text_size(TEXT.body)
-        .cursor_pointer()
-        .hover((x) => x.bg(t.hover))
-        .tooltip("Branches: switch, create, merge / rebase, fetch")
-        .on_mouse_down("left", (e, cx) => {
-          cx.stop_propagation();
-          g.branchAt = e;
-        })
-        .on_click(() => {
-          if (s) g.branchMenu(g.branchAt);
-        })
-        .child(icon("git-branch", { color: t.muted }))
-        .child(div().min_w(0).truncate().child(name))
-        .child(icon("chevron-down", { size: ICON.sm, color: t.dim })),
+      anchor(
+        h_flex()
+          .id("wr-branch")
+          .h(HEIGHT.md)
+          .px(7)
+          .gap(6)
+          .min_w(0)
+          .items_center()
+          .rounded(RADIUS.control)
+          .text_size(TEXT.body)
+          .cursor_pointer()
+          .hover((x) => x.bg(t.hover))
+          .tooltip("Branches: switch, create, merge / rebase, fetch")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click(() => {
+            if (s) g.branchMenu("above-start");
+          })
+          .child(icon("git-branch", { color: t.muted }))
+          .child(div().min_w(0).truncate().child(name))
+          .child(icon("chevron-down", { size: ICON.sm, color: t.dim })),
+        g.branchKey(),
+      ),
     )
     .when(ahead > 0 && !g.view, (el) => el.child(count("up", ahead, t.ansi3, s?.upstream ? `${plural(ahead, "commit")} to push` : "Commits on no remote")))
     .when(behind > 0 && !g.view, (el) => el.child(count("down", behind, t.ansi6, `${plural(behind, "commit")} to pull from ${s.upstream}`)))

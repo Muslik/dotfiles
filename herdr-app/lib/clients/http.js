@@ -45,7 +45,7 @@ export class ServiceError extends Error {
  *   headers?: Record<string, string>,
  *   timeout?: number,
  *   text?: boolean,
- * }} RequestOptions `body` is sent as JSON; `timeout` in ms (none by default); `text` returns the answer as text
+ * }} RequestOptions `body` is sent as JSON; `timeout` in ms (DEFAULT_TIMEOUT by default, 0 for none); `text` returns the answer as text
  */
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -82,15 +82,23 @@ function detailOf(text) {
   return all.join("; ") || null;
 }
 
+/** How long request() waits for an answer unless told otherwise, in ms. */
+export const DEFAULT_TIMEOUT = 15000;
+
 /**
- * Waits `ms`, then fails with a ServiceError: the mod runtime has no timer outside a view's cx.
+ * Fails with a ServiceError after `ms`, unless `answered()` turns true first: the mod runtime has no timer outside a
+ * view's cx, so it sleeps in steps of at most a second and stops soon after the answer.
  * @param {string} url
  * @param {number} ms
- * @returns {Promise<never>}
+ * @param {() => boolean} answered
+ * @returns {Promise<never | void>}
  */
-async function deadline(url, ms) {
-  await exec("sleep", [String(ms / 1000)], { timeout: ms + 5000 });
-  throw new ServiceError(0, url);
+async function deadline(url, ms, answered) {
+  for (let left = ms; left > 0 && !answered(); left -= 1000) {
+    const step = Math.min(1000, left);
+    await exec("sleep", [String(step / 1000)], { timeout: step + 5000 });
+  }
+  if (!answered()) throw new ServiceError(0, url);
 }
 
 /**
@@ -112,12 +120,12 @@ export async function call(url, { method = "GET", body, headers = {} } = {}) {
 
 /**
  * Asks a service. Resolves with the parsed JSON answer ({} when empty), or its text with `text: true`;
- * rejects with a ServiceError on a non-2xx answer or after `timeout` ms.
+ * rejects with a ServiceError on a non-2xx answer or after `timeout` ms (DEFAULT_TIMEOUT unless given; 0 waits forever).
  * @param {string} url
  * @param {RequestOptions} [options]
  * @returns {Promise<any>}
  */
-export async function request(url, { auth, method = "GET", body, headers = {}, timeout, text = false } = {}) {
+export async function request(url, { auth, method = "GET", body, headers = {}, timeout = DEFAULT_TIMEOUT, text = false } = {}) {
   /** @type {Record<string, string>} */
   const head = { Accept: text ? "*/*" : "application/json", ...headers };
   if (auth && "bearer" in auth) head.Authorization = `Bearer ${auth.bearer}`;
@@ -130,7 +138,13 @@ export async function request(url, { auth, method = "GET", body, headers = {}, t
     if (text) return answer;
     return answer ? JSON.parse(answer) : {};
   })();
-  return timeout ? Promise.race([asked, deadline(url, timeout)]) : asked;
+  if (!timeout) return asked;
+  let answered = false;
+  asked.then(
+    () => (answered = true),
+    () => (answered = true),
+  );
+  return Promise.race([asked, deadline(url, timeout, () => answered)]);
 }
 
 /** @type {Map<string, { version: unknown, value: Promise<string | null> }>} */

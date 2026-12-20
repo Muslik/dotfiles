@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { world } from "herdr";
+import { exec, world } from "herdr";
 import { readSecret } from "../../lib/config/secrets.js";
 import { ServiceError, TOKEN_VERSION, forgetToken, request, token } from "../../lib/clients/http.js";
 import { jira, readJiraToken } from "../../lib/clients/jira.js";
 
+vi.mock("herdr", async (original) => {
+  const herdr = await original();
+  return { ...herdr, exec: vi.fn(herdr.exec) };
+});
 vi.mock("../../lib/config/secrets.js", async (original) => ({ ...(await original()), readSecret: vi.fn() }));
 
 /** A fetch that answers `status` with `body`, recording what it was asked. */
@@ -13,7 +17,10 @@ function answer(status, body) {
   return fetch;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  exec.mockRestore?.();
+});
 
 describe("request", () => {
   test("sends a bearer token", async () => {
@@ -70,9 +77,22 @@ describe("request", () => {
     expect(await request("https://bb.example/x").catch((e) => e)).toMatchObject({ status: 500, detail: null });
   });
 
-  test("gives up after the timeout", async () => {
+  test("gives up after the timeout with a ServiceError", async () => {
     vi.stubGlobal("fetch", () => new Promise(() => {}));
-    expect(await request("https://bb.example/x", { timeout: 50 }).catch((e) => e)).toMatchObject({ status: 0 });
+    const error = await request("https://bb.example/x", { timeout: 50 }).catch((e) => e);
+    expect(error).toBeInstanceOf(ServiceError);
+    expect(error).toMatchObject({ status: 0, message: "No answer from bb.example in time" });
+  });
+
+  test("gives up by default, without a timeout option", async () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    exec.mockImplementation(async () => ({ code: 0, stdout: "", stderr: "" }));
+    expect(await request("https://bb.example/x").catch((e) => e)).toMatchObject({ status: 0 });
+  });
+
+  test("an answer in time wins over the timeout", async () => {
+    answer(200, '{"ok":true}');
+    expect(await request("https://bb.example/x", { timeout: 50 })).toEqual({ ok: true });
   });
 });
 

@@ -64,6 +64,7 @@ function location() {
   return { space: space?.id ?? null, on: space?.machine ?? null, branch: pane?.branch ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null };
 }
 // cwd is left out: a cd inside the same checkout needs no refetch.
+const repoKey = (loc) => `${loc.space}|${loc.on}|${loc.branch}`;
 const sameRepoView = (a, b) => Boolean(a && b) && a.space === b.space && a.on === b.on && a.branch === b.branch;
 
 function ago(ms) {
@@ -206,7 +207,7 @@ class Poller {
   check(cx) {
     if (shared(KEY.token) !== this.tokenVersion) {
       this.tokenVersion = shared(KEY.token);
-      this.refresh(cx);
+      this.refresh(cx, true);
     } else if (shared(KEY.ask) !== this.ask) {
       this.ask = shared(KEY.ask);
       this.refresh(cx);
@@ -215,15 +216,18 @@ class Poller {
     }
   }
 
-  refresh(cx) {
+  refresh(cx, restart = false) {
     const loc = location(),
-      gen = ++this.gen,
-      cacheKey = `${loc.space}|${loc.on}|${loc.branch}`;
+      cacheKey = repoKey(loc);
+    // One load per place at a time: a tick or a refresh press while it is still asking would only throw it away.
+    if (this.inflight === cacheKey && !restart) return;
+    const gen = ++this.gen;
+    this.inflight = cacheKey;
     // Show what this space had last time while it refreshes: only the header spinner says it is loading.
     const keep = this.cache.get(cacheKey) ?? null;
     this.loc = loc;
     this.lastPoll = Date.now();
-    setShared(KEY.view, { loading: true, result: keep });
+    setShared(KEY.view, { loading: true, result: keep, key: cacheKey });
     cx.spawn(async () => {
       let result;
       try {
@@ -236,9 +240,10 @@ class Poller {
         result = { kind: "error", message: String(e?.message ?? e) };
       }
       if (gen !== this.gen) return;
+      this.inflight = null;
       if (result.kind === "error" && keep?.kind === "pr") result = keep;
       this.cache.set(cacheKey, result);
-      setShared(KEY.view, { loading: false, result });
+      setShared(KEY.view, { loading: false, result, key: cacheKey });
       if (loc.space && result.kind !== "error") {
         const bb = !["not-bitbucket", "no-folder"].includes(result.kind);
         setIfChanged(
@@ -310,7 +315,7 @@ export default withKit(
         why: async (key) => (this.bot?.found.get(this.bot.path()) ? this.bot.call(["why", key]) : null),
         changed: (cx) => cx.notify(),
       });
-      this.wt = null;
+      this.checkouts = new Map(); // cwd -> { data: facts | null (not a checkout) | undefined (loading), to, at, loading }
       this.failures = new Map(); // build url -> { loading, data, error }
       this.jenkinsInput = InputState.new({ placeholder: "user:token" });
       this.jenkinsInput.set_masked(true);
@@ -427,6 +432,7 @@ export default withKit(
       this.result = view?.result ?? null;
       this.loading = view?.loading ?? true;
       this.hasToken = Boolean(this.result) && this.result.kind !== "disconnected";
+      if (!checking()) this.loadCheckout(cx);
       const t = colors();
       const tones = { ok: t.ansi2, bad: t.ansi1, warn: t.ansi3 };
       this.ui = { t, tones };
@@ -456,42 +462,52 @@ export default withKit(
     }
 
     // The checkout the panel is about: its branch, how far from the PR's target (or origin's default), changes.
+    // Kept per folder, so a tab never shows another folder's line; the target only from this place's own PR.
     loadCheckout(cx, force = false) {
-      if (window()?.visible === false || sideShown() !== "pr" || this.wtLoading) return;
-      const loc = location(),
-        pr = this.result?.kind === "pr" ? this.result.pr : null;
-      if (!loc.cwd || loc.on) {
-        this.wt = null;
-        return;
-      }
-      if (!force && this.wt?.cwd === loc.cwd && Date.now() - this.wt.at < 30000) return;
-      this.wtLoading = true;
+      if (window()?.visible === false || sideShown() !== "pr") return;
+      const loc = location();
+      if (!loc.cwd || loc.on) return;
+      const view = /** @type {any} */ (shared(KEY.view)),
+        pr = view?.key === repoKey(loc) && view.result?.kind === "pr" ? view.result.pr : null,
+        to = pr?.to ?? null,
+        kept = this.checkouts.get(loc.cwd);
+      if (kept?.loading) return;
+      if (!force && kept && kept.to === to && Date.now() - kept.at < 30000) return;
+      const entry = { data: kept && kept.to === to ? kept.data : undefined, to, at: Date.now(), loading: true };
+      this.checkouts.set(loc.cwd, entry);
       cx.spawn(async (cx) => {
         try {
           const c = await checkoutOf(loc.cwd);
           if (!c) {
-            this.wt = null;
+            entry.data = null;
             return;
           }
           const git = (args) => gitLine(args, { cwd: c.root });
-          const base = pr ? `origin/${pr.to}` : (await git(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])) || "origin/master";
+          const base = to ? `origin/${to}` : (await git(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])) || "origin/master";
           const [counts, status] = await Promise.all([git(["rev-list", "--left-right", "--count", `${base}...HEAD`]), git(["status", "--porcelain"])]);
           const [behind, ahead] = counts.split(/\s+/).map(Number);
-          this.wt = {
-            cwd: loc.cwd,
+          entry.data = {
             root: c.root,
             branch: c.branch,
             base: base.replace(/^origin\//, ""),
             ahead: ahead || 0,
             behind: behind || 0,
             changed: status ? status.split("\n").length : 0,
-            at: Date.now(),
           };
+        } catch {
+          if (entry.data === undefined) entry.data = null;
         } finally {
-          this.wtLoading = false;
+          entry.at = Date.now();
+          entry.loading = false;
           cx.notify();
         }
       });
+    }
+
+    // This folder's checkout facts, or null while they load or when it isn't one.
+    checkout() {
+      const cwd = location().cwd;
+      return (cwd && this.checkouts.get(cwd)?.data) ?? null;
     }
 
     loadFailure(cx, force = false) {
@@ -627,7 +643,7 @@ export default withKit(
       const text = fixMessage({ key: pr.task, branch: pr.from, url: pr.build.url, stage: d.stage, failure: d.failure });
       cx.spawn(async (cx) => {
         try {
-          notify(sentNote(await sendToAgent(this.wt?.root, text, cx), "the failed build"));
+          notify(sentNote(await sendToAgent(this.checkout()?.root, text, cx), "the failed build"));
         } catch (e) {
           notify({ title: "Couldn’t send to the agent", body: String(e?.message ?? e), level: "error" });
         }
@@ -708,7 +724,7 @@ export default withKit(
                       "Give the new replies to the agent",
                       act(async (cx) => {
                         const text = agentMessage({ key, url: th.url, where: th.where, posts: th.fresh, name: (u) => th.names?.[u] ?? "?" });
-                        notify(sentNote(await sendToAgent(this.wt?.root, text, cx), "the new replies"));
+                        notify(sentNote(await sendToAgent(this.checkout()?.root, text, cx), "the new replies"));
                         await markRead(key, th.root, th.at);
                       }),
                     ),
@@ -741,7 +757,17 @@ export default withKit(
     }
 
     strip(t) {
-      const w = this.wt;
+      const loc = location(),
+        w = loc.cwd && !loc.on ? this.checkouts.get(loc.cwd)?.data : null;
+      if (w === undefined)
+        return h_flex()
+          .h(22)
+          .gap(6)
+          .items_center()
+          .text_size(TEXT.body)
+          .text_color(t.dim)
+          .child(icon("loader-circle", { color: t.dim }).spin(900))
+          .child("Reading the checkout…");
       if (!w) return div().h(22);
       const agent = agentIn(w.root, { source: gitSource()?.pane });
       const tone = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[agent?.status] ?? t.dim;

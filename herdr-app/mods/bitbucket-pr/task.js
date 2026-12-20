@@ -66,7 +66,15 @@ export class TaskBlock {
   // why(key): the text saying why it was sent back, null when there is no script for it.
   // place(): { cwd, on, branch } of the terminal the panel is about.
   constructor(cx, { config, save, current, pr, editing, why, ago, changed, place }) {
-    Object.assign(this, { config, save, current, pr, editing, why, ago, changed, place });
+    this.config = config;
+    this.save = save;
+    this.current = current;
+    this.pr = pr;
+    this.editing = editing;
+    this.why = why;
+    this.ago = ago;
+    this.changed = changed;
+    this.place = place;
     this.linkInput = InputState.new({ placeholder: "Paste a Confluence, Figma or Loop link" });
     this.linkInput.on("submit", (_e, cx) => this.addLink(cx));
     this.entries = new Map(); // key -> { key, data, error, at, loading, returned, askedWhy, moveError, open, moves, busy }
@@ -121,7 +129,11 @@ export class TaskBlock {
           this.fields().map((f) => f.id),
         );
         e.error = null;
-        await this.loadLinks(e, cx);
+        // The title shows now; the links (epic, parent, notes, documents) follow in their own task.
+        cx.spawn(async (cx) => {
+          await this.loadLinks(e, cx).catch(() => null);
+          this.changed(cx);
+        });
       } catch (err) {
         e.error = this.describe(err);
       }
@@ -195,23 +207,28 @@ export class TaskBlock {
   // Links from the task's Jira text, the checkout's notes (.ai/workspace/<KEY>/*.md) and those added by hand.
   async loadLinks(e, cx) {
     const where = this.place(),
-      out = where?.on ? null : await checkoutOf(where?.cwd ?? "").catch(() => null);
+      data = e.data;
+    const [out, api, hand] = await Promise.all([
+      where?.on ? null : checkoutOf(where?.cwd ?? "").catch(() => null),
+      this.api(),
+      readJson(TASKS).then((j) => j.data.tasks?.[e.key]?.links ?? []),
+    ]);
     e.root = out?.root ?? null;
     e.branch = out?.branch ?? where?.branch ?? null;
-    const api = await this.api();
-    const notes = e.root
-      ? await exec("sh", ["-c", 'cat .ai/workspace/"$1"/*.md 2>/dev/null; true', "sh", e.key], { cwd: e.root })
-          .then((r) => r.stdout)
-          .catch(() => "")
-      : "";
-    const hand = (await readJson(TASKS)).data.tasks?.[e.key]?.links ?? [];
-    const remote = await api.remoteLinks(e.key);
-    const parent = e.data.parent ? await this.ancestor(api, e.data.parent) : null;
-    const epicKey = e.data.epic ?? parent?.epic ?? null;
-    const epic = epicKey ? await this.ancestor(api, epicKey) : null;
-    e.chain = chainOf(e.data, parent, epic);
+    const parentOf = data.parent ? this.ancestor(api, data.parent) : Promise.resolve(null);
+    const [notes, remote, parent, epic] = await Promise.all([
+      e.root
+        ? exec("sh", ["-c", 'cat .ai/workspace/"$1"/*.md 2>/dev/null; true', "sh", e.key], { cwd: e.root })
+            .then((r) => r.stdout)
+            .catch(() => "")
+        : "",
+      api.remoteLinks(e.key),
+      parentOf,
+      data.epic ? this.ancestor(api, data.epic) : parentOf.then((p) => (p?.epic ? this.ancestor(api, p.epic) : null)),
+    ]);
+    e.chain = chainOf(data, parent, epic);
     e.links = findLinks([
-      ...[...e.data.texts, ...remote].map((text) => ({ text, from: "jira", of: e.key })),
+      ...[...data.texts, ...remote].map((text) => ({ text, from: "jira", of: e.key })),
       { text: notes, from: "notes" },
       { text: hand.join(" "), from: "hand" },
       ...e.chain.flatMap((a) => a.texts.map((text) => ({ text, from: "jira", of: a.key }))),

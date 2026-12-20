@@ -1,6 +1,6 @@
 {
   "place": "none",
   "title": "Ports",
-  "overlay": { "kind": "popup", "width": 440, "height": 520 },
+  "overlay": { "kind": "dialog", "width": 440, "height": 520 },
   "palette": [{ "title": "Ports", "command": "mod.open", "args": { "name": "ports" }, "words": "listening servers localhost dev" }]
 }

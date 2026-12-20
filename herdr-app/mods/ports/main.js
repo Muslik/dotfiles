@@ -67,7 +67,13 @@ export default withKit(
       this.copied = null;
       this.confirm = null;
       this.showExternal = localStorage.getItem("ports.external") === "1";
+      // Opened from the palette (mod.open): a dialog that draws the list from what the bar's copy scans.
+      this.dialog = Boolean(props()?.overlay);
       if (checking()) return;
+      if (this.dialog) {
+        if (!this.data) this.refresh(cx);
+        return;
+      }
       this.refresh(cx);
       cx.timer.every(4000, (cx) => {
         if (window()?.visible !== false || (this.ticks = (this.ticks ?? 0) + 1) % 5 === 0) this.refresh(cx);
@@ -98,8 +104,9 @@ export default withKit(
 
     render() {
       const t = colors();
+      if (this.dialog) this.data = shared(KEY) ?? this.data;
       const view = this.data ? group(this.data.ports, this.data.roots) : null;
-      return this.button(t, view);
+      return this.dialog ? this.list(t, view) : this.button(t, view);
     }
 
     button(t, view) {
