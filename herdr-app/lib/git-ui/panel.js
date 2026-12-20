@@ -6,8 +6,10 @@ import * as git from "./git.js";
 import { Job } from "./run.js";
 import { panels, newId } from "./registry.js";
 import { GIT_AT, activeSpace, gitSource, sideShown, takeFocus } from "../panels/panels.js";
-import { HEIGHT } from "./branches.js";
-import { button, glyph, openMenu, plural, togglePopup } from "./widgets.js";
+import { BranchPopup, HEIGHT } from "./branches.js";
+import { button, glyph, plural } from "./widgets.js";
+import { anchor, togglePopover } from "../ui/popover.js";
+import { contextMenu, openMenu } from "../ui/menu.js";
 import { historyView, historyRows } from "./history.js";
 import { filesView, formView } from "./files.js";
 import { diffView, diffRows, diffShape } from "./diff.js";
@@ -117,6 +119,17 @@ export class GitPanel extends DiffReview {
   describe(e) { return String(e?.message ?? e); }
 
   act(fn) { this.todo.push(fn); }
+
+  // Menu items whose run(cx) goes as the panel's task, and does nothing once the panel left this checkout.
+  menuItems(items) {
+    const repo = this.repo;
+    return items.map(({ run, ...it }) => ({ ...it, onSelect: () => this.act((cx) => this.still(repo) && run(cx)) }));
+  }
+
+  // A menu under its control (`key`, anchored), or at a right-click `e`.
+  menu(key, items, { e, ...options } = {}) {
+    return e ? contextMenu(key, e, this.menuItems(items)) : openMenu(key, this.menuItems(items), options);
+  }
 
   // What was offered for one checkout never runs in another.
   still(repo) {
@@ -802,9 +815,9 @@ export class GitPanel extends DiffReview {
       buttons: [["Hard", "danger", go("hard")], ["Mixed", "strong", go("mixed")], ["Soft", "strong", go("soft")]] }, cx);
   }
 
-  commitMenu(c) {
+  commitMenu(c, key, e) {
     const busy = this.conflictMode(), merge = c.parents.length > 1, short = c.sha.slice(0, 7);
-    openMenu(this, [
+    this.menu(key, [
       { label: "Compare with working tree", disabled: busy, run: (cx) => this.compare(c.sha, short, cx) },
       { label: "New branch from here…", disabled: busy, run: (cx) => this.askBranch(c.sha, cx) },
       { label: "Checkout commit", hint: "detached", disabled: busy, run: (cx) => this.command(`Checking out ${short}`, ["switch", "--detach", c.sha], cx) },
@@ -816,18 +829,18 @@ export class GitPanel extends DiffReview {
         const url = await git.commitUrl(this.repo, c.sha);
         if (url) cx.open_url(url); else notify({ title: "No web page known for this remote", level: "warning", timeout: 3000 });
       }) },
-    ]);
+    ], { e });
   }
 
-  fileMenu(f) {
+  fileMenu(f, e) {
     const wip = this.sel.kind === "wip", gone = f.type === "DELETE";
-    openMenu(this, [
+    this.menu(`file-${this.id}-${f.path}`, [
       ...(wip && this.canToggle(f) ? [{ label: f.check === 1 ? "Unstage" : "Stage", run: (cx) => this.toggleStage([f], cx) }] : []),
       { label: "Open in editor", disabled: gone, run: () => this.openFile(f.path) },
       { label: "History of this file", run: (cx) => { this.search.set_value(/\s/.test(f.path) ? `path:"${f.path}"` : `path:${f.path}`); this.searchAt = 1; } },
       { label: "Copy path", run: (cx) => cx.write_to_clipboard(f.path) },
       ...(wip && !f.conflict ? [{ label: "Revert file…", danger: true, separated: true, run: (cx) => this.askRevert([f], cx) }] : []),
-    ]);
+    ], { e });
   }
 
   // In git's own editor, as a terminal below.
@@ -882,9 +895,9 @@ export class GitPanel extends DiffReview {
     cx.spawn((cx) => this.follow(job, cx));
   }
 
-  branchMenu(e) {
-    const b = e?.bounds, zoom = settings().zoom ?? 1;
-    togglePopup(`branches-${this.id}`, { mod: "wt-review", kind: "popup", width: 420, height: HEIGHT, ...(b ? { at: { x: b.x / zoom, y: (b.y + b.height) / zoom + 4 } } : {}), props: { view: "branches", id: this.id } });
+  branchMenu() {
+    togglePopover(`branches-${this.id}`, ({ close, state }) => state.render(theme(), close),
+      { width: 420, height: HEIGHT, placement: "below-start", setup: (cx) => new BranchPopup(cx, this) });
   }
 
   // ---- keys
@@ -971,20 +984,20 @@ export class GitPanel extends DiffReview {
     const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
     return h_flex().h(40).px(10).gap(tight ? 2 : 4).items_center().flex_none().border_b(1).border_color(t.border)
       .when(this.width >= 1000 && Boolean(this.repo), (el) => el.child(div().px(4).flex_none().text_color(t.muted).child(this.repo.name)))
-      .child(h_flex().id("gp-branch").h(26).px(9).gap(6).min_w(0).max_w(340).items_center().rounded(6).bg(t.raised).border_1().border_color(t.input).text_size(12).cursor_pointer().hover((x) => x.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.branchAt = e; }).on_click(() => { if (s) this.branchMenu(this.branchAt); })
+      .child(anchor(h_flex().id("gp-branch").h(26).px(9).gap(6).min_w(0).max_w(340).items_center().rounded(6).bg(t.raised).border_1().border_color(t.input).text_size(12).cursor_pointer().hover((x) => x.bg(t.hover))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => { if (s) this.branchMenu(); })
         .child(svg(glyph("git-branch")).size(13).flex_none().text_color(t.muted))
         .child(div().min_w(0).truncate().child(this.view ? this.view.name : s ? s.branch ?? (this.op?.head ? `${this.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`) : "…"))
-        .child(svg(glyph("chevron-down")).size(11).flex_none().text_color(t.dim)))
+        .child(svg(glyph("chevron-down")).size(11).flex_none().text_color(t.dim)), `branches-${this.id}`))
       .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) => el.child(div().px(5).flex_none().text_size(11.5).text_color(t.dim).tooltip(`${s.ahead} to push, ${s.behind} to pull (${s.upstream})`).child(`↑${s.ahead} ↓${s.behind}`)))
       .child(div().flex_1())
       .child(button(t, "gp-fetch", "Fetch", (_e, cx) => this.command("Fetching", ["fetch", "--prune"], cx), { disabled: off }))
       .child(h_flex().flex_none().child(button(t, "gp-pull", s?.behind ? `Pull ${s.behind}` : "Pull", (_e, cx) => this.pull([], cx), { disabled: off || !s?.upstream, kind: s?.behind ? "strong" : "ghost" }))
-        .child(button(t, "gp-pull-more", svg(glyph("chevron-down")).size(11), () => openMenu(this, [
+        .child(anchor(button(t, "gp-pull-more", svg(glyph("chevron-down")).size(11), () => this.menu(`pull-${this.id}`, [
           { label: "Pull and merge", run: (cx) => this.pull(["--no-rebase"], cx) },
           { label: "Pull and rebase", run: (cx) => this.pull(["--rebase"], cx) },
           { label: "Pull, fast-forward only", run: (cx) => this.pull(["--ff-only"], cx) },
-        ]), { disabled: off || !s?.upstream })))
+        ]), { disabled: off || !s?.upstream }), `pull-${this.id}`)))
       .child(button(t, "gp-push", unpushed ? `Push ${unpushed}` : "Push", (_e, cx) => this.push(cx), { disabled: off || !canPush, kind: canPush && !off ? "strong" : "ghost" }));
   }
 

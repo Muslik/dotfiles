@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { button, checkbox, glyph, longList, plural, section } from "./widgets.js";
+import { anchor } from "../ui/popover.js";
 
 const MARK = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], MODIFY: ["M", "ansi3"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"], CONFLICT: ["!", "ansi1"] };
 const when = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -10,7 +11,7 @@ function fileRow(p, t, f, indent, label) {
   return h_flex().id(`f-${f.path}`).h(26).pl(indent).pr(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
     .when(p.selected === f.path, (el) => el.bg(t.selected)).when(p.selected !== f.path, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click((_e, cx) => { p.area = "files"; p.handle.focus(); p.pick(f.path, cx); })
-    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); p.fileMenu(f); })
+    .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); p.fileMenu(f, e); })
     .when(wip && !f.conflict && !solved, (el) => el.child(checkbox(t, `c-${f.path}`, f.check, (cx) => p.toggleStage([f], cx), f.check === 1 ? "Unstage" : "Stage")))
     .child(div().w(11).flex_none().text_size(11).font_semibold().text_color(solved ? t.ansi2 : t[tone]).child(solved ? "✓" : letter))
     .child(div().flex_1().min_w(0).truncate().when(Boolean(f.from), (el) => el.tooltip(`Was ${f.from}`)).child(label ?? f.path.split("/").at(-1)))
@@ -66,7 +67,7 @@ function detail(p, t, files) {
       .when(c.parents.length > 1, (el) => el.child("· merge, shown against its first parent")))
     .child(h_flex().gap(6).items_center()
       .when(Boolean(c.url), (el) => el.child(button(t, "gc-web", "Open on remote", (_e, cx) => cx.open_url(c.url), { kind: "strong" })))
-      .child(button(t, "gc-more", "Actions ▾", () => p.commitMenu({ ...c, subject }), { kind: "strong" })))
+      .child(anchor(button(t, "gc-more", "Actions ▾", () => p.commitMenu({ ...c, subject }, `commit-${p.id}`), { kind: "strong" }), `commit-${p.id}`)))
     .child(h_flex().gap(8).text_size(11.5).text_color(t.dim).child(div().flex_1().child(p.files ? plural(files.length, "file") : "Loading…"))
       .child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`)));
 }

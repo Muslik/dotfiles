@@ -1,5 +1,5 @@
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { theme, settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
 import { DiffReview, fileTree, icon, hash, IMAGE } from "./lib/review/review-core.js";
 import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
@@ -10,6 +10,8 @@ import { gateFor, answer } from "./plannotator.js";
 import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseReview, readScreen, send, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
 import { revertHunk, stagedCount } from "./lib/git-ui/git.js";
 import { checkbox, plural } from "./lib/git-ui/widgets.js";
+import { anchor, popoverOpen, togglePopover } from "./lib/ui/popover.js";
+import { openMenu } from "./lib/ui/menu.js";
 import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
 
 // The review of a worktree's local changes, for the coding agent working in it: comments on diff lines
@@ -66,7 +68,8 @@ export class LocalReview extends DiffReview {
     this.focusThread = null;
     this.pendingScroll = false;
     this.ai = null;
-    this.agentMenu = false;
+    this.launch = null;
+    this.keys = { agents: newId("wr-agents-"), ai: newId("wr-ai-"), start: newId("wr-start-") };
     this.agentPick = null;
     this.waiting = null;
     this.sending = false;
@@ -77,6 +80,7 @@ export class LocalReview extends DiffReview {
     this.saveChain = Promise.resolve();
     this.handle = cx.focus_handle();
     this.followUps = new Map(); // ask comment id -> its follow-up field
+    this.todo = []; // what popovers asked for
     if (checking() || !this.cwd) {
       this.loading = false;
       return;
@@ -84,6 +88,8 @@ export class LocalReview extends DiffReview {
     this.asker = new AgentPicker(cx, { reviewer: true }); // who answers an Ask: the AI reviewer as chosen in Workbench
     cx.spawn(async (cx) => this.start(cx));
     this.clock = cx.timer.every(2000, (cx) => this.tick(cx));
+    // What a popover asked for runs here: closing the popover cancels its own tasks.
+    cx.timer.every(80, (cx) => { for (const fn of this.todo.splice(0)) fn(cx); });
   }
 
   async start(cx) {
@@ -108,7 +114,7 @@ export class LocalReview extends DiffReview {
   }
 
   // Something of it still goes on, or is being written: it stays, also out of view.
-  get busy() { return Boolean(this.asking() || this.composer || this.editing.size || this.waiting || this.sending || this.state?.replyWatch || this.ai?.running || this.start?.open); }
+  get busy() { return Boolean(this.asking() || this.composer || this.editing.size || this.waiting || this.sending || this.state?.replyWatch || this.ai?.running || popoverOpen(this.keys.start)); }
 
   load(data) {
     this.state = { root: this.root, scope: null, selected: null, viewed: {}, nextN: 1, comments: [], suggestions: [], snapshots: [], collapsed: [], replyWatch: null, ...data };
@@ -557,23 +563,24 @@ export class LocalReview extends DiffReview {
 
   // ---- starting an agent here, with the drafts as its first message
 
-  toggleStart(cx) {
-    const open = !this.start?.open;
-    this.start = { ...(this.start ?? {}), open, error: null };
-    if (open) this.start.picker = new AgentPicker(cx, { allowCommand: false, agentsOnly: true, sessions: pastSessions(this.root), cwd: this.root });
-    if (this.ai) this.ai.open = false;
-    this.redraw(cx);
+  toggleStart() {
+    togglePopover(this.keys.start, ({ close }) => this.startPanel(theme(), close), { width: 500, height: 460,
+      setup: (cx) => { this.launch = { error: null, picker: new AgentPicker(cx, { allowCommand: false, agentsOnly: true, sessions: pastSessions(this.root), cwd: this.root }) }; } });
   }
 
-  startAgent(cx) {
-    const list = this.drafts(), picker = this.start.picker;
+  // Whether it starts (as this review's task): else launch.error says why.
+  startAgent() {
+    const list = this.drafts(), picker = this.launch.picker;
     if (!picker.agent()) {
-      this.start.error = "Pick an agent";
-      this.redraw(cx);
-      return;
+      this.launch.error = "Pick an agent";
+      return false;
     }
+    this.todo.push((cx) => this.launchAgent(list, picker, cx));
+    return true;
+  }
+
+  launchAgent(list, picker, cx) {
     const open = (argv) => run("tab.new", { space: focused()?.space, name: keyOf(this.branch) || this.branch, folder: this.root, argv, focus: !list.length });
-    this.start.open = false;
     this.startedAt = Date.now();
     if (!list.length) {
       open(picker.argv());
@@ -726,33 +733,35 @@ export class LocalReview extends DiffReview {
 
   // ---- AI pre-review
 
-  toggleAi(cx) {
-    if (this.ai?.open) {
-      this.ai.open = false;
-    } else {
-      this.ai = { ...(this.ai ?? {}), open: true, error: null };
-      this.ai.picker ??= new AgentPicker(cx, { reviewer: true, placeholder: "What to look at (optional)" });
-      if (this.start) this.start.open = false;
-    }
-    this.redraw(cx);
+  // The picker is made once and kept: its choices and prompt stay for the next review.
+  toggleAi() {
+    togglePopover(this.keys.ai, ({ close }) => this.aiPanel(theme(), close), { width: 440, height: 400,
+      setup: (cx) => {
+        this.ai = { ...(this.ai ?? {}), error: null };
+        this.ai.picker ??= new AgentPicker(cx, { reviewer: true, placeholder: "What to look at (optional)" });
+      } });
   }
 
-  runAi(cx) {
+  // Whether it starts (as this review's task): else ai.error says why.
+  runAi() {
     const argv = this.ai.picker.argv();
     if (!argv || argv.error) {
       this.ai.error = "Pick Claude or Codex";
-      this.redraw(cx);
-      return;
+      return false;
     }
     const scope = this.scopes[this.state.scope];
     if (!scope?.from || !scope.files?.length) {
       this.ai.error = "Nothing to review in this scope";
-      this.redraw(cx);
-      return;
+      return false;
     }
-    Object.assign(this.ai, { open: false, running: true, error: null, note: null, who: this.ai.picker.summary() });
-    this.redraw(cx);
+    Object.assign(this.ai, { running: true, error: null, note: null, who: this.ai.picker.summary() });
     const label = this.scopeLabel(this.state.scope), wt = this.wt, focus = this.ai.picker.prompt.value().trim();
+    this.todo.push((cx) => this.reviewWithAi(argv, scope, label, wt, focus, cx));
+    return true;
+  }
+
+  reviewWithAi(argv, scope, label, wt, focus, cx) {
+    this.redraw(cx);
     cx.spawn(async (cx) => {
       try {
         const [rules, diff] = await Promise.all([projectRules(this.root), wholeDiff(this.root, scope.from, wt)]);
@@ -821,7 +830,6 @@ export class LocalReview extends DiffReview {
         if (g?.dialog) g.closeDialog(cx);
         else if (g?.composing) { g.composing = false; g.amend = false; this.redraw(cx); }
         else if (this.composer) this.closeComposer(cx);
-        else if (this.ai?.open || this.start?.open || this.agentMenu) { this.agentMenu = false; if (this.ai) this.ai.open = false; if (this.start) this.start.open = false; this.redraw(cx); }
         else return;
         cx.stop_propagation();
       })
@@ -842,8 +850,6 @@ export class LocalReview extends DiffReview {
       .when(Boolean(g?.error), (el) => el.child(gitError(g, t)))
       .when(Boolean(this.state && g?.parts && g.composing), (el) => el.child(composeArea(this, g, t)))
       .when(Boolean(this.state && g?.parts), (el) => el.child(gitBar(this, g, t)))
-      .when(Boolean(this.ai?.open), (el) => el.child(this.aiPanel(t)))
-      .when(Boolean(this.start?.open), (el) => el.child(this.startPanel(t)))
       .when(Boolean(g?.dialog), (el) => el.child(g.dialogView(t)));
   }
 
@@ -882,7 +888,7 @@ export class LocalReview extends DiffReview {
       button = starting ? base.bg(t.raised).text_color(t.muted).child("Starting the agent…")
         : base.cursor_pointer().tooltip("No agent works in this worktree")
           .map((el) => drafts ? el.bg(t.solid).text_color(t.solid_foreground).font_medium().hover((s) => s.opacity(0.9)) : el.bg(t.raised).border_1().border_color(t.input).hover((s) => s.bg(t.hover)))
-          .on_click((_e, cx) => this.toggleStart(cx))
+          .map((el) => anchor(el, this.keys.start)).on_click(() => this.toggleStart())
           .child(svg(icon("play")).size(11)).child(drafts ? `Start agent with ${drafts} comment${drafts > 1 ? "s" : ""}` : "Start agent");
     } else if (this.sending) button = base.bg(t.raised).text_color(t.muted).child("Sending…");
     else if (this.waiting) {
@@ -901,15 +907,16 @@ export class LocalReview extends DiffReview {
       .when(list.length > 1, (el) => el.child(this.agentChooser(t)));
   }
 
-  // The agent the comments go to: a menu hanging under its chevron, right edges aligned. The Popover owns the press on
-  // the chevron (again: closes), a press outside and Escape.
+  // The agent the comments go to: a menu hanging under its chevron, right edges aligned.
   agentChooser(t) {
-    return Popover.new("wr-agents").anchor("top_right").open(this.agentMenu)
-      .on_open_change((open, cx) => { this.agentMenu = open; this.redraw(cx); })
-      .trigger(div().id("wr-agents-button").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-        .text_color(this.agentMenu ? t.foreground : t.muted).when(this.agentMenu, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Choose the agent").accessibility_label("Choose the agent").child(svg(icon("down")).size(14)))
-      .content(this.agentMenuView(t));
+    const key = this.keys.agents, open = popoverOpen(key);
+    return anchor(div().id("wr-agents-button").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+      .text_color(open ? t.foreground : t.muted).when(open, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip("Choose the agent").accessibility_label("Choose the agent").child(svg(icon("down")).size(14)), key)
+      .on_click(() => openMenu(key, this.agentList().map((a) => ({
+        label: a.pane_name || a.title || appName(a.app), hint: `${a.address} · ${a.status}`, checked: this.agent()?.address === a.address,
+        onSelect: (cx) => { this.agentPick = a.address; this.redraw(cx); },
+      })), { width: 300 }));
   }
 
   // Only the review, nothing here goes to git: what is looked at, the AI pre-review, the comments for the agent.
@@ -940,7 +947,7 @@ export class LocalReview extends DiffReview {
       .when(Boolean(ai?.running), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
         .child(svg(icon("sparkles")).size(13).loop("opacity", { from: 0.3, to: 1, period: 1200 })).child(`AI reviewing · ${ai.who}`)))
       .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`AI: ${ai.note}`)))
-      .when(Boolean(this.state), (el) => el.child(this.textButton("wr-ai", "AI review", "sparkles", (_e, cx) => this.toggleAi(cx), { disabled: Boolean(ai?.running) })))
+      .when(Boolean(this.state), (el) => el.child(anchor(this.textButton("wr-ai", "AI review", "sparkles", () => this.toggleAi(), { disabled: Boolean(ai?.running) }), this.keys.ai)))
       .child(this.iconButton("wr-refresh", "refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx))))
       .when(Boolean(this.state), (el) => el.child(this.sendButton(t)));
   }
@@ -1241,43 +1248,30 @@ export class LocalReview extends DiffReview {
     return this.scrollBox("wr-side", items, { p: 10 }).w(280).flex_none();
   }
 
-  aiPanel(t) {
+  // Over the review as a popover under its button; Esc and a click beside it close it.
+  aiPanel(t, close) {
     const ai = this.ai;
-    return div().id("wr-ai-layer").on_scroll_wheel((_e, cx) => cx.stop_propagation()).absolute().top(36).right(12).w(440).p(14).rounded(10).bg(t.popover).border_1().border_color(t.input).shadow_lg()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(v_flex().gap(12)
-        .child(div().text_size(13.5).font_semibold().child("AI review"))
-        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
-          .child(`A second agent reads ${this.scopeLabel(this.state.scope).toLowerCase()} with the project's AGENTS.md / CLAUDE.md, read-only and without a UI. Its remarks come back as suggestions to accept or dismiss.`))
-        .child(ai.picker.render(t, "wr-ai"))
-        .when(Boolean(ai.error), (el) => el.child(div().text_color(t.ansi1).whitespace_normal().child(ai.error)))
-        .child(h_flex().gap(8).justify_end()
-          .child(this.textButton("wr-ai-cancel", "Cancel", null, (_e, cx) => { ai.open = false; this.redraw(cx); }))
-          .child(this.textButton("wr-ai-run", "Run review", "play", (_e, cx) => this.runAi(cx), { strong: true }))));
+    return v_flex().id("wr-ai-layer").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar()
+      .child(div().text_size(13.5).font_semibold().child("AI review"))
+      .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
+        .child(`A second agent reads ${this.scopeLabel(this.state.scope).toLowerCase()} with the project's AGENTS.md / CLAUDE.md, read-only and without a UI. Its remarks come back as suggestions to accept or dismiss.`))
+      .child(ai.picker.render(t, "wr-ai"))
+      .when(Boolean(ai.error), (el) => el.child(div().text_color(t.ansi1).whitespace_normal().child(ai.error)))
+      .child(h_flex().gap(8).justify_end()
+        .child(this.textButton("wr-ai-cancel", "Cancel", null, () => close()))
+        .child(this.textButton("wr-ai-run", "Run review", "play", (_e, cx) => { if (this.runAi()) close(); else cx.notify(); }, { strong: true })));
   }
 
-  startPanel(t) {
-    const n = this.drafts().length;
-    return div().id("wr-start-layer").on_scroll_wheel((_e, cx) => cx.stop_propagation()).absolute().top(72).right(12).w(500).p(14).rounded(10).bg(t.popover).border_1().border_color(t.input).shadow_lg()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(v_flex().gap(12)
-        .child(div().text_size(13.5).font_semibold().child("Start an agent in this worktree"))
-        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
-          .child(n ? `It opens in a new tab and gets your ${n} comment${n > 1 ? "s" : ""} as its first message.` : "It opens in a new tab. The review finds it by itself."))
-        .child(this.start.picker.render(t, "wr-start"))
-        .when(Boolean(this.start.error), (el) => el.child(div().text_color(t.ansi1).child(this.start.error)))
-        .child(h_flex().gap(8).justify_end()
-          .child(this.textButton("wr-start-cancel", "Cancel", null, (_e, cx) => this.toggleStart(cx)))
-          .child(this.textButton("wr-start-go", n ? `Start with ${n} comment${n > 1 ? "s" : ""}` : "Start", "play", (_e, cx) => this.startAgent(cx), { strong: true }))));
-  }
-
-  agentMenuView(t) {
-    return v_flex().id("wr-agent-menu").on_scroll_wheel((_e, cx) => cx.stop_propagation()).mt(4).w(300).p(5).rounded(9).bg(t.popover).border_1().border_color(t.input).shadow_lg()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .children(this.agentList().map((a, i) => h_flex().id(`wr-agent-${i}`).h(30).px(8).gap(8).items_center().rounded(6).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agentPick = a.address; this.agentMenu = false; this.redraw(cx); })
-        .child(div().w(12).text_color(t.accent).child(this.agent()?.address === a.address ? "✓" : ""))
-        .child(div().flex_1().min_w(0).truncate().child(a.pane_name || a.title || appName(a.app)))
-        .child(div().text_size(11).text_color(t.dim).child(`${a.address} · ${a.status}`))));
+  startPanel(t, close) {
+    const n = this.drafts().length, launch = this.launch;
+    return v_flex().id("wr-start-layer").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar()
+      .child(div().text_size(13.5).font_semibold().child("Start an agent in this worktree"))
+      .child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
+        .child(n ? `It opens in a new tab and gets your ${n} comment${n > 1 ? "s" : ""} as its first message.` : "It opens in a new tab. The review finds it by itself."))
+      .child(launch.picker.render(t, "wr-start"))
+      .when(Boolean(launch.error), (el) => el.child(div().text_color(t.ansi1).child(launch.error)))
+      .child(h_flex().gap(8).justify_end()
+        .child(this.textButton("wr-start-cancel", "Cancel", null, () => close()))
+        .child(this.textButton("wr-start-go", n ? `Start with ${n} comment${n > 1 ? "s" : ""}` : "Start", "play", (_e, cx) => { if (this.startAgent()) close(); else cx.notify(); }, { strong: true })));
   }
 }

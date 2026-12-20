@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { world } from "herdr";
 import { GitPanel } from "../../lib/git-ui/panel.js";
-import { openMenu } from "../../lib/git-ui/widgets.js";
 import { BranchPopup } from "../../lib/git-ui/branches.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -111,14 +110,13 @@ describe("following its terminal", () => {
     const repoB = makeRepo("b");
     const panel = await openPanel(repoA);
     let runs = 0;
-    openMenu(panel, [{ label: "x", run: () => runs++ }]);
-    const staleItem = panel.menu[0];
+    const [staleItem] = panel.menuItems([{ label: "x", run: () => runs++ }]);
     const popup = new BranchPopup(cx, panel);
     await sleep(200);
     panel.cd(repoB);
     await untilShowing(panel, repoB);
 
-    panel.act(staleItem.run);
+    staleItem.onSelect(cx);
     popup.pick(() => runs++);
     await sleep(300);
 
@@ -135,9 +133,7 @@ describe("following its terminal", () => {
     await sleep(200);
     panel.cd(repoB);
     await untilShowing(panel, repoB);
-    openMenu(panel, [{ label: "x", run: () => runs++ }]);
-
-    panel.act(panel.menu[0].run);
+    panel.menuItems([{ label: "x", run: () => runs++ }])[0].onSelect(cx);
     await sleep(200);
 
     expect(runs).toBe(1);

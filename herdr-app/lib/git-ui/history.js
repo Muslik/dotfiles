@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { ago, glyph, longList, openMenu, plural, section } from "./widgets.js";
+import { ago, glyph, longList, plural, section } from "./widgets.js";
+import { anchor } from "../ui/popover.js";
 import { graphCell } from "./graph.js";
 
 const ROW = 42;
@@ -46,7 +47,7 @@ export function historyView(p, t) {
           .children(c.refs.slice(0, 2).map((n) => refTag(t, n))).when(c.refs.length > 2, (el) => el.child(div().flex_none().child(`+${c.refs.length - 2}`)))
           .child(div().flex_none().font_family(p.mono).child(c.sha.slice(0, 7)))
           .child(div().min_w(0).truncate().child(c.author)).child(div().flex_none().child(ago(c.at))))])
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); p.commitMenu(c); });
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); p.commitMenu(c, `commit-${p.id}-${c.sha}`, e); });
   };
   const rows = p.historyList ?? historyRows({ commits: [], unpushed: new Set() });
   return v_flex().size_full().min_h(0)
@@ -55,9 +56,9 @@ export function historyView(p, t) {
         .child(svg(glyph("search")).size(12).flex_none().text_color(t.dim)).child(Input.new(p.search).flex_1().min_w(0).text_size(12).text_color(t.foreground))
         .when(Boolean(p.loadedQuery), (el) => el.child(div().id("gh-clear").size(16).flex_none().flex().items_center().justify_center().cursor_pointer().tooltip("Clear the search")
           .on_click(() => { p.search.set_value(""); p.searchAt = 1; }).child(svg(glyph("x")).size(11).text_color(t.muted)))))
-      .child(h_flex().id("gh-scope").h(28).px(7).gap(4).flex_none().items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click(() => openMenu(p, [["This branch", false], ["All branches", true]].map(([label, all]) => ({ label, hint: p.all === all ? "✓" : "", run: (cx) => { p.all = all; if (p.view) p.leaveView(cx); else p.loadHistory(cx); } }))))
-        .child(p.all ? "All" : "Branch").child(svg(glyph("chevron-down")).size(11))))
+      .child(anchor(h_flex().id("gh-scope").h(28).px(7).gap(4).flex_none().items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
+        .on_click(() => p.menu(`scope-${p.id}`, [["This branch", false], ["All branches", true]].map(([label, all]) => ({ label, checked: p.all === all, run: (cx) => { p.all = all; if (p.view) p.leaveView(cx); else p.loadHistory(cx); } }))))
+        .child(p.all ? "All" : "Branch").child(svg(glyph("chevron-down")).size(11)), `scope-${p.id}`)))
     .child(longList(p, "gh-list", p.historyScroll, "history", rows.map((r) => ({ ...r, el: () => draw(r) }))))
     .when(p.commits?.length === 0, (el) => el.child(div().p(12).text_color(t.dim).child(p.loadedQuery ? "No commit matches" : "No commits yet")));
 }

@@ -1,14 +1,13 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { nextCommand, checking, theme, window, props, panes, spaces, closeOverlay, home, run } from "herdr";
+import { nextCommand, checking, theme, window, props, panes, spaces, closeOverlay, home } from "herdr";
 import { LocalReview } from "./local-review.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, openSide } from "./lib/panels/panels.js";
 import { GitPanel } from "./lib/git-ui/panel.js";
-import { BranchPopup } from "./lib/git-ui/branches.js";
-import { panels } from "./lib/git-ui/registry.js";
 import { initRepo, quietFetch } from "./lib/git-ui/git.js";
-import { button, menuRow, popupClosed } from "./lib/git-ui/widgets.js";
+import { button } from "./lib/git-ui/widgets.js";
+import { withKit } from "./lib/ui/popover.js";
 
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
 
@@ -16,11 +15,10 @@ const KEPT = 6; // worktrees whose review stays as it was left, drafts being wri
 // Props: none — the sidebar's Changes, about the terminal in use. { pane: { tab } } — a pane of that tab, about that
 // tab's terminal: the review on top, its git (a GitPanel drawn by the review, git-block.js) at the bottom left;
 // floating: true when it is in a window.
-// { view, id } — a popup of the Git view's panel `id`; { view: "init", cwd, on } — offers to make a repository.
-export default class WtReview extends View {
+// { view: "init", cwd, on } — offers to make a repository. Popovers and menus are the kit's (withKit).
+class WtReview extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    if (p.view === "branches") this.branches = new BranchPopup(cx, panels.get(p.id));
     if (p.view) return;
     this.tab = p.pane?.tab ?? null;
     this.reviews = new Map(); // root -> { review, view }, the last used at the end
@@ -111,7 +109,6 @@ export default class WtReview extends View {
   }
 
   async close() {
-    popupClosed(props()?.key);
     this.git?.close();
     await Promise.all([...(this.reviews?.values() ?? [])].map(({ review }) => review.close()));
   }
@@ -152,15 +149,11 @@ export default class WtReview extends View {
 
   render(cx) {
     const t = theme(), p = props() ?? {};
-    if (this.branches) return this.branches.render(t, cx);
     if (p.view === "init") return this.initView(t, p);
-    if (p.view === "menu") {
-      const owner = panels.get(p.id);
-      return v_flex().w_full().p(5).bg(t.popover).children((owner?.menu ?? []).map((it, i) =>
-        menuRow(t, `gm-${i}`, it, () => { closeOverlay(p.overlay); owner.act(it.run); })));
-    }
     if (p.view) return div();
     if (this.tab) return this.paneView(t);
     return this.changesView(t);
   }
 }
+
+export default withKit("wt-review", WtReview);

@@ -1,13 +1,23 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
-import { props, closeOverlay } from "herdr";
 import { loadBranches } from "./git.js";
-import { ago, glyph, menuRow } from "./widgets.js";
+import { ago, glyph } from "./widgets.js";
+
+function menuRow(t, id, it, onClick) {
+  return v_flex().flex_shrink_0()
+    .when(Boolean(it.separated), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+    .child(h_flex().id(id).h(30).px(9).gap(9).items_center().rounded(7).text_size(12.5)
+      .text_color(it.disabled ? t.dim : it.danger ? t.ansi1 : t.foreground)
+      .when(!it.disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)))
+      .child(div().flex_1().min_w(0).truncate().child(it.label))
+      .when(Boolean(it.hint), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child(it.hint))));
+}
 
 const SHOWN = 150;
 export const HEIGHT = 460;
 
-// The branch list under the branch button: filter, checkout, and a page of actions for one branch.
+// The branch list under the branch button (a kit popover: made in its setup, drawn by its content):
+// filter, checkout, and a page of actions for one branch.
 export class BranchPopup {
   constructor(cx, owner) {
     this.owner = owner;
@@ -36,7 +46,7 @@ export class BranchPopup {
   }
 
   pick(fn) {
-    closeOverlay(props()?.overlay);
+    this.close?.();
     this.owner.act((cx) => this.owner.still(this.repo) && fn(cx));
   }
 
@@ -57,7 +67,8 @@ export class BranchPopup {
     ].filter(Boolean);
   }
 
-  render(t, cx) {
+  render(t, close) {
+    this.close = close;
     const frame = v_flex().w_full().h(HEIGHT).p(6).bg(t.popover).text_color(t.foreground).text_size(12.5);
     if (!this.owner) return frame;
     if (this.page) {

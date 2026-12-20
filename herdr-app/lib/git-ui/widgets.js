@@ -1,6 +1,5 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { openOverlay, closeOverlay } from "herdr";
 
 export const glyph = (name) => `mods/workspace-chrome/${name}.svg`;
 
@@ -56,42 +55,3 @@ export function checkbox(t, id, state, onClick, tip) {
 }
 
 export const section = (t, label, aside) => h_flex().h(26).px(8).items_center().text_size(11).text_color(t.dim).child(div().flex_1().child(label)).when(Boolean(aside), (el) => el.child(aside));
-
-// items: { label, hint?, danger?, separated?, disabled?, run(cx) }, run as the panel's task.
-export function openMenu(p, items, at = "pointer") {
-  const repo = p.repo;
-  p.menu = items.map((it) => ({ ...it, run: (cx) => p.still(repo) && it.run(cx) }));
-  openOverlay({ mod: "wt-review", kind: "popup", width: 280, height: 10 + items.reduce((h, it) => h + 30 + (it.separated ? 9 : 0), 0), at, props: { view: "menu", id: p.id } });
-}
-
-// A popup toggled by its button: a press on it while open closes it. The popup closes itself on that same press (outside
-// it), so one opening within 400 ms of a close is that press and is ignored. Its copy reports the close (popupClosed)
-// from close(), whatever closed it. On globalThis: the popup's copy may run a newer load of this module.
-const popups = (globalThis.gitPopups ??= { open: new Map(), closedAt: new Map() });
-
-export function togglePopup(key, spec) {
-  if (popups.open.has(key)) {
-    closeOverlay(popups.open.get(key));
-    popups.open.delete(key);
-    popups.closedAt.set(key, Date.now());
-    return;
-  }
-  if (Date.now() - (popups.closedAt.get(key) ?? 0) < 400) return;
-  popups.open.set(key, openOverlay({ ...spec, props: { ...spec.props, key } }));
-}
-
-export function popupClosed(key) {
-  if (!key || !popups.open.has(key)) return;
-  popups.open.delete(key);
-  popups.closedAt.set(key, Date.now());
-}
-
-export function menuRow(t, id, it, onClick) {
-  return v_flex().flex_shrink_0()
-    .when(Boolean(it.separated), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-    .child(h_flex().id(id).h(30).px(9).gap(9).items_center().rounded(7).text_size(12.5)
-      .text_color(it.disabled ? t.dim : it.danger ? t.ansi1 : t.foreground)
-      .when(!it.disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)))
-      .child(div().flex_1().min_w(0).truncate().child(it.label))
-      .when(Boolean(it.hint), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child(it.hint))));
-}
