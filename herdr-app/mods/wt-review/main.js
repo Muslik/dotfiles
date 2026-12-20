@@ -106,7 +106,7 @@ class WtReview extends View {
       try {
         if (cwd && !remote) co = await checkoutOf(cwd);
       } catch (e) {
-        why = String(e?.message ?? e);
+        why = String(/** @type {any} */ (e)?.message ?? e);
       }
       this.looking = false;
       this.note = co ? "" : why;
@@ -148,7 +148,7 @@ class WtReview extends View {
       .size_full()
       .bg(t.background)
       .when(Boolean(this.now), (el) => el.child(this.now.view))
-      .when(!this.now, (el) => el.p(16).text_size(12.5).text_color(t.dim).child(this.note));
+      .when(!this.now, (el) => el.p(16).text_size(TEXT.body).text_color(t.dim).child(this.note));
   }
 
   // In a window, presses stay here: only the bar above drags it.
@@ -175,7 +175,7 @@ class WtReview extends View {
           closeOverlay(p.overlay);
         } catch (e) {
           this.making = false;
-          this.failed = String(e?.message ?? e);
+          this.failed = String(/** @type {any} */ (e)?.message ?? e);
           cx.notify();
         }
       });

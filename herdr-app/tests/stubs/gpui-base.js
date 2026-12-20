@@ -21,6 +21,7 @@ function textState(options = {}) {
     focus: () => fire("focus"),
     blur: () => fire("blur"),
     release() {},
+    set_auto_grow() {},
     set_selected_range(range) {
       selection = range;
     },

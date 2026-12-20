@@ -5,9 +5,10 @@ import { loadBranches } from "../clients/git.js";
 import { ago } from "./widgets.js";
 import { goToWorktree } from "../worktrees/worktrees-entry.js";
 import { activeSpace } from "../panels/panels.js";
-import { empty, failure, field, iconButton, loading } from "../ui/controls.js";
+import { empty, failure, field, iconButton, loading, section } from "../ui/controls.js";
 import { icon } from "../ui/icons.js";
-import { ICON, MENU, RADIUS, TEXT } from "../ui/tokens.js";
+import { menuRow } from "../ui/menu.js";
+import { ICON, TEXT } from "../ui/tokens.js";
 
 /**
  * @typedef {import("gpui-kit").Context} Cx
@@ -16,32 +17,6 @@ import { ICON, MENU, RADIUS, TEXT } from "../ui/tokens.js";
  * @typedef {import("./panel.js").ListedBranch} ListedBranch
  * @typedef {{ label: string, hint?: string, disabled?: boolean, danger?: boolean, separated?: boolean, run?: (cx: Cx) => unknown }} Action
  */
-
-/** @param {Theme} t @param {string} id @param {Action} it @param {(cx: Cx) => void} onClick @returns {El} */
-function menuRow(t, id, it, onClick) {
-  return v_flex()
-    .flex_shrink_0()
-    .when(Boolean(it.separated), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-    .child(
-      h_flex()
-        .id(id)
-        .h(MENU.row)
-        .px(9)
-        .gap(9)
-        .items_center()
-        .rounded(RADIUS.control)
-        .text_size(TEXT.body)
-        .text_color(it.disabled ? t.dim : it.danger ? t.ansi1 : t.foreground)
-        .when(!it.disabled, (el) =>
-          el
-            .cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .on_click((/** @type {any} */ _e, /** @type {Cx} */ cx) => onClick(cx)),
-        )
-        .child(div().flex_1().min_w(0).truncate().child(it.label))
-        .when(Boolean(it.hint), (el) => el.child(div().flex_none().max_w(150).truncate().text_size(TEXT.meta).text_color(t.dim).child(it.hint))),
-    );
-}
 
 const SHOWN = 150;
 /** The popup's height, px. */
@@ -155,24 +130,12 @@ export class BranchPopup {
     if (this.page) {
       return frame
         .child(
-          h_flex()
-            .id("gb-back")
-            .h(MENU.row)
-            .px(6)
-            .gap(6)
-            .items_center()
-            .rounded(RADIUS.control)
-            .cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .text_color(t.muted)
-            .on_click((_e, cx) => {
-              this.page = null;
-              cx.notify();
-            })
-            .child(icon("chevron-left"))
-            .child(div().min_w(0).truncate().child(this.page.name)),
+          menuRow("gb-back", { label: this.page.name, icon: "chevron-left" }, (cx) => {
+            this.page = null;
+            cx.notify();
+          }),
         )
-        .children(this.actions(this.page).map((it, i) => menuRow(t, `gb-a-${i}`, it, () => this.pick(it.run))));
+        .children(this.actions(this.page).map((it, i) => menuRow(`gb-a-${i}`, it, () => this.pick(it.run))));
     }
     const rows = this.matches();
     /** @type {El[]} */
@@ -180,44 +143,36 @@ export class BranchPopup {
     /** @type {string | null} */
     let group = null;
     rows.forEach((b, i) => {
-      const name = b.local ? "LOCAL" : "REMOTE";
+      const name = b.local ? "Local" : "Remote";
       if (name !== group)
         children.push(
-          div()
+          section(`gb-h-${(group = name)}`, name)
             .px(8)
-            .pt(8)
-            .pb(3)
-            .text_size(TEXT.meta - 0.5)
-            .text_color(t.dim)
-            .child((group = name)),
+            .pt(4),
         );
+      const side = b.local ? "l" : "r";
       children.push(
         h_flex()
-          .id(`gb-${b.local ? "l" : "r"}-${b.name}`)
-          .h(MENU.row)
-          .px(8)
-          .gap(7)
+          .id(`gb-${side}-${b.name}`)
           .items_center()
-          .rounded(RADIUS.control)
-          .cursor_pointer()
-          .when(i === this.at, (el) => el.bg(t.selected))
-          .hover((s) => s.bg(t.hover))
-          .on_click(() => this.go(b))
           .on_mouse_down("right", (_e, cx) => {
             cx.stop_propagation();
             this.page = b;
             cx.notify();
           })
-          .child(b.current ? icon("check", { size: ICON.sm, color: t.accent }) : div().w(ICON.sm).flex_none())
-          .child(div().flex_1().min_w(0).truncate().child(b.name))
           .child(
-            div()
-              .flex_none()
-              .max_w(170)
-              .truncate()
-              .text_size(TEXT.meta)
-              .text_color(t.dim)
-              .child(b.worktree && !b.current ? "worktree" : b.track ? b.track.replace("ahead ", "↑").replace("behind ", "↓").replace(",", "") : ago(b.at)),
+            menuRow(
+              `gb-row-${side}-${b.name}`,
+              {
+                label: b.name,
+                lead: b.current ? icon("check", { size: ICON.sm, color: t.accent }) : div().w(ICON.sm).flex_none(),
+                hint: b.worktree && !b.current ? "worktree" : b.track ? b.track.replace("ahead ", "↑").replace("behind ", "↓").replace(",", "") : ago(b.at),
+              },
+              () => this.go(b),
+              { active: i === this.at },
+            )
+              .flex_1()
+              .min_w(0),
           )
           .child(
             iconButton(
@@ -247,16 +202,14 @@ export class BranchPopup {
           .pt(4)
           .flex_none()
           .child(
-            menuRow(t, "gb-new", { label: "New branch from HEAD…", disabled: Boolean(this.owner.op) }, () =>
-              this.pick((cx) => this.owner.askBranch("HEAD", cx)),
-            ),
+            menuRow("gb-new", { label: "New branch from HEAD…", disabled: Boolean(this.owner.op) }, () => this.pick((cx) => this.owner.askBranch("HEAD", cx))),
           ),
       )
       .child(
         div()
           .flex_none()
           .child(
-            menuRow(t, "gb-fetch", { label: "Fetch", hint: "git fetch --prune", disabled: this.owner.job?.state === "running" }, () =>
+            menuRow("gb-fetch", { label: "Fetch", hint: "git fetch --prune", disabled: this.owner.job?.state === "running" }, () =>
               this.pick((cx) => this.owner.command("Fetching", ["fetch", "--prune"], cx)),
             ),
           ),

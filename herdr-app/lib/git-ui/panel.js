@@ -1,6 +1,6 @@
 // @ts-check
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, settings, panes, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
 import { setShared, shared } from "../config/state.js";
 import { DiffReview, fileTree, highlightDiff, plain } from "../review/review-core.js";
@@ -11,8 +11,8 @@ import { GIT_AT, activeSpace, gitSource, sideShown, takeFocus } from "../panels/
 import { agentsIn, send, takesMessages } from "../agents/providers.js";
 import { BranchPopup, HEIGHT } from "./branches.js";
 import { plural } from "./widgets.js";
-import { anchor, openDialog, togglePopover } from "../ui/popover.js";
-import { button, field, iconButton, loading } from "../ui/controls.js";
+import { openDialog, togglePopover } from "../ui/popover.js";
+import { branchButton, button, dot, empty, field, iconButton, loading, textareaState } from "../ui/controls.js";
 import { icon } from "../ui/icons.js";
 import { HEIGHT as CONTROL, ICON, RADIUS, TEXT, colors, mono, tint } from "../ui/tokens.js";
 import { contextMenu, openMenu } from "../ui/menu.js";
@@ -194,7 +194,7 @@ export class GitPanel extends DiffReview {
     this.search.on("change", () => {
       this.searchAt = Date.now() + 250;
     });
-    this.message = TextareaState.new({ placeholder: "Commit message" });
+    this.message = textareaState({ placeholder: "Commit message", minRows: 3, maxRows: 10 });
     this.message.on("change", (_e, cx) => {
       const filled = Boolean(this.message.value().trim());
       if (filled !== this.filled) {
@@ -625,33 +625,34 @@ export class GitPanel extends DiffReview {
     return v_flex()
       .flex_1()
       .w_full()
-      .items_center()
       .justify_center()
-      .gap(10)
       .p(24)
-      .child(icon("git-branch", { size: ICON.xl, color: t.dim }))
-      .child(div().text_size(14).font_semibold().child("Not a git repository yet"))
-      .child(div().max_w(460).truncate().font_family(this.mono).text_size(11.5).text_color(t.dim).child(this.cwd))
-      .when(atHome, (el) =>
-        el.child(
-          div()
-            .max_w(420)
-            .text_center()
-            .whitespace_normal()
-            .text_color(t.ansi3)
-            .child("This is your home folder: everything in it would count as part of the repository."),
-        ),
-      )
       .child(
-        div()
-          .pt(6)
-          .child(
-            button("gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), {
-              kind: "primary",
-              disabled: Boolean(this.creating),
-              tip: "git init in this folder",
-            }),
-          ),
+        empty({
+          icon: "git-branch",
+          title: "Not a git repository yet",
+          text: this.cwd,
+          action: v_flex()
+            .gap(10)
+            .items_center()
+            .when(atHome, (el) =>
+              el.child(
+                div()
+                  .max_w(420)
+                  .text_center()
+                  .whitespace_normal()
+                  .text_color(t.working)
+                  .child("This is your home folder: everything in it would count as part of the repository."),
+              ),
+            )
+            .child(
+              button("gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), {
+                kind: "primary",
+                disabled: Boolean(this.creating),
+                tip: "git init in this folder",
+              }),
+            ),
+        }),
       );
   }
 
@@ -1512,7 +1513,7 @@ export class GitPanel extends DiffReview {
     cx.spawn((cx) => this.follow(job, cx));
   }
 
-  /** The branch popover's key: its control is marked with anchor(el, branchKey()). */
+  /** The branch popover's key: its control (a branchButton) hangs it from there. */
   branchKey() {
     return `branches-${this.id}`;
   }
@@ -1618,7 +1619,7 @@ export class GitPanel extends DiffReview {
       .overflow_hidden()
       .bg(t.background)
       .text_color(t.foreground)
-      .text_size(12.5)
+      .text_size(TEXT.code)
       .on_size_change((size, cx) => {
         const width = size.width / /** @type {number} */ (settings().zoom ?? 1),
           kind = (/** @type {number} */ w) => [w < 700, Math.round(w / 20)].join();
@@ -1648,7 +1649,7 @@ export class GitPanel extends DiffReview {
     const unpushed = git.syncCounts(s, this.unpushed.size).ahead;
     const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
     return h_flex()
-      .h(40)
+      .h(CONTROL.header)
       .px(10)
       .gap(tight ? 2 : 4)
       .items_center()
@@ -1657,49 +1658,19 @@ export class GitPanel extends DiffReview {
       .border_color(t.border)
       .when(this.width >= 1000 && Boolean(this.repo), (el) => el.child(div().px(4).flex_none().text_color(t.muted).child(this.repo.name)))
       .child(
-        anchor(
-          h_flex()
-            .id("gp-branch")
-            .h(CONTROL.md)
-            .px(9)
-            .gap(6)
-            .min_w(0)
-            .max_w(340)
-            .items_center()
-            .rounded(RADIUS.control)
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.input)
-            .text_size(TEXT.body)
-            .cursor_pointer()
-            .hover((x) => x.bg(t.hover))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => {
-              if (s) this.branchMenu();
-            })
-            .child(icon("git-branch", { color: t.muted }))
-            .child(
-              div()
-                .min_w(0)
-                .truncate()
-                .child(
-                  this.view ? this.view.name : s ? (s.branch ?? (this.op?.head ? `${this.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`)) : "…",
-                ),
-            )
-            .child(icon("chevron-down", { size: ICON.sm, color: t.dim })),
-          this.branchKey(),
-        ),
-      )
-      .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) =>
-        el.child(
-          div()
-            .px(5)
-            .flex_none()
-            .text_size(TEXT.meta)
-            .text_color(t.dim)
-            .tooltip(`${s.ahead} to push, ${s.behind} to pull (${s.upstream})`)
-            .child(`↑${s.ahead} ↓${s.behind}`),
-        ),
+        div()
+          .min_w(0)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(
+            branchButton(
+              "gp-branch",
+              this.view ? this.view.name : s ? (s.branch ?? (this.op?.head ? `${this.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`)) : "…",
+              () => {
+                if (s) this.branchMenu();
+              },
+              { popover: this.branchKey(), ahead: this.view ? 0 : (s?.ahead ?? 0), behind: this.view ? 0 : (s?.behind ?? 0), maxWidth: 300, size: "md" },
+            ),
+          ),
       )
       .child(div().flex_1())
       .child(button("gp-fetch", "Fetch", (_e, cx) => this.command("Fetching", ["fetch", "--prune"], cx), { kind: "ghost", disabled: off }))
@@ -1741,7 +1712,7 @@ export class GitPanel extends DiffReview {
       own = b.twin ?? b,
       here = this.status?.branch ?? "a detached commit";
     return h_flex()
-      .h(34)
+      .h(CONTROL.header)
       .px(12)
       .gap(8)
       .items_center()
@@ -1769,7 +1740,7 @@ export class GitPanel extends DiffReview {
       op = this.op,
       running = this.job?.state === "running";
     return h_flex()
-      .min_h(40)
+      .min_h(CONTROL.header)
       .py(6)
       .px(12)
       .gap(8)
@@ -1779,13 +1750,7 @@ export class GitPanel extends DiffReview {
       .bg(tint(t.ansi3, 0.08))
       .border_b(1)
       .border_color(t.border)
-      .child(
-        div()
-          .size(8)
-          .flex_none()
-          .rounded(4)
-          .bg(left ? t.ansi3 : t.ansi2),
-      )
+      .child(dot(left ? "working" : "done"))
       .child(
         div()
           .min_w(0)
@@ -1831,11 +1796,11 @@ export class GitPanel extends DiffReview {
       .bg(running ? t.surface : tint(t.ansi1, 0.07))
       .child(
         h_flex()
-          .h(34)
+          .h(CONTROL.header)
           .px(12)
           .gap(8)
           .items_center()
-          .child(running ? icon("loader-circle", { size: ICON.sm, color: t.muted }).spin(900) : div().size(8).rounded(4).bg(t.ansi1))
+          .child(running ? icon("loader-circle", { size: ICON.sm, color: t.muted }).spin(900) : dot("blocked"))
           .child(
             div()
               .flex_1()
@@ -1927,13 +1892,7 @@ export class GitPanel extends DiffReview {
       .rounded(RADIUS.dialog)
       .text_color(t.foreground)
       .text_size(TEXT.body)
-      .child(
-        div()
-          .text_size(TEXT.title + 0.5)
-          .font_semibold()
-          .whitespace_normal()
-          .child(d.title),
-      )
+      .child(div().text_size(TEXT.title).font_semibold().whitespace_normal().child(d.title))
       .when(Boolean(d.body), (el) =>
         el.child(
           v_flex()

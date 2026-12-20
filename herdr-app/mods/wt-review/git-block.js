@@ -1,12 +1,10 @@
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Textarea } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { settings } from "herdr";
 import { barAction, syncCounts } from "./lib/clients/git.js";
 import { ago, plural } from "./lib/git-ui/widgets.js";
-import { button, iconButton } from "./lib/ui/controls.js";
-import { icon } from "./lib/ui/icons.js";
-import { anchor } from "./lib/ui/popover.js";
-import { HEIGHT, ICON, RADIUS, TEXT, tint } from "./lib/ui/tokens.js";
+import { branchButton, button, checkbox, dot, iconButton, section, splitButton, textarea } from "./lib/ui/controls.js";
+import { HEIGHT, TEXT, tint } from "./lib/ui/tokens.js";
 
 // What goes to git in the Changes pane: History › under the tree, and the git bar across the bottom (branch, ↑↓, one
 // action; the commit message opens above it). `g` is the pane's GitPanel (git/panel.js), drawn here instead of its own shell.
@@ -25,35 +23,33 @@ export function historyBar(review, g, t) {
   };
   const head = h_flex()
     .id("wr-history")
-    .h(30)
+    .h(HEIGHT.md)
     .px(10)
-    .gap(6)
     .flex_none()
     .items_center()
-    .cursor_pointer()
-    .text_size(12)
     .border_t(1)
     .border_color(t.border)
-    .hover((s) => s.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click(toggle)
-    .child(icon(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim }))
-    .child(div().flex_none().text_color(t.muted).child("History"))
-    .when(!open && Boolean(last), (el) =>
-      el.child(
-        div()
-          .min_w(0)
-          .truncate()
-          .text_color(t.dim)
-          .child(`· last: ${last.subject || "(no message)"} · ${ago(last.at)}`),
-      ),
+    .child(
+      section("wr-history-head", "History", {
+        folded: !open,
+        onFold: toggle,
+        action:
+          !open && last
+            ? div()
+                .min_w(0)
+                .truncate()
+                .text_size(TEXT.meta)
+                .child(`last: ${last.subject || "(no message)"} · ${ago(last.at)}`)
+            : undefined,
+      }).flex_1(),
     );
   if (!open) return head;
   return v_flex().flex_1().min_h(0).w_full().child(head).child(div().flex_1().min_h(0).w_full().child(g.parts.history));
 }
 
-// The bar across the bottom of the pane: the branch with what it has to send (↑, yellow) or to take (↓, teal), shown
-// only when there is some, and the one action that makes sense now (barAction). Fetch runs by itself (main.js) and is
+// The bar across the bottom of the pane: the branch with what it has to send (↑) or to take (↓), shown only when there
+// is some, and the one action that makes sense now (barAction). Fetch runs by itself (main.js) and is
 // in the branch menu.
 export function gitBar(review, g, t) {
   const s = g.status,
@@ -63,22 +59,10 @@ export function gitBar(review, g, t) {
     n = g.staged();
   const act = off ? { main: null, quiet: null } : barAction({ staged: n, ahead, behind });
   const name = g.view ? g.view.name : s ? (s.branch ?? (g.op?.head ? `${g.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`)) : "…";
-  const count = (arrow, k, tone, tip) =>
-    h_flex()
-      .id(`wr-${arrow}`)
-      .gap(2)
-      .flex_none()
-      .items_center()
-      .text_size(TEXT.body)
-      .font_semibold()
-      .text_color(tone)
-      .tooltip(tip)
-      .child(icon(arrow === "up" ? "arrow-up" : "arrow-down", { size: ICON.sm }))
-      .child(String(k));
   const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
   return h_flex()
     .id("wr-git-bar")
-    .h(40)
+    .h(HEIGHT.header)
     .px(10)
     .gap(10)
     .flex_none()
@@ -89,31 +73,15 @@ export function gitBar(review, g, t) {
     .border_color(t.border)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .child(
-      anchor(
-        h_flex()
-          .id("wr-branch")
-          .h(HEIGHT.md)
-          .px(7)
-          .gap(6)
-          .min_w(0)
-          .items_center()
-          .rounded(RADIUS.control)
-          .text_size(TEXT.body)
-          .cursor_pointer()
-          .hover((x) => x.bg(t.hover))
-          .tooltip("Branches: switch, create, merge / rebase, fetch")
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => {
-            if (s) g.branchMenu("above-start");
-          })
-          .child(icon("git-branch", { color: t.muted }))
-          .child(div().min_w(0).truncate().child(name))
-          .child(icon("chevron-down", { size: ICON.sm, color: t.dim })),
-        g.branchKey(),
+      branchButton(
+        "wr-branch",
+        name,
+        () => {
+          if (s) g.branchMenu("above-start");
+        },
+        { popover: g.branchKey(), ahead: g.view ? 0 : ahead, behind: g.view ? 0 : behind, maxWidth: 260, size: "md" },
       ),
     )
-    .when(ahead > 0 && !g.view, (el) => el.child(count("up", ahead, t.ansi3, s?.upstream ? `${plural(ahead, "commit")} to push` : "Commits on no remote")))
-    .when(behind > 0 && !g.view, (el) => el.child(count("down", behind, t.ansi6, `${plural(behind, "commit")} to pull from ${s.upstream}`)))
     .child(div().flex_1())
     .when(act.quiet === "push", (el) => el.child(button("wr-push-quiet", `Push ${ahead}`, (_e, cx) => g.push(cx), { kind: "ghost", disabled: !canPush })))
     .when(act.main === "commit", (el) =>
@@ -164,9 +132,9 @@ export function composeArea(review, g, t) {
           .gap(6)
           .items_center()
           .text_size(TEXT.meta)
-          .text_color(t.ansi3)
+          .text_color(t.working)
           .tooltip("Its next commit may take your changes, or change what is staged")
-          .child(div().size(6).rounded(3).bg(t.ansi3))
+          .child(dot("working", { size: 6 }))
           .child(`${busy.program?.name ?? "An agent"} is working in this folder`),
       ),
     )
@@ -174,45 +142,49 @@ export function composeArea(review, g, t) {
       el.child(
         div()
           .text_size(TEXT.meta)
-          .text_color(t.ansi3)
+          .text_color(t.working)
           .whitespace_normal()
           .child("The last commit is already pushed: pushing the new one will need a force push"),
       ),
     )
     .child(
-      div()
-        .id("wr-commit-message")
-        .min_h(64)
-        .px(10)
-        .py(8)
-        .rounded(RADIUS.control)
-        .border_1()
-        .border_color(t.accent)
-        .bg(t.background)
-        .cursor_text()
-        .on_mouse_down("left", (_e, cx) => {
-          cx.stop_propagation();
-          g.message.focus();
-        })
-        .child(Textarea.new(g.message).w_full().text_size(12.5).text_color(t.foreground)),
+      textarea("wr-commit-message", g.message, { focused: true }).on_mouse_down("left", (_e, cx) => {
+        cx.stop_propagation();
+        g.message.focus();
+      }),
     )
     .child(
       h_flex()
         .gap(6)
         .items_center()
         .child(
-          button("wr-amend", g.amend ? "Amend: on" : "Amend", (_e, cx) => g.toggleAmend(cx), {
-            kind: g.amend ? "secondary" : "ghost",
-            disabled: !g.status?.oid,
-            tip: "Replace the last commit",
-          }),
+          h_flex()
+            .id("wr-amend")
+            .gap(4)
+            .items_center()
+            .text_size(TEXT.body)
+            .text_color(g.amend ? t.foreground : t.muted)
+            .tooltip("Replace the last commit")
+            .when(!g.status?.oid, (el) => el.opacity(0.45))
+            .when(Boolean(g.status?.oid), (el) => el.cursor_pointer().on_click((_e, cx) => g.toggleAmend(cx)))
+            .child(
+              checkbox("wr-amend-box", Boolean(g.amend), (_e, cx) => {
+                if (g.status?.oid) g.toggleAmend(cx);
+              }),
+            )
+            .child("Amend"),
         )
         .child(div().flex_1())
         .child(button("wr-compose-cancel", "Cancel", (_e, cx) => closeCompose(review, g, cx), { kind: "ghost" }))
         .child(
-          button("wr-commit", g.amend ? "Amend" : "Commit", (_e, cx) => g.commitStaged(cx, false), { disabled: !can, tip: can ? "⌘↵" : "Write a message" }),
-        )
-        .child(button("wr-commit-push", g.amend ? "Amend & push" : "Commit & push", (_e, cx) => g.commitStaged(cx, true), { kind: "primary", disabled: !can })),
+          splitButton(
+            "wr-commit",
+            g.amend ? "Amend" : "Commit",
+            (_e, cx) => g.commitStaged(cx, false),
+            g.menuItems([{ label: g.amend ? "Amend & push" : "Commit & push", disabled: !can, run: (cx) => g.commitStaged(cx, true) }]),
+            { kind: "primary", disabled: !can, tip: can ? "⌘↵" : "Write a message" },
+          ),
+        ),
     );
 }
 
@@ -227,7 +199,7 @@ export function commitSide(review, g, t) {
     .min_w(0)
     .child(
       h_flex()
-        .h(34)
+        .h(HEIGHT.header)
         .px(8)
         .gap(8)
         .flex_none()
@@ -264,7 +236,7 @@ export function diffBox(review, g) {
     .min_h(0)
     .h_full()
     .on_size_change((size, cx) => {
-      const width = size.width / (settings().zoom ?? 1);
+      const width = size.width / Number(settings().zoom ?? 1);
       if (Math.abs(width - (review.gitDiffWidth ?? 0)) < 1) return;
       review.gitDiffWidth = width;
       g.relayDiff();

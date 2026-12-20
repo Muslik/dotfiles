@@ -82,7 +82,7 @@ export function graphCell(t, row, height) {
         .left(x(row.col) - 4)
         .top(mid - 4)
         .size(8)
-        .rounded(4)
+        .rounded_full()
         .bg(color(row.color)),
     );
 }

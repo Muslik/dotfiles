@@ -1,5 +1,5 @@
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import { settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
 import { DiffReview, fileTree, hash, IMAGE } from "./lib/review/review-core.js";
 import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
@@ -24,8 +24,22 @@ import { agentsIn, appOf, send, takesMessages } from "./lib/agents/providers.js"
 import { gitSource } from "./lib/panels/panels.js";
 import { revertHunk, stagedCount } from "./lib/clients/git.js";
 import { plural } from "./lib/git-ui/widgets.js";
-import { button, checkbox, count, empty, iconButton, loading, pill, section, segments, tag } from "./lib/ui/controls.js";
-import { ICON, RADIUS, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
+import {
+  button,
+  checkbox,
+  count,
+  empty,
+  iconButton,
+  loading,
+  pill,
+  row as kitRow,
+  section,
+  segments,
+  tag,
+  textarea,
+  textareaState,
+} from "./lib/ui/controls.js";
+import { HEIGHT, ICON, RADIUS, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
@@ -411,8 +425,7 @@ export class LocalReview extends DiffReview {
   openComposer(key, l, cx, extra = {}) {
     if (this.composer?.key === key && this.composer.anchor.path === (l ? this.selected : null) && !extra.reply) return;
     this.composer?.state.release();
-    const state = TextareaState.new({ placeholder: "Comment for the agent…  ⌘↵ adds a draft · ⌥↵ asks the AI" });
-    state.set_auto_grow(3, 12);
+    const state = textareaState({ placeholder: "Comment for the agent…  ⌘↵ adds a draft · ⌥↵ asks the AI", minRows: 3, maxRows: 12 });
     state.on("submit", (_e, cx) => this.submitComposer(false, cx));
     // The buttons wake up with the first character typed and go quiet when the field is empty again.
     state.on("change", (_e, cx) => {
@@ -492,8 +505,7 @@ export class LocalReview extends DiffReview {
   followUpField(c, cx) {
     let field = this.followUps.get(c.id);
     if (!field) {
-      field = TextareaState.new({ placeholder: "Ask a follow-up…  ⌘↵ asks" });
-      field.set_auto_grow(1, 6);
+      field = textareaState({ placeholder: "Ask a follow-up…  ⌘↵ asks", minRows: 1, maxRows: 6 });
       field.on("submit", (_e, cx) => this.followUp(c, cx));
       this.followUps.set(c.id, field);
       this.redraw(cx);
@@ -524,8 +536,7 @@ export class LocalReview extends DiffReview {
 
   startEdit(c, cx) {
     if (this.editing.has(c.id)) return;
-    const state = TextareaState.new({ value: c.text });
-    state.set_auto_grow(2, 12);
+    const state = textareaState({ value: c.text, minRows: 2, maxRows: 12 });
     state.on("submit", (_e, cx) => this.saveEdit(c, cx));
     state.focus();
     this.editing.set(c.id, state);
@@ -1012,9 +1023,9 @@ export class LocalReview extends DiffReview {
       .overflow_hidden()
       .bg(t.background)
       .text_color(t.foreground)
-      .text_size(12.5)
+      .text_size(TEXT.code)
       .on_size_change((size, cx) => {
-        const width = size.width / (settings().zoom ?? 1),
+        const width = size.width / Number(settings().zoom ?? 1),
           wide = width >= 1100,
           narrow = width < 700;
         if (g && Math.abs(width - g.width) >= 1) {
@@ -1046,10 +1057,9 @@ export class LocalReview extends DiffReview {
         !this.state
           ? this.loading
             ? loading("Loading…")
-            : div()
-                .p(16)
-                .text_color(t.dim)
-                .child(this.cwd ? "" : "No folder to review")
+            : this.cwd
+              ? div()
+              : empty({ icon: "folder", title: "No folder to review" })
           : h_flex()
               .id("wr-body")
               .flex_1()
@@ -1069,14 +1079,14 @@ export class LocalReview extends DiffReview {
                         .child(left.w_full()),
                     )
                     .child(div().h(1).w_full().flex_none().bg(t.border))
-                    .child(h_flex().w_full().flex_1().min_h(0).child(this.rightSide(t, cx))),
+                    .child(h_flex().w_full().flex_1().min_h(0).child(this.rightSide(t))),
                 ),
               )
               .when(!this.narrow, (el) =>
                 el
                   .child(left.w(this.wide ? 280 : 240).flex_none())
                   .child(div().w(1).h_full().bg(t.border))
-                  .child(h_flex().flex_1().min_w(0).h_full().child(this.rightSide(t, cx))),
+                  .child(h_flex().flex_1().min_w(0).h_full().child(this.rightSide(t))),
               )
               .when(this.wide, (el) => el.child(div().w(1).h_full().bg(t.border)).child(this.sidePanel(t))),
       )
@@ -1098,7 +1108,7 @@ export class LocalReview extends DiffReview {
   }
 
   // The diff of the file picked, or what git shows instead: a commit of the History, a conflict being resolved.
-  rightSide(t, cx) {
+  rightSide(t) {
     const g = this.gitHere(),
       own = div()
         .flex_1()
@@ -1106,7 +1116,7 @@ export class LocalReview extends DiffReview {
         .min_h(0)
         .h_full()
         .flex()
-        .child(this.parts ? this.parts.diff : this.diffView(t, cx));
+        .child(this.parts ? this.parts.diff : this.diffView(t));
     if (!g?.parts) return own;
     if (g.sel.kind !== "wip") return commitSide(this, g, t);
     if (!g.conflictMode()) return own;
@@ -1202,51 +1212,57 @@ export class LocalReview extends DiffReview {
     const viewed = this.state ? files.filter((f) => this.isViewed(f)).length : 0;
     const drafts = this.drafts().length;
     const ai = this.ai;
+    // One row that never wraps: when narrow, the scope side scrolls and the AI status is cut, the actions stay whole.
     return h_flex()
-      .min_h(42)
+      .h(HEIGHT.header)
       .px(10)
-      .py(5)
       .gap(8)
       .items_center()
-      .flex_wrap()
       .flex_none()
       .border_b(1)
       .border_color(t.border)
       .child(
-        div()
-          .flex_none()
-          .text_size(TEXT.meta - 0.5)
-          .text_color(t.dim)
-          .tooltip("Nothing here goes to git")
-          .child("REVIEW · LOCAL"),
-      )
-      .when(Boolean(this.state), (el) =>
-        el
-          .child(
-            div()
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        h_flex()
+          .id("wr-top-scope")
+          .flex_1()
+          .min_w(0)
+          .h_full()
+          .gap(8)
+          .items_center()
+          .overflow_x_scroll()
+          .child(div().flex_none().text_size(TEXT.badge).text_color(t.dim).tooltip("Nothing here goes to git").child("REVIEW · LOCAL"))
+          .when(Boolean(this.state), (el) =>
+            el
               .child(
-                segments("wr-scope", scopes, scope, (id, cx) => {
-                  if (this.scopes[id]?.files) this.setScope(id, cx);
-                }),
-              ),
-          )
-          .child(div().text_size(TEXT.meta).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`)),
+                div()
+                  .flex_none()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .child(
+                    segments("wr-scope", scopes, scope, (id, cx) => {
+                      if (this.scopes[id]?.files) this.setScope(id, cx);
+                    }),
+                  ),
+              )
+              .child(div().text_size(TEXT.meta).text_color(t.dim).flex_none().child(`${viewed}/${files.length} viewed`)),
+          ),
       )
-      .child(div().flex_1())
       .when(drafts > 0, (el) => el.child(pill(`${drafts} draft${drafts > 1 ? "s" : ""}`, "working")))
       .when(Boolean(ai?.running), (el) =>
         el.child(
           h_flex()
+            .min_w(0)
+            .max_w(220)
             .gap(6)
             .items_center()
             .text_size(TEXT.meta)
             .text_color(t.muted)
             .child(icon("sparkles").loop("opacity", { from: 0.3, to: 1, period: 1200 }))
-            .child(`AI reviewing · ${ai.who}`),
+            .child(div().min_w(0).truncate().child(`AI reviewing · ${ai.who}`)),
         ),
       )
-      .when(Boolean(ai?.note) && !ai?.running, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(`AI: ${ai.note}`)))
+      .when(Boolean(ai?.note) && !ai?.running, (el) =>
+        el.child(div().min_w(0).max_w(220).truncate().text_size(TEXT.meta).text_color(t.dim).child(`AI: ${ai.note}`)),
+      )
       .when(Boolean(this.state), (el) =>
         el.child(
           button("wr-ai", "AI review", () => this.toggleAi(), { kind: "ghost", icon: "sparkles", disabled: Boolean(ai?.running), popover: this.keys.ai }),
@@ -1273,7 +1289,7 @@ export class LocalReview extends DiffReview {
         gone = f.type === "DELETE";
       return h_flex()
         .id(`wr-file-${i}`)
-        .h(26)
+        .h(HEIGHT.row)
         .pl(indent)
         .pr(8)
         .gap(6)
@@ -1290,7 +1306,7 @@ export class LocalReview extends DiffReview {
               ? checkbox(`wr-stage-${i}`, at.check, (_e, cx) => g.toggleStage([at], cx), {
                   tip: at.check === 1 ? "Staged: uncheck to unstage" : "Stage for the commit",
                 })
-              : div().w(18).flex_none(),
+              : div().w(HEIGHT.badge).flex_none(),
           ),
         )
         .when(Boolean(st), (el) => el.child(div().w(10).flex_none().text_size(TEXT.meta).font_semibold().text_color(t[st[1]]).child(st[0])))
@@ -1332,7 +1348,7 @@ export class LocalReview extends DiffReview {
         key: "x0",
         el: () =>
           h_flex()
-            .h(28)
+            .h(HEIGHT.md)
             .pl(8)
             .pr(8)
             .gap(6)
@@ -1366,46 +1382,30 @@ export class LocalReview extends DiffReview {
       items.push({
         key: "x3",
         el: () =>
-          h_flex()
-            .id("wr-elsewhere")
-            .h(26)
-            .px(8)
-            .gap(7)
-            .items_center()
-            .rounded(RADIUS.control)
-            .cursor_pointer()
-            .text_size(TEXT.body)
-            .when(this.selected === ELSEWHERE, (el) => el.bg(t.selected))
-            .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => {
+          kitRow("wr-elsewhere", {
+            title: "Comments on other files",
+            selected: this.selected === ELSEWHERE,
+            onClick: (_e, cx) => {
               this.selected = ELSEWHERE;
               this.redraw(cx);
-            })
-            .child(div().flex_1().min_w(0).truncate().child("Comments on other files"))
-            .child(badge(elsewhere)),
+            },
+            trailing: badge(elsewhere),
+          }),
       });
     }
     items.push({ key: "x4", el: () => div().px(8).pt(8).child(section("wr-s-general", "General")) });
     items.push({
       key: "x5",
       el: () =>
-        h_flex()
-          .id("wr-general")
-          .h(26)
-          .px(8)
-          .gap(7)
-          .items_center()
-          .rounded(RADIUS.control)
-          .cursor_pointer()
-          .text_size(TEXT.body)
-          .when(this.selected === GENERAL, (el) => el.bg(t.selected))
-          .hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => {
+        kitRow("wr-general", {
+          title: "General comments",
+          selected: this.selected === GENERAL,
+          onClick: (_e, cx) => {
             this.selected = GENERAL;
             this.redraw(cx);
-          })
-          .child(div().flex_1().child("General comments"))
-          .when(general > 0, (el) => el.child(badge(general))),
+          },
+          trailing: badge(general),
+        }),
     });
     return this.scrollBox("wr-files", this.near(this.treeScroll, items, draw), { p: 6, scroll: this.treeScroll }).w_full();
   }
@@ -1417,7 +1417,7 @@ export class LocalReview extends DiffReview {
     const base =
       this.state.scope === "uncommitted" ? "HEAD" : this.state.scope === "since" ? "the last review" : (this.rev?.base ?? "base").replace(/^origin\//, "");
     return h_flex()
-      .h(34)
+      .h(HEIGHT.header)
       .px(12)
       .gap(8)
       .items_center()
@@ -1507,7 +1507,7 @@ export class LocalReview extends DiffReview {
       const cards = this.generalComments().map((c) => this.commentCard(t, c));
       const composer = this.composer && !this.composer.anchor.path ? [this.composerCard(t)] : [];
       return box([
-        h_flex().h(34).px(12).items_center().border_b(1).border_color(t.border).child(div().font_medium().child("General comments")),
+        h_flex().h(HEIGHT.header).px(12).items_center().border_b(1).border_color(t.border).child(div().font_medium().child("General comments")),
         ...cards,
         ...composer,
         ...(composer.length
@@ -1539,7 +1539,7 @@ export class LocalReview extends DiffReview {
           .child(`${x.path}${x.line ? `:${x.line}` : ""}`);
       return box([
         h_flex()
-          .h(34)
+          .h(HEIGHT.header)
           .px(12)
           .gap(8)
           .items_center()
@@ -1567,7 +1567,7 @@ export class LocalReview extends DiffReview {
         ...diff.threads.map(card),
       ]);
     }
-    const rows = [{ h: 34, kind: "header" }, ...this.rowsOf(entry, diff.threads)];
+    const rows = [{ h: HEIGHT.header, kind: "header" }, ...this.rowsOf(entry, diff.threads)];
     if (this.composer) {
       const at = this.composer.afterThread
         ? rows.findIndex((r) => r.kind === "thread" && r.thread.id === this.composer.afterThread)
@@ -1604,7 +1604,7 @@ export class LocalReview extends DiffReview {
       .my(8)
       .rounded(RADIUS.menu)
       .overflow_hidden()
-      .font_family(settings().ui_font ?? "Inter")
+      .font_family(String(settings().ui_font ?? "Inter"))
       .bg(t.surface)
       .border_1()
       .border_color(border);
@@ -1663,7 +1663,7 @@ export class LocalReview extends DiffReview {
                         .child(icon("sparkles", { size: ICON.sm }).loop("opacity", { from: 0.3, to: 1, period: 1200 }))
                         .child("Thinking…")
                     : q.error
-                      ? div().p(8).rounded(8).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1).child(q.error)
+                      ? div().p(8).rounded(RADIUS.menu).border_1().border_color(t.border).whitespace_normal().text_color(t.ansi1).child(q.error)
                       : TextView.markdown(`wr-ans-${q.id}`, q.answer ?? "").selectable(true),
                 ),
             ),
@@ -1675,20 +1675,27 @@ export class LocalReview extends DiffReview {
             .id(`wr-follow-${c.id}`)
             .mx(10)
             .mb(10)
-            .px(8)
-            .py(6)
-            .rounded(RADIUS.control)
-            .border_1()
-            .border_color(t.input)
-            .bg(t.background)
-            .cursor_text()
             .when(busy, (x) => x.opacity(0.6))
             .on_mouse_down("left", (_e, cx) => {
               cx.stop_propagation();
               this.followUpField(c, cx);
             })
             .child(
-              field ? Textarea.new(field).w_full().text_size(12.5).text_color(t.foreground) : div().text_size(12.5).text_color(t.dim).child("Ask a follow-up…"),
+              field
+                ? textarea(`wr-follow-field-${c.id}`, field)
+                : div()
+                    .h(HEIGHT.field)
+                    .px(10)
+                    .flex()
+                    .items_center()
+                    .cursor_text()
+                    .rounded(RADIUS.control)
+                    .border_1()
+                    .border_color(t.input)
+                    .bg(t.surface)
+                    .text_size(TEXT.title)
+                    .text_color(t.dim)
+                    .child("Ask a follow-up…"),
             ),
         ),
       );
@@ -1767,17 +1774,7 @@ export class LocalReview extends DiffReview {
             editing
               ? v_flex()
                   .gap(6)
-                  .child(
-                    div()
-                      .id(`wr-edit-${c.id}`)
-                      .p(8)
-                      .rounded(RADIUS.control)
-                      .border_1()
-                      .border_color(t.accent)
-                      .bg(t.background)
-                      .cursor_text()
-                      .child(Textarea.new(editing).w_full().text_size(12.5).text_color(t.foreground)),
-                  )
+                  .child(textarea(`wr-edit-${c.id}`, editing, { focused: true }))
                   .child(
                     h_flex()
                       .gap(6)
@@ -1842,18 +1839,12 @@ export class LocalReview extends DiffReview {
         div()
           .id("wr-composer-input")
           .m(10)
-          .p(8)
-          .rounded(RADIUS.control)
-          .border_1()
-          .border_color(t.input)
-          .bg(t.background)
-          .cursor_text()
           .on_key_down((e, cx) => {
             if (e.key !== "enter" || !e.modifiers.alt || e.modifiers.platform || e.modifiers.control) return;
             cx.stop_propagation();
             this.submitComposer(false, cx, true);
           })
-          .child(Textarea.new(c.state).w_full().text_size(12.5).text_color(t.foreground)),
+          .child(textarea("wr-composer-field", c.state, { focused: true })),
       )
       .child(
         h_flex()
@@ -2013,9 +2004,9 @@ export class LocalReview extends DiffReview {
       .gap(12)
       .bg(t.popover)
       .text_color(t.foreground)
-      .text_size(12.5)
+      .text_size(TEXT.body)
       .overflow_y_scrollbar()
-      .child(div().text_size(13.5).font_semibold().child("AI review"))
+      .child(div().text_size(TEXT.title).font_semibold().child("AI review"))
       .child(
         div()
           .text_size(TEXT.meta)
@@ -2056,9 +2047,9 @@ export class LocalReview extends DiffReview {
       .gap(12)
       .bg(t.popover)
       .text_color(t.foreground)
-      .text_size(12.5)
+      .text_size(TEXT.body)
       .overflow_y_scrollbar()
-      .child(div().text_size(13.5).font_semibold().child("Start an agent in this worktree"))
+      .child(div().text_size(TEXT.title).font_semibold().child("Start an agent in this worktree"))
       .child(
         div()
           .text_size(TEXT.meta)

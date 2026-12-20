@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import { props, settings, run, spaces, agents, checking, appHome, closeOverlay, nextCommand } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import {
@@ -22,9 +22,9 @@ import {
   setStatus,
 } from "./lib/clients/bitbucket.js";
 import { DiffReview, fileTree, highlightDiff, plain, IMAGE } from "./lib/review/review-core.js";
-import { ICON, RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
-import { button, empty, failure, iconButton, loading, pill, section, segments } from "./lib/ui/controls.js";
+import { avatar, button, empty, failure, iconButton, loading, pill, radio, section, segments, textarea, textareaState } from "./lib/ui/controls.js";
 import { confirm } from "./lib/ui/dialog.js";
 import { openDialog } from "./lib/ui/popover.js";
 import { chooser } from "./task.js";
@@ -85,7 +85,7 @@ export class ReviewView extends DiffReview {
     this.pendingScroll = false;
     this.gotoSeen = null;
     // Reopened after a minimize: come back to the same file, with all files listed.
-    const saved = shared(this.stateKey);
+    const saved = /** @type {any} */ (shared(this.stateKey));
     if (saved && sameRef(saved.ref, this.ref)) {
       this.selected = saved.selected ?? null;
       this.showResolved = saved.showResolved ?? this.showResolved;
@@ -287,8 +287,7 @@ export class ReviewView extends DiffReview {
 
   startReply(th, cx) {
     if (this.replying.has(th.id)) return;
-    const state = TextareaState.new({ placeholder: "Reply…  ⌘↵ to send" });
-    state.set_auto_grow(2, 10);
+    const state = textareaState({ placeholder: "Reply…  ⌘↵ to send", minRows: 2, maxRows: 10 });
     state.on("submit", (_e, cx) => this.sendReply(th, cx));
     this.replying.set(th.id, state);
     state.focus();
@@ -394,8 +393,7 @@ export class ReviewView extends DiffReview {
   openComposer(key, line, cx) {
     if (this.composer?.key === key && this.composer.anchor.path === this.selected) return;
     this.composer?.state.release();
-    const state = TextareaState.new({ placeholder: "Leave a comment…  ⌘↵ adds it" });
-    state.set_auto_grow(3, 12);
+    const state = textareaState({ placeholder: "Leave a comment…  ⌘↵ adds it", minRows: 3, maxRows: 12 });
     state.on("submit", (_e, cx) => this.submitComposer(this.reviewing(), cx));
     state.focus();
     this.composer = { key, anchor: this.anchorFor(line), state };
@@ -425,8 +423,7 @@ export class ReviewView extends DiffReview {
 
   startEdit(c, cx) {
     if (this.editing.has(c.id)) return;
-    const state = TextareaState.new({ value: c.text });
-    state.set_auto_grow(2, 12);
+    const state = textareaState({ value: c.text, minRows: 2, maxRows: 12 });
     state.focus();
     this.editing.set(c.id, state);
     this.redraw(cx);
@@ -467,8 +464,7 @@ export class ReviewView extends DiffReview {
         width: 560,
         height: 560,
         setup: (cx) => {
-          const summary = TextareaState.new({ placeholder: "Summary (optional)…" });
-          summary.set_auto_grow(3, 8);
+          const summary = textareaState({ placeholder: "Summary (optional)…", minRows: 3, maxRows: 8 });
           f.state = summary;
           f.redraw = chooser(cx)(() => {});
           return { summary };
@@ -622,7 +618,7 @@ export class ReviewView extends DiffReview {
       .border_color(t.border)
       .child(
         h_flex()
-          .h(32)
+          .h(HEIGHT.header)
           .px(12)
           .gap(8)
           .items_center()
@@ -653,7 +649,7 @@ export class ReviewView extends DiffReview {
       .child(
         h_flex()
           .id("rv-tools")
-          .h(36)
+          .h(HEIGHT.header)
           .px(10)
           .gap(8)
           .items_center()
@@ -682,7 +678,7 @@ export class ReviewView extends DiffReview {
           .child(iconButton("rv-next", "chevron-down", "Next unresolved", (_e, cx) => this.step(1, cx)))
           .child(div().flex_1())
           .children(this.reviewControls(t))
-          .child(div().w(1).h(18).bg(t.border))
+          .child(div().w(1).h(HEIGHT.badge).bg(t.border))
           .child(
             button(
               "rv-resolved",
@@ -725,7 +721,7 @@ export class ReviewView extends DiffReview {
       const b = badge(threads);
       return h_flex()
         .id(id)
-        .h(26)
+        .h(HEIGHT.row)
         .px(8)
         .gap(7)
         .items_center()
@@ -858,7 +854,7 @@ export class ReviewView extends DiffReview {
       ]);
     }
     const rows = [
-      { h: 34, kind: "header" },
+      { h: HEIGHT.header, kind: "header" },
       ...this.rowsOf(
         entry,
         diff.threads.filter((th) => th.pending || showThread(th)),
@@ -890,7 +886,7 @@ export class ReviewView extends DiffReview {
 
   fileHeader(t, name, dir, file) {
     return h_flex()
-      .h(34)
+      .h(HEIGHT.header)
       .px(12)
       .gap(8)
       .items_center()
@@ -924,7 +920,7 @@ export class ReviewView extends DiffReview {
           h_flex()
             .gap(8)
             .items_center()
-            .child(this.avatar(t, c.author))
+            .child(avatar(c.author))
             .child(div().font_semibold().child(c.author))
             .child(
               div()
@@ -945,17 +941,7 @@ export class ReviewView extends DiffReview {
           this.editing.has(c.id)
             ? v_flex()
                 .gap(6)
-                .child(
-                  div()
-                    .id(`rv-edit-${c.id}`)
-                    .p(8)
-                    .rounded(RADIUS.control)
-                    .border_1()
-                    .border_color(t.accent)
-                    .bg(t.background)
-                    .cursor_text()
-                    .child(Textarea.new(this.editing.get(c.id)).w_full().text_size(TEXT.body).text_color(t.foreground)),
-                )
+                .child(textarea(`rv-edit-${c.id}`, this.editing.get(c.id), { focused: true }))
                 .child(
                   h_flex()
                     .gap(6)
@@ -978,7 +964,7 @@ export class ReviewView extends DiffReview {
       .my(8)
       .rounded(RADIUS.menu)
       .overflow_hidden()
-      .font_family(settings().ui_font ?? "Inter")
+      .font_family(String(settings().ui_font ?? "Inter"))
       .bg(t.surface)
       .border_1()
       .border_color(pendingRoot ? tint(t.ansi3, 0.45) : focused ? t.accent : t.input)
@@ -990,18 +976,7 @@ export class ReviewView extends DiffReview {
             .mx(10)
             .mb(8)
             .gap(8)
-            .child(
-              div()
-                .id(`rv-reply-${th.id}`)
-                .p(8)
-                .rounded(RADIUS.control)
-                .border_1()
-                .border_color(t.accent)
-                .bg(t.background)
-                .cursor_text()
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .child(Textarea.new(state).w_full().text_size(TEXT.body).text_color(t.foreground)),
-            )
+            .child(textarea(`rv-reply-${th.id}`, state, { focused: true }).on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
             .child(
               h_flex()
                 .gap(6)
@@ -1068,21 +1043,14 @@ export class ReviewView extends DiffReview {
       .my(8)
       .rounded(RADIUS.menu)
       .overflow_hidden()
-      .font_family(settings().ui_font ?? "Inter")
+      .font_family(String(settings().ui_font ?? "Inter"))
       .bg(t.surface)
       .border_1()
       .border_color(t.accent)
       .child(
         div()
-          .id("rv-composer-input")
           .m(10)
-          .p(8)
-          .rounded(RADIUS.control)
-          .border_1()
-          .border_color(t.input)
-          .bg(t.background)
-          .cursor_text()
-          .child(Textarea.new(c.state).w_full().text_size(TEXT.body).text_color(t.foreground)),
+          .child(textarea("rv-composer-input", c.state, { focused: true })),
       )
       .child(
         h_flex()
@@ -1144,40 +1112,6 @@ export class ReviewView extends DiffReview {
 
   finishDialog(t, f, summary) {
     const drafts = pendingComments(this.draft);
-    const option = (value, title, hint, color) =>
-      h_flex()
-        .id(`rv-opt-${value}`)
-        .gap(10)
-        .items_start()
-        .p(10)
-        .rounded(RADIUS.menu)
-        .cursor_pointer()
-        .border_1()
-        .border_color(f.status === value ? t.accent : t.border)
-        .when(f.status === value, (el) => el.bg(tint(t.accent, 0.06)))
-        .on_click((_e, cx) => {
-          f.status = value;
-          cx.notify();
-        })
-        .child(
-          div()
-            .mt(2)
-            .size(14)
-            .rounded_full()
-            .border_color(f.status === value ? t.accent : t.muted)
-            .border_1()
-            .when(f.status === value, (el) => el.border_4()),
-        )
-        .child(
-          v_flex()
-            .child(
-              div()
-                .font_semibold()
-                .text_color(color ?? t.foreground)
-                .child(title),
-            )
-            .child(div().text_size(TEXT.meta).text_color(t.muted).child(hint)),
-        );
     const where = (root) => (root.path ? `${root.path.split("/").pop()}${root.line ? `:${root.line}` : ""}` : "general");
     return v_flex()
       .id("rv-finish")
@@ -1208,23 +1142,23 @@ export class ReviewView extends DiffReview {
                     : "No pending comments: only the verdict and the summary are published.",
               ),
           )
-          .child(
-            div()
-              .id("rv-finish-text")
-              .p(8)
-              .rounded(RADIUS.control)
-              .border_1()
-              .border_color(t.input)
-              .bg(t.background)
-              .cursor_text()
-              .flex_shrink_0()
-              .child(Textarea.new(summary).w_full().text_size(TEXT.body).text_color(t.foreground)),
-          )
+          .child(textarea("rv-finish-text", summary).flex_shrink_0())
           .when(!this.mine(), (el) =>
-            el
-              .child(option("UNAPPROVED", "Comment", "Publish without a verdict"))
-              .child(option("APPROVED", "Approve", "The PR can be merged", t.ansi2))
-              .child(option("NEEDS_WORK", "Needs work", "The author has to change something first", t.ansi3)),
+            el.child(
+              radio(
+                "rv-verdict",
+                [
+                  { value: "UNAPPROVED", label: "Comment", hint: "Publish without a verdict" },
+                  { value: "APPROVED", label: "Approve", hint: "The PR can be merged" },
+                  { value: "NEEDS_WORK", label: "Needs work", hint: "The author has to change something first" },
+                ],
+                f.status,
+                (value, cx) => {
+                  f.status = value;
+                  cx.notify();
+                },
+              ).flex_shrink_0(),
+            ),
           )
           .when(drafts.length > 0, (el) =>
             el.child(

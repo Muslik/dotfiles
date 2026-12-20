@@ -1,8 +1,9 @@
 // @ts-check
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Textarea } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { longList, plural } from "./widgets.js";
-import { button, checkbox, empty, section } from "../ui/controls.js";
+import { button, checkbox, dot, empty, section, splitButton, textarea } from "../ui/controls.js";
+import { HEIGHT, RADIUS, TEXT } from "../ui/tokens.js";
 
 /**
  * @typedef {import("gpui-kit").Context} Cx
@@ -27,14 +28,14 @@ function fileRow(p, t, f, indent, label) {
     solved = wip && !f.conflict && f.check === 1 && p.met.has(f.path);
   return h_flex()
     .id(`f-${f.path}`)
-    .h(26)
+    .h(HEIGHT.row)
     .pl(indent)
     .pr(8)
     .gap(6)
     .items_center()
-    .rounded(6)
+    .rounded(RADIUS.control)
     .cursor_pointer()
-    .text_size(12)
+    .text_size(TEXT.body)
     .when(p.selected === f.path, (el) => el.bg(t.selected))
     .when(p.selected !== f.path, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click((_e, cx) => {
@@ -53,7 +54,7 @@ function fileRow(p, t, f, indent, label) {
       div()
         .w(11)
         .flex_none()
-        .text_size(11)
+        .text_size(TEXT.meta)
         .font_semibold()
         .text_color(solved ? t.ansi2 : t[/** @type {keyof Theme} */ (tone)])
         .child(solved ? "✓" : letter),
@@ -66,9 +67,9 @@ function fileRow(p, t, f, indent, label) {
         .when(Boolean(f.from), (el) => el.tooltip(`Was ${f.from}`))
         .child(label ?? f.path.split("/").at(-1)),
     )
-    .when(Boolean(f.conflict), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(f.why)))
-    .when(!f.conflict && f.added > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.added}`)))
-    .when(!f.conflict && f.removed > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.removed}`)));
+    .when(Boolean(f.conflict), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(f.why)))
+    .when(!f.conflict && f.added > 0, (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.ansi2).child(`+${f.added}`)))
+    .when(!f.conflict && f.removed > 0, (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.ansi1).child(`−${f.removed}`)));
 }
 
 // Tree rows look their file up by path: the tree is kept while only the files' facts change.
@@ -98,12 +99,12 @@ export function filesView(p, t) {
       rest = files.filter((f) => !p.met.has(f.path));
     if (met.length)
       rows.push(
-        { key: "s:met", h: 24, el: () => section("gf-s-met", "Conflicts", { count: met.length }).px(8) },
-        ...met.map((f) => ({ key: `f:${f.path}`, h: 26, path: f.path, el: () => fileRow(p, t, f, 8) })),
+        { key: "s:met", h: HEIGHT.sm, el: () => section("gf-s-met", "Conflicts", { count: met.length }).px(8) },
+        ...met.map((f) => ({ key: `f:${f.path}`, h: HEIGHT.row, path: f.path, el: () => fileRow(p, t, f, 8) })),
       );
     if (rest.length)
       rows.push(
-        { key: "s:rest", h: 24, el: () => section("gf-s-rest", "Other changes", { count: rest.length }).px(8) },
+        { key: "s:rest", h: HEIGHT.sm, el: () => section("gf-s-rest", "Other changes", { count: rest.length }).px(8) },
         ...treeItems(p, t, new Set(rest.map((f) => f.path))),
       );
   } else rows.push(...treeItems(p, t, new Set(files.map((f) => f.path))));
@@ -117,7 +118,7 @@ export function filesView(p, t) {
       el.child(
         div()
           .absolute()
-          .top(44)
+          .top(HEIGHT.header + 8)
           .left(0)
           .right(0)
           .child(empty({ icon: p.sel.kind === "wip" ? "circle-check" : "files", title: p.sel.kind === "wip" ? "No uncommitted changes" : "No files changed" })),
@@ -131,13 +132,13 @@ function stageHeader(p, t, files) {
   const full = files.filter((f) => f.check === 1).length,
     staged = p.staged();
   return h_flex()
-    .h(34)
+    .h(HEIGHT.header)
     .pl(14)
     .pr(8)
     .gap(7)
     .items_center()
     .flex_none()
-    .text_size(11.5)
+    .text_size(TEXT.small)
     .text_color(t.dim)
     .when(files.length > 0, (el) =>
       el
@@ -158,7 +159,7 @@ function detail(p, t, files) {
   if (p.sel.kind === "compare") {
     return box.child(div().font_semibold().whitespace_normal().child(`${p.sel.name} → working tree`)).child(
       div()
-        .text_size(11.5)
+        .text_size(TEXT.small)
         .text_color(t.dim)
         .child(p.files ? `${plural(files.length, "file")} differ (new untracked files not shown)` : "Loading…"),
     );
@@ -194,7 +195,7 @@ function detail(p, t, files) {
     )
     .child(
       div()
-        .text_size(11.5)
+        .text_size(TEXT.small)
         .text_color(t.dim)
         .tooltip(c.email)
         .child(`${c.author} · ${when(c.at)}`),
@@ -203,7 +204,7 @@ function detail(p, t, files) {
       h_flex()
         .gap(4)
         .items_center()
-        .text_size(11.5)
+        .text_size(TEXT.small)
         .text_color(t.dim)
         .child(
           div()
@@ -227,7 +228,7 @@ function detail(p, t, files) {
     .child(
       h_flex()
         .gap(8)
-        .text_size(11.5)
+        .text_size(TEXT.small)
         .text_color(t.dim)
         .child(
           div()
@@ -269,10 +270,10 @@ export function formView(p, t) {
           .px(4)
           .gap(6)
           .items_center()
-          .text_size(11)
-          .text_color(t.ansi3)
+          .text_size(TEXT.meta)
+          .text_color(t.working)
           .tooltip("Its next commit may take your changes, or change what is staged")
-          .child(div().size(6).rounded(3).bg(t.ansi3))
+          .child(dot("working", { size: 6 }))
           .child(`${busy.program?.name ?? "An agent"} is working in this folder`),
       ),
     )
@@ -280,25 +281,17 @@ export function formView(p, t) {
       el.child(
         div()
           .px(4)
-          .text_size(11)
-          .text_color(t.ansi3)
+          .text_size(TEXT.meta)
+          .text_color(t.working)
           .whitespace_normal()
           .child("The last commit is already pushed: pushing the new one will need a force push"),
       ),
     )
     .child(
-      div()
-        .h(84)
-        .p(8)
-        .rounded(8)
-        .border_1()
-        .border_color(t.input)
-        .cursor_text()
-        .on_mouse_down("left", (_e, cx) => {
-          cx.stop_propagation();
-          p.message.focus();
-        })
-        .child(Textarea.new(p.message).size_full().text_size(12.5).text_color(t.foreground)),
+      textarea("gm-message", p.message).on_mouse_down("left", (/** @type {any} */ _e, /** @type {Cx} */ cx) => {
+        cx.stop_propagation();
+        p.message.focus();
+      }),
     )
     .child(
       h_flex()
@@ -311,7 +304,7 @@ export function formView(p, t) {
             .px(2)
             .items_center()
             .cursor_pointer()
-            .text_size(12)
+            .text_size(TEXT.body)
             .text_color(p.amend ? t.foreground : t.muted)
             .tooltip("Replace the last commit")
             .when(Boolean(p.status?.oid), (el) => el.on_click((_e, cx) => p.toggleAmend(cx)))
@@ -323,13 +316,14 @@ export function formView(p, t) {
             .child("Amend"),
         )
         .child(div().flex_1())
-        .child(button("gm-push", "Commit & push", (_e, cx) => p.commitStaged(cx, true), { disabled: !can }))
         .child(
-          button("gm-commit", p.amend ? "Amend" : n ? `Commit ${n}` : "Commit", (_e, cx) => p.commitStaged(cx, false), {
-            kind: "primary",
-            disabled: !can,
-            tip: can ? "⌘↵" : n || p.amend ? "Write a message" : "Stage something first",
-          }),
+          splitButton(
+            "gm-commit",
+            p.amend ? "Amend" : n ? `Commit ${n}` : "Commit",
+            (_e, cx) => p.commitStaged(cx, false),
+            p.menuItems([{ label: p.amend ? "Amend & push" : "Commit & push", disabled: !can, run: (cx) => p.commitStaged(cx, true) }]),
+            { kind: "primary", disabled: !can, tip: can ? "⌘↵" : n || p.amend ? "Write a message" : "Stage something first" },
+          ),
         ),
     );
 }

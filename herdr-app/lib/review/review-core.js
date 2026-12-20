@@ -5,7 +5,7 @@ import { settings } from "herdr";
 import { highlightLines, tokenColor } from "../ui/highlight.js";
 import { iconButton } from "../ui/controls.js";
 import { icon as lucide } from "../ui/icons.js";
-import { ICON, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js";
 
 // The review window without its data source: file tree, diff rows with bat highlighting, the "+" gutter,
 // scroll areas and buttons. A source subclasses DiffReview and supplies:
@@ -52,18 +52,6 @@ import { ICON, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js";
 
 /** Image files, shown as pictures rather than diffed. */
 export const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
-/**
- * Up to two initials of a name.
- * @param {string} name
- * @returns {string}
- */
-export const initials = (name) =>
-  name
-    .split(/[\s.@_-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0].toUpperCase())
-    .join("");
 /**
  * A small stable number for a text (to pick a color).
  * @param {string} text
@@ -155,10 +143,10 @@ export function fileTree(files) {
     /** @param {Settled<F>} node @param {number} depth */
     const walk = (node, depth) => {
       for (const d of node.dirs) {
-        rows.push({ kind: "dir", h: 24, path: d.path, label: d.label, depth });
+        rows.push({ kind: "dir", h: HEIGHT.sm, path: d.path, label: d.label, depth });
         if (!collapsed.has(d.path)) walk(d, depth + 1);
       }
-      for (const file of node.files) rows.push({ kind: "file", h: 26, file, depth });
+      for (const file of node.files) rows.push({ kind: "file", h: HEIGHT.row, file, depth });
     };
     walk(tree, 0);
     return rows;
@@ -235,7 +223,7 @@ export function layoutRows(diff, tokens, showThread) {
   /** @type {Row<T>[]} */
   const body = [];
   for (const [hi, h] of diff.hunks.entries()) {
-    body.push({ kind: "hunk", h: 24, key: `h${hi}`, text: `@@ −${h.sourceLine},${h.sourceSpan} +${h.destinationLine},${h.destinationSpan} @@` });
+    body.push({ kind: "hunk", h: HEIGHT.sm, key: `h${hi}`, text: `@@ −${h.sourceLine},${h.sourceSpan} +${h.destinationLine},${h.destinationSpan} @@` });
     for (const [li, l] of h.lines.entries()) {
       body.push({ kind: "line", h: 20, key: `h${hi}l${li}`, line: l, tokens: tokens[hi][li] });
       for (const th of anchoredHere(l)) {
@@ -557,23 +545,6 @@ export class DiffReview {
     });
   }
 
-  /** A round badge with a person's initials. @param {Theme} t @param {string} name @returns {El} */
-  avatar(t, name) {
-    const palette = [t.ansi6, t.ansi3, t.ansi5, t.ansi4, t.ansi2];
-    return div()
-      .size(20)
-      .flex_none()
-      .rounded_full()
-      .flex()
-      .items_center()
-      .justify_center()
-      .bg(palette[hash(name) % palette.length])
-      .text_color(t.background)
-      .text_size(9)
-      .font_semibold()
-      .child(initials(name));
-  }
-
   /** The error under the bar, with a close button. @param {Theme} t @returns {El} */
   errorBar(t) {
     return h_flex()
@@ -667,7 +638,7 @@ export class DiffReview {
     const open = !this.collapsed.has(r.path);
     return h_flex()
       .id(`rv-dir-${r.i}`)
-      .h(24)
+      .h(HEIGHT.sm)
       .pl(4 + r.depth * 12)
       .pr(8)
       .gap(4)
@@ -738,7 +709,7 @@ export class DiffReview {
       .on_hover((h, cx) => {
         if (h) this.hoverAt(null, cx);
       })
-      .h(24)
+      .h(HEIGHT.sm)
       .items_center()
       .px(12)
       .bg(tint(t.accent, 0.06))
@@ -769,11 +740,11 @@ export class DiffReview {
         div()
           .w(104)
           .flex_none()
-          .text_size(11.5)
+          .text_size(TEXT.small)
           .text_color(tone)
           .child(`${num(added ? null : l.source, 5)}${num(removed ? null : l.destination, 6)}  ${added ? "+" : removed ? "−" : " "}`),
       )
-      .children(this.runs(t, r.tokens).map(([text, c]) => div().flex_none().text_size(12.5).text_color(c).child(text)));
+      .children(this.runs(t, r.tokens).map(([text, c]) => div().flex_none().text_size(TEXT.code).text_color(c).child(text)));
     return added || removed ? row.bg(tint(tone, 0.1)) : row.hover((s) => s.bg(tint(t.accent, 0.07)));
   }
 
@@ -812,7 +783,7 @@ export class DiffReview {
       .left(84)
       .top(at.top + 1)
       .id("ln-add")
-      .size(18)
+      .size(HEIGHT.badge)
       .rounded(RADIUS.control)
       .bg(t.accent)
       .text_color(t.accent_foreground ?? t.background)

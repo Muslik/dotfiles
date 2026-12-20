@@ -4,7 +4,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { shared } from "../config/state.js";
 import { longList } from "./widgets.js";
 import { button, empty, loading, section } from "../ui/controls.js";
-import { tint } from "../ui/tokens.js";
+import { HEIGHT, TEXT, tint } from "../ui/tokens.js";
 
 /**
  * @typedef {import("gpui-kit").Context} Cx
@@ -117,7 +117,7 @@ export function diffRows(p, { diff, tokens }) {
   /** @type {string | null} */
   let part = null;
   diff.hunks.forEach((h, i) => {
-    if (both && h.section !== part) rows.push({ key: `s${i}`, h: 24, label: h.section === "staged" ? "Staged" : "Not staged" });
+    if (both && h.section !== part) rows.push({ key: `s${i}`, h: HEIGHT.sm, label: h.section === "staged" ? "Staged" : "Not staged" });
     part = h.section;
     rows.push({ key: `h${i}`, h: h.section ? 30 : 24, hunk: h });
     /** @param {TokenCell | null} c @returns {Cell | null} */
@@ -157,7 +157,7 @@ const code = (p, t, lines) =>
 // One line of a diff, or one half of a side-by-side one; the rest of a wrapped line has no number.
 /** @param {GitPanel} p @param {Theme} t @param {Cell | null} cell @param {number} h @param {"old" | "now" | null} side @returns {El} */
 function lineOf(p, t, cell, h, side) {
-  const row = h_flex().flex_1().min_w(0).h(h).items_start().font_family(p.mono).text_size(12.5);
+  const row = h_flex().flex_1().min_w(0).h(h).items_start().font_family(p.mono).text_size(TEXT.code);
   if (!cell) return row.bg(t.surface);
   const l = cell.line,
     tone = toneOf(t, l),
@@ -174,7 +174,7 @@ function lineOf(p, t, cell, h, side) {
         .flex_none()
         .flex()
         .items_center()
-        .text_size(11.5)
+        .text_size(TEXT.small)
         .text_color(tone)
         .child(gutter),
     )
@@ -201,7 +201,7 @@ export function diffView(p, t) {
     name = parts.pop(),
     split = shared("git-panel.split") === true;
   const header = h_flex()
-    .h(36)
+    .h(HEIGHT.header)
     .flex_none()
     .px(10)
     .gap(6)
@@ -269,7 +269,7 @@ export function diffView(p, t) {
     .size_full()
     .min_h(0)
     .child(header)
-    .when(d.truncated, (el) => el.child(div().px(12).py(5).text_size(11.5).text_color(t.ansi3).child("Long diff: only its first 20,000 lines are shown")))
+    .when(d.truncated, (el) => el.child(div().px(12).py(5).text_size(TEXT.small).text_color(t.ansi3).child("Long diff: only its first 20,000 lines are shown")))
     .child(
       longList(
         p,
@@ -294,7 +294,7 @@ function hunkRow(p, t, r, f) {
     .gap(4)
     .items_center()
     .bg(tint(t.accent, 0.06))
-    .text_size(11.5)
+    .text_size(TEXT.small)
     .text_color(t.dim)
     .when(Boolean(h.section) && Boolean(h.patch) && !p.conflictMode(), (el) =>
       el

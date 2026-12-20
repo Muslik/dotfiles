@@ -5,7 +5,7 @@ import { theme } from "herdr";
 import * as git from "../clients/git.js";
 import { plural } from "./widgets.js";
 import { button, loading } from "../ui/controls.js";
-import { mono, tint, colors } from "../ui/tokens.js";
+import { HEIGHT, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js";
 
 /**
  * @typedef {import("gpui-kit").Context} Cx
@@ -236,7 +236,7 @@ export function conflictView(p, t) {
     narrow = p.width < 700;
   const n = c?.cards?.length ?? 0;
   const header = h_flex()
-    .h(36)
+    .h(HEIGHT.header)
     .flex_none()
     .px(10)
     .gap(6)
@@ -369,7 +369,16 @@ export function conflictView(p, t) {
             .map((x) => (beside ? x.h_full().border_l(1) : x.w_full().border_t(1)))
             .border_color(t.border)
             .child(
-              h_flex().h(26).flex_none().px(12).items_center().border_b(1).border_color(t.border).text_size(11).text_color(t.dim).child("RESULT · edit freely"),
+              h_flex()
+                .h(HEIGHT.row)
+                .flex_none()
+                .px(12)
+                .items_center()
+                .border_b(1)
+                .border_color(t.border)
+                .text_size(TEXT.meta)
+                .text_color(t.dim)
+                .child("RESULT · edit freely"),
             )
             .child(div().w_full().flex_1().min_h(0).child(Editor.new(c.state).size_full())),
         ),
@@ -384,7 +393,7 @@ function code(p, t, text, wash) {
   return v_flex()
     .w_full()
     .font_family(p.mono)
-    .text_size(12.5)
+    .text_size(TEXT.code)
     .when(Boolean(wash), (el) => el.bg(wash))
     .children(
       shown.map((/** @type {string} */ l) =>
@@ -417,12 +426,12 @@ function cardView(p, t, c, card, i, ours, theirs, showBase) {
   /** @param {Side} side @param {import("../ui/tokens.js").Color} color @param {string} id @param {string} text */
   const bar = (side, color, id, text) =>
     h_flex()
-      .h(30)
+      .h(HEIGHT.md)
       .px(10)
       .gap(8)
       .items_center()
       .bg(t.raised)
-      .text_size(11.5)
+      .text_size(TEXT.small)
       .child(div().min_w(0).max_w(240).truncate().text_color(color).child(side.name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(side.note))
       .child(
@@ -439,11 +448,11 @@ function cardView(p, t, c, card, i, ours, theirs, showBase) {
   const base = showBase ? c.baseOf(card) : null;
   return v_flex()
     .w_full()
-    .rounded(8)
+    .rounded(RADIUS.menu)
     .border_1()
     .border_color(t.input)
     .overflow_hidden()
-    .child(h_flex().h(24).px(12).items_center().text_size(11).text_color(t.dim).child(`line ${card.line}`))
+    .child(h_flex().h(HEIGHT.sm).px(12).items_center().text_size(TEXT.meta).text_color(t.dim).child(`line ${card.line}`))
     .child(code(p, t, card.before.map((/** @type {string} */ l) => `${l}\n`).join(""), null))
     .child(bar(ours, t.ansi3, "cx-ours", card.ours))
     .child(code(p, t, card.ours, tint(t.ansi3, 0.08)))
@@ -451,11 +460,11 @@ function cardView(p, t, c, card, i, ours, theirs, showBase) {
       el
         .child(
           h_flex()
-            .h(26)
+            .h(HEIGHT.row)
             .px(12)
             .items_center()
             .bg(t.surface)
-            .text_size(11.5)
+            .text_size(TEXT.small)
             .text_color(t.dim)
             .child(base === null ? "Base: not known for this block" : "Base: what both sides started from"),
         )
@@ -465,7 +474,7 @@ function cardView(p, t, c, card, i, ours, theirs, showBase) {
     .child(code(p, t, card.theirs, tint(t.ansi5, 0.11)))
     .child(
       h_flex()
-        .h(30)
+        .h(HEIGHT.md)
         .px(8)
         .gap(4)
         .justify_end()
@@ -499,7 +508,7 @@ function wholeFile(p, t, c, ours, theirs) {
       .p(12)
       .gap(10)
       .items_center()
-      .rounded(8)
+      .rounded(RADIUS.menu)
       .border_1()
       .border_color(t.input)
       .child(
@@ -511,7 +520,7 @@ function wholeFile(p, t, c, ours, theirs) {
           .child(
             div()
               .truncate()
-              .text_size(11.5)
+              .text_size(TEXT.small)
               .text_color(t.dim)
               .child(gone[n] ? "doesn't have this file" : side.note),
           ),

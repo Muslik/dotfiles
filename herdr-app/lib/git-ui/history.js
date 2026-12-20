@@ -2,9 +2,9 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
 import { ago, longList, plural } from "./widgets.js";
-import { button, empty, iconButton, pill, section, tag } from "../ui/controls.js";
+import { button, dot, empty, iconButton, pill, section, tag } from "../ui/controls.js";
 import { icon } from "../ui/icons.js";
-import { ICON, RADIUS } from "../ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT } from "../ui/tokens.js";
 import { graphCell } from "./graph.js";
 
 /**
@@ -35,7 +35,7 @@ export function historyRows(p) {
     const mine = p.unpushed.has(c.sha),
       name = mine ? "NOT PUSHED" : "PUSHED";
     if (grouped && name !== group) {
-      rows.push({ key: `g:${rows.length}`, h: 24, label: name });
+      rows.push({ key: `g:${rows.length}`, h: HEIGHT.sm, label: name });
       group = name;
     }
     rows.push({ key: `commit ${c.sha}`, h: ROW, commit: c, mine, lane: p.lanes?.[i] ?? null, sel: { kind: "commit", sha: c.sha } });
@@ -85,11 +85,7 @@ export function historyView(p, t) {
         del = files.reduce((n, f) => n + (f.removed ?? 0), 0),
         staged = p.staged();
       return row(r, [
-        div()
-          .size(8)
-          .flex_none()
-          .rounded(4)
-          .bg(files.length ? t.ansi3 : t.dim),
+        dot(files.length ? "working" : "idle"),
         v_flex()
           .flex_1()
           .min_w(0)
@@ -98,7 +94,7 @@ export function historyView(p, t) {
           .child(
             h_flex()
               .gap(6)
-              .text_size(11)
+              .text_size(TEXT.meta)
               .text_color(t.dim)
               .child(files.length ? plural(files.length, "file") : "nothing changed")
               .when(add > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${add}`)))
@@ -109,13 +105,7 @@ export function historyView(p, t) {
     }
     const c = r.commit;
     return row(r, [
-      r.lane
-        ? graphCell(t, r.lane, ROW)
-        : div()
-            .size(8)
-            .flex_none()
-            .rounded(4)
-            .bg(r.mine ? t.accent : t.dim),
+      r.lane ? graphCell(t, r.lane, ROW) : dot(r.mine ? "accent" : "idle"),
       v_flex()
         .flex_1()
         .min_w(0)
@@ -130,7 +120,7 @@ export function historyView(p, t) {
             .gap(5)
             .items_center()
             .overflow_hidden()
-            .text_size(11)
+            .text_size(TEXT.meta)
             .text_color(t.dim)
             .children(c.refs.slice(0, 2).map((n) => refTag(n)))
             .when(c.refs.length > 2, (el) =>
@@ -162,7 +152,7 @@ export function historyView(p, t) {
         .items_center()
         .child(
           h_flex()
-            .h(28)
+            .h(HEIGHT.md)
             .flex_1()
             .min_w(0)
             .px(8)
@@ -172,7 +162,7 @@ export function historyView(p, t) {
             .border_1()
             .border_color(t.input)
             .child(icon("search", { size: ICON.sm, color: t.dim }))
-            .child(Input.new(p.search).flex_1().min_w(0).text_size(12).text_color(t.foreground))
+            .child(Input.new(p.search).flex_1().min_w(0).text_size(TEXT.body).text_color(t.foreground))
             .when(Boolean(p.loadedQuery), (el) =>
               el.child(
                 iconButton(
