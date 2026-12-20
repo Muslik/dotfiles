@@ -44,12 +44,12 @@ class Handoff {
     cx.spawn(async (cx) => {
       try {
         const argv = this.picker.argv(await handoffPrompt(this.session, this.how));
-        if (!argv || argv.error) throw new Error(argv?.error ?? "Choose an agent");
+        if (!Array.isArray(argv)) throw new Error(argv?.error ?? "Choose an agent");
         start(this.folder ?? this.owner.folder(), argv);
         close();
       } catch (e) {
         this.busy = false;
-        this.error = String(e?.message ?? e);
+        this.error = String(e instanceof Error ? e.message : e);
         cx.notify();
       }
     });

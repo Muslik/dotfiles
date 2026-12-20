@@ -6,6 +6,7 @@ import { h_flex } from "gpui-base";
 import { agents, closeOverlay, openOverlay, props, run } from "herdr";
 import { setShared, shared } from "../config/state.js";
 import { contextMenu } from "../ui/menu.js";
+import { prompt } from "../ui/dialog.js";
 
 const DEFAULTS = {
   order: ["work", "personal"],
@@ -172,7 +173,7 @@ export function contextSections(store, t, collapsed, rows, draw) {
   return out;
 }
 
-// A section header's menu. The contexts mod does the changes (contexts.ask) and draws the name dialog.
+// A section header's menu. The contexts mod does the changes (contexts.ask).
 /** @param {string} id @returns {import("../ui/menu.js").MenuItem[]} */
 function sectionItems(id) {
   const cfg = config(),
@@ -180,8 +181,19 @@ function sectionItems(id) {
     last = cfg.order.length <= 1;
   /** @param {{ op: string, [more: string]: any }} op */
   const ask = (op) => setShared("contexts.ask", { ...op, at: Date.now() });
-  /** @param {string | null} value */
-  const edit = (value) => openOverlay({ mod: "contexts", kind: "dialog", width: 360, height: 150, props: { sectionEdit: value } });
+  /** A section's name: renames `value`, or adds a section when null. @param {string | null} value */
+  const edit = async (value) => {
+    const label = (
+      await prompt({
+        title: value ? "Rename section" : "New section",
+        value: value ? (cfg.contexts[value]?.label ?? "") : "",
+        placeholder: "Section name",
+        ok: value ? "Rename" : "Add",
+        validate: (v) => (v.trim() ? null : "A section needs a name"),
+      })
+    )?.trim();
+    if (label) ask(value ? { op: "rename", context: value, label } : { op: "add", label });
+  };
   return [
     {
       label: "Rename…",

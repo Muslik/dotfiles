@@ -1,6 +1,7 @@
 import { div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { appHome, exec, settings } from "herdr";
+import { TEXT } from "./lib/ui/tokens.js";
 
 // A picture a reviewed document shows. image() reads only from Herdr's own folder, so the file is copied (or downloaded)
 // to data/plans/img/<hash>.<ext> and measured. Resolves { path, width, height } with path relative to Herdr's folder.
@@ -64,7 +65,7 @@ export async function attachment(from) {
 
 // A picture of a review at full size in a window: fitted to it; a click (or Esc) closes it.
 export function pictureView(t, p, size, close, onSize) {
-  const z = settings().zoom || 1,
+  const z = Number(settings().zoom) || 1,
     W = (size?.width ?? 1200) / z - 40,
     H = (size?.height ?? 800) / z - 60;
   const k = Math.min(1, W / p.width, H / p.height),
@@ -81,5 +82,5 @@ export function pictureView(t, p, size, close, onSize) {
     .on_size_change((s, cx) => onSize(s, cx))
     .on_click(() => close())
     .child(image(p.path).w(w).h(h))
-    .when(Boolean(p.alt), (el) => el.child(div().text_size(12).text_color(t.dim).child(p.alt)));
+    .when(Boolean(p.alt), (el) => el.child(div().text_size(TEXT.body).text_color(t.dim).child(p.alt)));
 }

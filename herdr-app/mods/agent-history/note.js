@@ -59,8 +59,13 @@ export function addNote(review, note) {
 
 // Open a popup: mode picks what it shows; ask says what it is about ({ review, text?, range?, … }).
 // at: a point in window pixels (as events report it) · key + placement: from the control with that popover key.
+/**
+ * @param {any} ask
+ * @param {string} mode comment, global, markup, label, decide, attach
+ * @param {{ at?: { x: number, y: number }, point?: any, key?: string, placement?: import("./lib/ui/popover.js").Placement }} [where]
+ */
 export function openNote(ask, mode, { at, point, key, placement } = {}) {
-  const [width, height] = SIZE[mode],
+  const [width, height] = SIZE[/** @type {keyof typeof SIZE} */ (mode)],
     held = {};
   togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => state.render(colors()), {
     width,
@@ -129,7 +134,7 @@ export class NotePopup {
       try {
         this.attach([await attachment(from)]);
       } catch (e) {
-        this.error = String(e?.message ?? e);
+        this.error = String(e instanceof Error ? e.message : e);
         cx.notify();
       }
     });
@@ -153,7 +158,7 @@ export class NotePopup {
     return this.state?.value().trim() ?? "";
   }
 
-  save() {
+  save(_cx) {
     const a = this.ask,
       text = this.text;
     if (a.mode === "global") {
@@ -331,7 +336,7 @@ export class NotePopup {
             .gap(4)
             .items_center()
             .justify_center()
-            .rounded(10)
+            .rounded(RADIUS.dialog)
             .border_1()
             .border_dashed()
             .border_color(t.input)

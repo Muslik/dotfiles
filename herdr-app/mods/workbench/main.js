@@ -5,8 +5,8 @@ import { setShared, shared } from "./lib/config/state.js";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./lib/ui/space-icons.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
 import { HEIGHT, ICON, RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
-import { icon } from "./lib/ui/icons.js";
-import { button, failure, field, iconButton, loading, row, segments, tabs, tag } from "./lib/ui/controls.js";
+import { icon, programIcon } from "./lib/ui/icons.js";
+import { button, failure, field, iconButton, loading, meter, row, segments, tabs, tag } from "./lib/ui/controls.js";
 import { readJson, updateJson } from "./lib/config/store.js";
 import { migrateAndPublish, publish, pruneShared } from "./lib/config/workbench.js";
 import { methodsOf, defaultMethodId, normalized, METHOD_FIELDS, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
@@ -34,7 +34,8 @@ const SECTIONS = [
   ["keys", "Keys", "keyboard"],
   ["usage", "Usage", "clock"],
 ];
-const USAGE_AGENTS = PROVIDERS.filter((p) => p.usage).map((p) => [p.id, p.name, `icons/${p.id}.svg`]);
+/** The agents that report usage: [id, name, program (as Herdr's table draws it)]. @type {[string, string, { icon: string }][]} */
+const USAGE_AGENTS = PROVIDERS.filter((p) => p.usage).map((p) => [p.id, p.name, { icon: `icons/${p.id}.svg` }]);
 
 function left(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
@@ -76,14 +77,15 @@ const line = (argv) => shellLine(argv);
 let settingsDialog = null;
 let settingsClosedAt = 0;
 
-function toggleSettings() {
+/** Opens Workbench settings (at `section`), or closes them when open. @param {string} [section] */
+function toggleSettings(section) {
   if (settingsDialog) {
     closeOverlay(settingsDialog);
     settingsDialog = null;
     return;
   }
   if (Date.now() - settingsClosedAt < 400) return;
-  settingsDialog = openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} });
+  settingsDialog = openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: section ? { section } : {} });
 }
 
 export default withKit(
@@ -121,7 +123,7 @@ export default withKit(
         try {
           this.keys = await loadKeys(this.bench);
         } catch (e) {
-          this.keysError = String(e?.message ?? e);
+          this.keysError = String(e instanceof Error ? e.message : e);
         }
         cx.notify();
       });
@@ -317,7 +319,7 @@ export default withKit(
             .border_color(t.border)
             .child(button("wb-m-add", "Add method", (_e, cx) => this.addMethod(cx), { kind: "ghost", icon: "plus" })),
         );
-      const fieldRow = ([key, label]) =>
+      const fieldRow = (/** @type {readonly string[]} */ [key, label]) =>
         h_flex()
           .gap(12)
           .items_center()
@@ -624,13 +626,13 @@ export default withKit(
         migrateAndPublish()
           .then(pruneShared)
           .then(() => writePalette())
-          .catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })),
+          .catch((e) => notify({ title: "Workbench settings not loaded", body: String(e instanceof Error ? e.message : e), level: "error" })),
       );
       const sync = `${appHome()}/tools/sync.py`;
       cx.spawn(async () => {
         const check = await exec("python3", [sync, "--check"]).catch(() => null);
         if (check?.code !== 3) return;
-        const r = await exec("python3", [sync]).catch((e) => ({ code: 1, stderr: String(e) }));
+        const r = await exec("python3", [sync]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
         if (r.code === 0) notify({ title: "Herdr updated its mods", body: "Workbench re-applied its changes to them.", level: "success" });
         else
           notify({
@@ -660,11 +662,17 @@ export default withKit(
 
     loadUsage(cx) {
       cx.spawn(async (cx) => {
-        const [r, b] = await Promise.all([exec("python3", [`${appHome()}/mods/workbench/usage.py`]).catch(() => null), readJson("workbench.json")]);
+        const [r, b] = await Promise.all([
+          exec("python3", [`${appHome()}/mods/workbench/usage.py`]).catch((e) => ({ code: 1, stdout: "", stderr: String(e instanceof Error ? e.message : e) })),
+          readJson("workbench.json"),
+        ]);
         try {
-          this.usage = JSON.parse(r?.stdout ?? "null");
-        } catch {
+          if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").at(-1) || `usage.py exited with ${r.code}`);
+          this.usage = JSON.parse(r.stdout || "null");
+          this.usageError = null;
+        } catch (e) {
           this.usage = null;
+          this.usageError = String(e instanceof Error ? e.message : e);
         }
         this.usagePrefs = b.data.usage ?? {};
         this.usageRead = true;
@@ -677,25 +685,23 @@ export default withKit(
       return USAGE_AGENTS.filter(([key]) => this.usagePrefs[key] !== false && this.usage?.[key]);
     }
 
-    bar(t, leftPct, width = 46) {
-      const c = leftPct <= 15 ? t.ansi1 : leftPct <= 40 ? t.ansi3 : t.muted;
-      return div()
-        .w(width)
-        .h(5)
-        .flex_none()
-        .rounded(3)
-        .bg(t.raised)
-        .child(
-          div()
-            .h_full()
-            .rounded(3)
-            .bg(c)
-            .w(Math.round((width * leftPct) / 100)),
-        );
+    // How much is left of a usage window: red at 15 % or less, orange at 40 % or less.
+    bar(leftPct, width = 46) {
+      return meter(leftPct / 100, { tone: leftPct <= 15 ? "blocked" : leftPct <= 40 ? "warn" : "idle", width });
+    }
+
+    openUsage(cx) {
+      this.loadUsage(cx);
+      togglePopover("usage", ({ close }) => this.usageDetail(this.t, close), {
+        width: 400,
+        height: 90 + Math.max(1, this.shownUsage().length) * 64,
+        placement: "above-start",
+      });
     }
 
     usageBar(t) {
       const shown = this.shownUsage();
+      const quiet = (text, tip) => div().text_color(t.dim).tooltip(tip).child(text);
       return h_flex()
         .id("usage-bar")
         .size_full()
@@ -706,42 +712,37 @@ export default withKit(
         .text_color(t.muted)
         .border_t(1)
         .border_color(t.border)
-        .when(shown.length > 0, (el) =>
-          el.child(
-            anchor(
-              h_flex()
-                .id("usage-open")
-                .h(HEIGHT.sm)
-                .px(4)
-                .mx(-4)
-                .gap(10)
-                .items_center()
-                .rounded(RADIUS.control)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground)),
-              "usage",
-            )
-              .on_click((_e, cx) => {
-                this.loadUsage(cx);
-                togglePopover("usage", ({ close }) => this.usageDetail(this.t, close), {
-                  width: 400,
-                  height: 90 + shown.length * 64,
-                  placement: "above-start",
-                });
-              })
-              .children(
-                shown.map(([key, , iconFile]) => {
-                  const ws = this.usage[key].windows.map(windowState);
-                  return h_flex()
-                    .gap(6)
-                    .items_center()
-                    .flex_none()
-                    .child(image(iconFile).size(ICON.md))
-                    .child(this.bar(t, ws[0].left))
-                    .child(div().child(ws.map((w) => `${w.left}%${w.resetIn ? ` ${w.resetIn}` : ""}`).join(" · ")));
-                }),
-              ),
-          ),
+        .child(
+          anchor(
+            h_flex()
+              .id("usage-open")
+              .h(HEIGHT.sm)
+              .px(4)
+              .mx(-4)
+              .gap(10)
+              .items_center()
+              .rounded(RADIUS.control)
+              .cursor_pointer()
+              .hover((s) => s.bg(t.hover).text_color(t.foreground)),
+            "usage",
+          )
+            .on_click((_e, cx) => this.openUsage(cx))
+            .when(Boolean(this.usageError), (el) => el.child(quiet("Usage unavailable", this.usageError)))
+            .when(!this.usageError && !shown.length, (el) => el.child(quiet("—", this.usageRead ? "No usage yet" : "Reading usage…")))
+            .children(
+              this.usageError
+                ? []
+                : shown.map(([key, , program]) => {
+                    const ws = this.usage[key].windows.map(windowState);
+                    return h_flex()
+                      .gap(6)
+                      .items_center()
+                      .flex_none()
+                      .child(programIcon(program))
+                      .child(this.bar(ws[0].left))
+                      .child(div().child(ws.map((w) => `${w.left}%${w.resetIn ? ` ${w.resetIn}` : ""}`).join(" · ")));
+                  }),
+            ),
         );
     }
 
@@ -775,13 +776,13 @@ export default withKit(
             .child(
               iconButton("ud-settings", "settings", "Usage settings", () => {
                 close();
-                openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "usage" } });
+                toggleSettings("usage");
               }),
             ),
         )
         .children(
           shown.length
-            ? shown.map(([key, name, iconFile]) => {
+            ? shown.map(([key, name, program]) => {
                 const u = this.usage[key],
                   ws = u.windows.map(windowState);
                 return v_flex()
@@ -793,7 +794,7 @@ export default withKit(
                     h_flex()
                       .gap(8)
                       .items_center()
-                      .child(image(iconFile).size(ICON.md))
+                      .child(programIcon(program))
                       .child(div().font_semibold().child(name))
                       .child(note(t, ws[0].resetIn ? `resets in ${ws[0].resetIn}` : "reset"))
                       .child(div().flex_1())
@@ -809,13 +810,19 @@ export default withKit(
                             .items_center()
                             .text_size(TEXT.meta)
                             .child(div().text_color(t.dim).child(w.label))
-                            .child(this.bar(t, w.left, 70))
+                            .child(this.bar(w.left, 70))
                             .child(div().child(`${w.left}% left`)),
                         ),
                       ),
                   );
               })
-            : [this.usageRead ? note(t, "No usage yet: Claude reports it while a session runs; Codex in its session files.") : loading("Loading…")],
+            : [
+                this.usageError
+                  ? failure("Usage unavailable", { text: this.usageError, retry: (_e, cx) => this.loadUsage(cx) })
+                  : this.usageRead
+                    ? note(t, "No usage yet: Claude reports it while a session runs; Codex in its session files.")
+                    : loading("Loading…"),
+              ],
         );
     }
 
@@ -834,14 +841,14 @@ export default withKit(
             .border_color(t.border)
             .bg(t.chrome)
             .children(
-              USAGE_AGENTS.map(([key, name, iconFile], n) =>
+              USAGE_AGENTS.map(([key, name, program], n) =>
                 h_flex()
                   .px(12)
                   .py(10)
                   .gap(10)
                   .items_center()
                   .when(n > 0, (el) => el.border_t(1).border_color(t.border))
-                  .child(image(iconFile).size(ICON.lg))
+                  .child(programIcon(program, ICON.lg))
                   .child(div().flex_1().child(name))
                   .child(
                     choose(
@@ -911,7 +918,7 @@ export default withKit(
           for (const [a, argv] of runs) a.run = argv;
           this.status = { text: "Saved" };
         } catch (e) {
-          this.status = { text: `Couldn't save: ${String(e?.message ?? e)}`, error: true };
+          this.status = { text: `Couldn't save: ${String(e instanceof Error ? e.message : e)}`, error: true };
         }
         cx.notify();
       });

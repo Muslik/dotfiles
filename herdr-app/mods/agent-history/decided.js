@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { history } from "./lib/clients/plannotator.js";
-import { ICON, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, iconButton, loading, pill, segments } from "./lib/ui/controls.js";
 
@@ -107,7 +107,7 @@ export class Decided {
       .py(6)
       .gap(8)
       .items_center()
-      .rounded(7)
+      .rounded(RADIUS.group)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
@@ -146,7 +146,7 @@ export class Decided {
       .py(4)
       .gap(8)
       .items_center()
-      .rounded(7)
+      .rounded(RADIUS.group)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
@@ -178,7 +178,7 @@ export class Decided {
       .py(5)
       .gap(8)
       .items_center()
-      .rounded(7)
+      .rounded(RADIUS.group)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
@@ -240,7 +240,7 @@ export class Decided {
               cx.notify();
             }),
           )
-          .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(d.title))
+          .child(div().flex_1().min_w(0).truncate().text_size(TEXT.prose).font_semibold().child(d.title))
           .child(this.pill(d)),
       )
       .child(
@@ -286,7 +286,7 @@ export class Decided {
               .px(20)
               .py(14)
               .font_family("Geist")
-              .text_size(14)
+              .text_size(TEXT.prose)
               .child(text == null ? loading("Loading…") : TextView.markdown(`dc-md-${d.id}-${o.part}`, text).selectable(true)),
           ),
       );

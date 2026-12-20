@@ -9,19 +9,16 @@ import { FLOATS, dockFloat, forgetFloat } from "./lib/panels/panels.js";
 
 // The bar of a floated pane's window: drag the window by it, put the pane back into its tab, or close it.
 export default class FloatBar extends View {
-  // A window whose pane was put back, closed or forgotten closes itself (a kept window comes back at start otherwise).
-  init(_props, cx) {
-    if (checking()) return;
-    cx.timer.every(500, () => {
-      const p = props() ?? {};
-      if (!(shared(FLOATS) ?? {})[p.key]) closeOverlay(p.overlay);
-    });
-  }
-
   render() {
     const t = colors(),
       p = props() ?? {},
       info = (shared(FLOATS) ?? {})[p.key];
+    // A window whose pane was put back, closed or forgotten closes itself (a kept window comes back at start otherwise).
+    // FLOATS is shared state: its change redraws this bar.
+    if (!info && !checking() && !this.closing) {
+      this.closing = true;
+      closeOverlay(p.overlay);
+    }
     const close = () => {
       forgetFloat(p.key);
       closeOverlay(p.overlay);

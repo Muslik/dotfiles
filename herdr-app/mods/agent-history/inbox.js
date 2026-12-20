@@ -26,7 +26,7 @@ import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
 import { TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { programIcon } from "./lib/ui/icons.js";
-import { empty, pill, segments, tag } from "./lib/ui/controls.js";
+import { empty, pill, row2, segments, tag } from "./lib/ui/controls.js";
 import { openReview, openSide, waiting } from "./lib/panels/panels.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { HistoryPanel } from "./history.js";
@@ -186,6 +186,10 @@ const onScreen = (tabId) => window()?.visible !== false && spaces().some((s) => 
 export class InboxWatch {
   constructor(cx) {
     this.reviews = null;
+    /** When each item was first and last seen, to show it without twitching. @type {Map<string, { first: number, last: number, item: any }>} */
+    this.seen = new Map();
+    /** How many reads in a row each review's drafts were without their review. @type {Map<string, number>} */
+    this.missing = new Map();
     if (checking()) return;
     this.notified = new Set(JSON.parse(localStorage.getItem(NOTIFIED) ?? "[]"));
     globalThis.inboxWatch?.watch?.cancel?.();
@@ -239,7 +243,7 @@ export class InboxWatch {
       try {
         this.reviews = await pending();
       } catch (e) {
-        console.log(`inbox: ${e?.message ?? e}`);
+        console.log(`inbox: ${e instanceof Error ? e.message : e}`);
       }
     } while (this.again);
     this.busy = false;
@@ -249,7 +253,7 @@ export class InboxWatch {
   // Without twitching: an agent that waits shows after 1.5 s of waiting and goes 3 s after it stopped; reviews at once.
   steady(fresh) {
     const now = Date.now(),
-      seen = (this.seen ??= new Map()),
+      seen = this.seen,
       out = [];
     for (const i of fresh) {
       const s = seen.get(i.id);
@@ -278,7 +282,6 @@ export class InboxWatch {
     }
     // Drafts of a review gone for about 20 s are dropped (one bad read of a pending file drops nothing).
     const live = new Set(this.reviews.map((r) => r.id));
-    this.missing ??= new Map();
     for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "inbox.edits", "inbox.panes", "reader.ai", "reader.thread"]) {
       const kept = shared(key) ?? {},
         gone = Object.keys(kept).filter((id) => !live.has(id));
@@ -331,7 +334,8 @@ const programOf = (terminal) =>
   null;
 
 function browse(it) {
-  if (it.url) exec("open", [it.url]).catch((e) => notify({ title: "Couldn't open the review", body: String(e?.message ?? e), level: "error" }));
+  if (it.url)
+    exec("open", [it.url]).catch((e) => notify({ title: "Couldn't open the review", body: String(e instanceof Error ? e.message : e), level: "error" }));
 }
 
 export class InboxPanel {
@@ -366,45 +370,23 @@ export class InboxPanel {
   }
 
   row(t, it) {
-    const selected = this.selected === it.id;
-    return h_flex()
-      .id(`ib-${it.id}`)
-      .flex_shrink_0()
-      .mx(6)
-      .px(10)
-      .py(7)
-      .gap(10)
-      .items_start()
-      .rounded(7)
-      .cursor_pointer()
-      .when(selected, (el) => el.bg(t.selected))
-      .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => {
+    return row2(`ib-${it.id}`, {
+      lead: programIcon(programOf(it.terminal)),
+      title: it.title,
+      subtitle: div().font_family(mono()).child(it.sub),
+      trailing: v_flex()
+        .items_end()
+        .gap(4)
+        .child(this.mark(t, it))
+        .child(div().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(age(it.since))),
+      selected: this.selected === it.id,
+      onClick: (_e, cx) => {
         this.open(it);
         cx.notify();
-      })
-      .child(
-        div()
-          .pt(2)
-          .flex_none()
-          .child(programIcon(programOf(it.terminal))),
-      )
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .gap(2)
-          .child(div().truncate().text_size(TEXT.title).font_medium().child(it.title))
-          .child(div().truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(it.sub)),
-      )
-      .child(
-        v_flex()
-          .flex_none()
-          .items_end()
-          .gap(4)
-          .child(this.mark(t, it))
-          .child(div().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(age(it.since))),
-      );
+      },
+    })
+      .flex_shrink_0()
+      .mx(6);
   }
 
   render(t, cx, items) {

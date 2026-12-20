@@ -5,12 +5,11 @@ import { setShared, shared } from "./lib/config/state.js";
 import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./lib/clients/plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
-import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
+import { openNote, addNote, command, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
 import { thread, addQuestion, ask, provider, clearThread } from "./ai.js";
 import { HEIGHT, ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
-import { anchor } from "./lib/ui/popover.js";
-import { button, count, empty, failure, iconButton, loading, pill, segments, tag } from "./lib/ui/controls.js";
+import { button, checkbox, count, empty, failure, iconButton, loading, pill, radio, segments, splitButton, tag } from "./lib/ui/controls.js";
 
 // A Plannotator review read and decided in Herdr, drawn like Plannotator: the document in blocks (blocks.js) with its
 // pictures, the annotation toolbar, notes on what you select (popups in note.js), and the decision button that changes
@@ -146,7 +145,7 @@ export class Reader {
         this.apply(text, cx);
         if (path) notify({ title: "Saved", body: path, level: "success", timeout: 1500 });
       } catch (e) {
-        this.error = `Couldn't save, your text is still in the editor: ${e?.message ?? e}`;
+        this.error = `Couldn't save, your text is still in the editor: ${e instanceof Error ? e.message : e}`;
       }
       this.saving = false;
       cx.notify();
@@ -299,7 +298,7 @@ export class Reader {
           this.revised = false;
         }
       } catch (e) {
-        this.error = String(e?.message ?? e);
+        this.error = String(e instanceof Error ? e.message : e);
       }
       cx.notify();
     });
@@ -314,7 +313,7 @@ export class Reader {
         try {
           this.images[b.image.src] = await fetchImage(b.image.src, base);
         } catch (e) {
-          this.images[b.image.src] = { error: String(e?.message ?? e) };
+          this.images[b.image.src] = { error: String(e instanceof Error ? e.message : e) };
         }
         cx.notify();
       });
@@ -322,7 +321,10 @@ export class Reader {
   }
 
   browser() {
-    if (this.item.url) exec("open", [this.item.url]).catch((e) => notify({ title: "Couldn't open the review", body: String(e?.message ?? e), level: "error" }));
+    if (this.item.url)
+      exec("open", [this.item.url]).catch((e) =>
+        notify({ title: "Couldn't open the review", body: String(e instanceof Error ? e.message : e), level: "error" }),
+      );
   }
 
   expand() {
@@ -423,7 +425,7 @@ export class Reader {
         this.onDone(cx);
       } catch (e) {
         this.busy = null;
-        this.error = `Couldn't send: ${e?.message ?? e}`;
+        this.error = `Couldn't send: ${e instanceof Error ? e.message : e}`;
         cx.notify();
       }
     });
@@ -474,7 +476,7 @@ export class Reader {
         this.onDone(cx);
       } catch (e) {
         this.busy = null;
-        this.error = `Couldn't close: ${e?.message ?? e}`;
+        this.error = `Couldn't close: ${e instanceof Error ? e.message : e}`;
         cx.notify();
       }
     });
@@ -520,7 +522,7 @@ export class Reader {
   }
 
   // The decision button: Approve ▾ with nothing to say, Send Feedback ▾ once there are notes; its menu as Plannotator's.
-  decision(t) {
+  decision() {
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit ? 1 : 0),
       approvable = this.doc?.gate !== false,
       plan = this.item.mode === "plan";
@@ -528,85 +530,31 @@ export class Reader {
       label = good ? "Approve" : "Send Feedback",
       action = good ? "approve" : "changes",
       many = `${n} annotation${n > 1 ? "s" : ""}`;
-    const items = n
-      ? [
-          { icon: "send", text: "Send with a note…", sub: `Add an overall note on top of your ${many}`, note: true, action: "changes" },
-          ...(approvable
-            ? [
-                {
-                  icon: "check",
-                  text: "Approve with notes",
-                  sub: `Approve; your ${many} ride along as non-blocking guidance`,
-                  action: "approve",
-                  color: "done",
-                },
-                {
-                  icon: "check",
-                  text: `Approve, discard ${many}…`,
-                  sub: "Asks to confirm: the annotations are not sent",
-                  action: "approve-discard",
-                  color: "ansi1",
-                },
-              ]
-            : []),
-        ]
-      : [
-          ...(approvable
-            ? [{ icon: "check", text: "Approve with a note…", sub: "Approve and send a short note with it", note: true, action: "approve", color: "done" }]
-            : []),
-          {
-            icon: "send",
-            text: plan ? "Request changes…" : "Send feedback…",
-            sub: "Write overall feedback, sent as a change request",
-            note: true,
-            action: "changes",
-          },
-        ];
+    const id = this.item.id;
+    /** @type {{ label: string, icon: import("./lib/ui/icons.js").IconName, action: string, note?: boolean, danger?: boolean }[]} */
+    const choices = [];
+    if (n) {
+      choices.push({ icon: "send", label: "Send with a note…", note: true, action: "changes" });
+      if (approvable)
+        choices.push(
+          { icon: "check", label: "Approve with notes", action: "approve" },
+          { icon: "check", label: `Approve, discard ${many}…`, action: "approve-discard", danger: true },
+        );
+    } else {
+      if (approvable) choices.push({ icon: "check", label: "Approve with a note…", note: true, action: "approve" });
+      choices.push({ icon: "send", label: plan ? "Request changes…" : "Send feedback…", note: true, action: "changes" });
+    }
+    const items = choices.map(({ note, action, ...it }) => ({
+      ...it,
+      onSelect: () => (note ? openNote({ review: id, then: action }, "global") : command(id, action)),
+    }));
     const busy = Boolean(this.busy);
     return stop(
-      h_flex()
-        .id("rd-decide")
-        .flex_none()
-        .h(HEIGHT.md)
-        .rounded(RADIUS.control)
-        .overflow_hidden()
-        .bg(good ? t.done : t.accent)
-        .text_color(t.accent_foreground)
-        .text_size(TEXT.body)
-        .font_semibold()
-        .when(busy, (el) => el.opacity(0.6))
-        .child(
-          h_flex()
-            .id("rd-decide-main")
-            .h_full()
-            .px(11)
-            .gap(6)
-            .items_center()
-            .when(!busy, (el) =>
-              el
-                .cursor_pointer()
-                .hover((s) => s.opacity(0.88))
-                .on_click((_e, cx) => this.send(action, cx)),
-            )
-            .child(icon(good ? "check" : "send"))
-            .child(busy ? "Sending…" : label),
-        )
-        .child(
-          h_flex()
-            .id("rd-decide-more")
-            .h_full()
-            .px(7)
-            .items_center()
-            .border_l(1)
-            .border_color(tint(t.background, 0.25))
-            .when(!busy, (el) =>
-              anchor(stop(el.cursor_pointer().hover((s) => s.opacity(0.88))), "rd-decide").on_click((_e, cx) => {
-                cx.stop_propagation();
-                openNote({ review: this.item.id, items }, "decide", { key: "rd-decide" });
-              }),
-            )
-            .child(icon("chevron-down")),
-        ),
+      splitButton("rd-decide", busy ? "Sending…" : label, (_e, cx) => this.send(action, cx), items, {
+        kind: "primary",
+        icon: good ? "check" : "send",
+        busy,
+      }),
     );
   }
 
@@ -686,7 +634,7 @@ export class Reader {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(8)
+        .rounded(RADIUS.menu)
         .border_1()
         .border_color(t.border)
         .bg(t.surface)
@@ -704,7 +652,7 @@ export class Reader {
       .child(
         div()
           .id(`rd-img-open-${k}`)
-          .rounded(8)
+          .rounded(RADIUS.menu)
           .overflow_hidden()
           .border_1()
           .border_color(t.border)
@@ -731,7 +679,7 @@ export class Reader {
     const top = !k ? 4 : b.kind === "heading" ? (b.level <= 2 ? 22 : 16) : b.kind === "item" && prev?.kind === "item" ? 2 : prev?.kind === "heading" ? 6 : 12;
     const pinning = this.modes.input === "pinpoint",
       hot = pinning && this.hovered === k;
-    const z = () => settings().zoom || 1;
+    const z = () => Number(settings().zoom) || 1;
     const wrap = (el) =>
       div()
         .id(`rd-b-${k}`)
@@ -751,7 +699,7 @@ export class Reader {
                 .mx(-6)
                 .px(5)
                 .py(2)
-                .rounded(6)
+                .rounded(RADIUS.control)
                 .border_1()
                 .cursor_pointer()
                 .border_color(hot ? t.accent : tint(t.background, 0))
@@ -791,7 +739,7 @@ export class Reader {
       if (z > b.start && a < end) view = view.highlight_range(Math.max(a, b.start) - b.start, Math.min(z, end) - b.start, color);
     };
     for (const n of this.notes) mark(n.start, n.end, n.type === "DELETION" ? tint(t.ansi1 ?? t.blocked, 0.25) : tint(t.accent, 0.25));
-    return wrap(div().font_family(PROSE).text_size(14.5).line_height(1.6).child(view));
+    return wrap(div().font_family(PROSE).text_size(TEXT.prose).line_height(1.6).child(view));
   }
 
   // A `:::question` block as a form, as Plannotator draws it: the choices to pick, or a field; a note under it.
@@ -841,89 +789,21 @@ export class Reader {
       .id(`rd-q-${q.key}`)
       .p(14)
       .gap(8)
-      .rounded(10)
+      .rounded(RADIUS.dialog)
       .border_1()
       .border_color(this.answered(q) ? tint(t.accent, 0.53) : t.input)
       .bg(t.surface)
       .font_family(PROSE)
-      .child(div().text_size(15).font_semibold().whitespace_normal().child(q.prompt))
+      .child(div().text_size(TEXT.prose).font_semibold().whitespace_normal().child(q.prompt))
       .when(Boolean(q.context?.trim()), (el) =>
         el.child(
           div()
-            .text_size(13)
+            .text_size(TEXT.title)
             .text_color(t.muted)
             .child(TextView.markdown(`rd-qc-${q.key}`, q.context)),
         ),
       )
-      .when(q.kind !== "text", (el) =>
-        el.child(
-          v_flex()
-            .gap(4)
-            .children(
-              q.choices.map((c, i) => {
-                const on = picked.has(c.label) || c.settled;
-                return h_flex()
-                  .id(`rd-qo-${q.key}-${i}`)
-                  .px(10)
-                  .py(8)
-                  .gap(10)
-                  .items_start()
-                  .rounded(8)
-                  .border_1()
-                  .border_color(on ? t.accent : tint(t.background, 0))
-                  .when(on, (x) => x.bg(tint(t.accent, 0.1)))
-                  .when(!c.settled, (x) =>
-                    x
-                      .cursor_pointer()
-                      .hover((s) => s.bg(t.hover))
-                      .on_click((_e, cx) => {
-                        const next = multi
-                          ? picked.has(c.label)
-                            ? [...picked].filter((l) => l !== c.label)
-                            : [...picked, c.label]
-                          : picked.has(c.label)
-                            ? []
-                            : [c.label];
-                        this.setAnswer(q.key, { selected: next });
-                        cx.notify();
-                      }),
-                  )
-                  .child(
-                    div()
-                      .mt(3)
-                      .size(15)
-                      .flex_none()
-                      .rounded(multi ? 4 : 8)
-                      .border_1()
-                      .border_color(on ? t.accent : t.input)
-                      .when(on, (x) => x.bg(t.accent))
-                      .when(on, (x) =>
-                        x
-                          .flex()
-                          .items_center()
-                          .justify_center()
-                          .child(icon("check", { size: ICON.sm, color: t.accent_foreground })),
-                      ),
-                  )
-                  .child(
-                    v_flex()
-                      .flex_1()
-                      .min_w(0)
-                      .gap(1)
-                      .child(
-                        h_flex()
-                          .gap(8)
-                          .items_center()
-                          .child(div().text_size(14).whitespace_normal().child(c.label))
-                          .when(c.recommended, (x) => x.child(pill("recommended", "done")))
-                          .when(c.settled, (x) => x.child(div().text_size(TEXT.meta).text_color(t.dim).child("decided"))),
-                      )
-                      .when(Boolean(c.description), (x) => x.child(div().text_size(12.5).text_color(t.dim).whitespace_normal().child(c.description))),
-                  );
-              }),
-            ),
-        ),
-      )
+      .when(q.kind !== "text", (el) => el.child(this.choices(t, q, multi, picked)))
       .when(q.kind === "text", (el) =>
         el.child(
           field(
@@ -944,35 +824,69 @@ export class Reader {
       );
   }
 
+  // A question's choices: radios for one answer, checkboxes for several. A decided one stays on and can't change.
+  choices(t, q, multi, picked) {
+    const hint = (c) => [c.recommended && "Recommended", c.settled && "Decided", c.description].filter(Boolean).join(" · ") || undefined;
+    if (!multi)
+      return radio(
+        `rd-qo-${q.key}`,
+        q.choices.map((c) => ({ value: c.label, label: c.label, hint: hint(c), disabled: Boolean(c.settled) })),
+        q.choices.find((c) => c.settled)?.label ?? [...picked][0] ?? null,
+        (value, cx) => {
+          this.setAnswer(q.key, { selected: [value] });
+          cx.notify();
+        },
+      );
+    return v_flex()
+      .gap(4)
+      .children(
+        q.choices.map((c, i) => {
+          const on = picked.has(c.label) || Boolean(c.settled);
+          const flip = (_e, cx) => {
+            this.setAnswer(q.key, { selected: on ? [...picked].filter((l) => l !== c.label) : [...picked, c.label] });
+            cx.notify();
+          };
+          const why = hint(c);
+          return h_flex()
+            .id(`rd-qo-${q.key}-${i}`)
+            .gap(8)
+            .items_start()
+            .text_size(TEXT.body)
+            .when(Boolean(c.settled), (x) => x.opacity(0.6))
+            .child(checkbox(`rd-qc-${q.key}-${i}`, on, c.settled ? () => {} : flip))
+            .child(
+              v_flex()
+                .min_w(0)
+                .gap(1)
+                .child(
+                  div()
+                    .min_h(HEIGHT.badge)
+                    .flex()
+                    .items_center()
+                    .when(!c.settled, (x) => x.cursor_pointer().on_click(flip))
+                    .child(c.label),
+                )
+                .when(Boolean(why), (x) => x.child(div().text_size(TEXT.meta).text_color(t.dim).whitespace_normal().child(why))),
+            );
+        }),
+      );
+  }
+
   // "+18 / −4 since last review", in the toolbar when there is an earlier version; a click shows the changes.
-  sinceLast(t) {
+  sinceLast(_t) {
     const d = memoDiff(this.previous, this.doc.original),
       add = d.filter((x) => x.kind === "add").length,
-      del = d.filter((x) => x.kind === "del").length;
-    return h_flex()
-      .id("rd-since")
-      .flex_none()
-      .h(HEIGHT.sm)
-      .px(8)
-      .gap(4)
-      .items_center()
-      .rounded(RADIUS.control)
-      .cursor_pointer()
-      .bg(t.surface)
-      .text_size(TEXT.meta)
-      .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => {
-        this.changes = this.changes === "version" ? false : "version";
+      del = d.filter((x) => x.kind === "del").length,
+      on = this.changes === "version";
+    return button(
+      "rd-since",
+      `+${add} / −${del} since last review`,
+      (_e, cx) => {
+        this.changes = on ? false : "version";
         cx.notify();
-      })
-      .child(div().text_color(t.done).child(`+${add}`))
-      .child(div().text_color(t.dim).child("/"))
-      .child(
-        div()
-          .text_color(t.ansi1 ?? t.blocked)
-          .child(`−${del}`),
-      )
-      .child(div().text_color(t.dim).child("since last review"));
+      },
+      { size: "sm", kind: on ? "secondary" : "ghost", icon: "file-diff", tip: on ? "Back to the document" : "Show the changes" },
+    );
   }
 
   // "2/3 answered", in the toolbar of a document with questions.
@@ -996,7 +910,7 @@ export class Reader {
           .child(
             div()
               .size(12)
-              .rounded(6)
+              .rounded(RADIUS.control)
               .border_2()
               .border_color(all ? t.done : t.dim)
               .when(all, (x) => x.bg(t.done)),
@@ -1024,7 +938,7 @@ export class Reader {
       .px(this.wide ? 40 : 20)
       .py(12)
       .font_family(mono())
-      .text_size(12.5)
+      .text_size(TEXT.code)
       .child(
         div()
           .pb(8)
@@ -1094,12 +1008,12 @@ export class Reader {
       .mx(10)
       .p(10)
       .gap(4)
-      .rounded(9)
+      .rounded(RADIUS.menu)
       .border_1()
       .border_color(t.border)
       .bg(t.surface)
       .font_family(PROSE)
-      .text_size(13)
+      .text_size(TEXT.title)
       .when(at >= 0, (el) =>
         el
           .cursor_pointer()
@@ -1164,12 +1078,12 @@ export class Reader {
       .mx(10)
       .p(10)
       .gap(4)
-      .rounded(9)
+      .rounded(RADIUS.menu)
       .border_1()
       .border_color(t.border)
       .bg(t.surface)
       .font_family(PROSE)
-      .text_size(13)
+      .text_size(TEXT.title)
       .child(
         h_flex()
           .gap(8)
@@ -1253,12 +1167,12 @@ export class Reader {
               .mx(10)
               .p(10)
               .gap(4)
-              .rounded(9)
+              .rounded(RADIUS.menu)
               .border_1()
               .border_color(t.border)
               .bg(t.surface)
               .font_family(PROSE)
-              .text_size(13)
+              .text_size(TEXT.title)
               .cursor_pointer()
               .hover((s) => s.border_color(t.input))
               .on_click((_e, cx) => {
@@ -1282,7 +1196,7 @@ export class Reader {
             .mx(10)
             .p(10)
             .gap(6)
-            .rounded(9)
+            .rounded(RADIUS.menu)
             .border_1()
             .border_color(t.border)
             .bg(t.surface)
@@ -1361,7 +1275,7 @@ export class Reader {
                     .mx(12)
                     .gap(6)
                     .font_family(PROSE)
-                    .text_size(13)
+                    .text_size(TEXT.title)
                     .when(Boolean(q.scope), (el) =>
                       el.child(
                         v_flex()
@@ -1377,7 +1291,7 @@ export class Reader {
                         : q.error
                           ? div()
                               .p(8)
-                              .rounded(8)
+                              .rounded(RADIUS.menu)
                               .border_1()
                               .border_color(t.border)
                               .whitespace_normal()
@@ -1605,7 +1519,7 @@ export class Reader {
           .when(Boolean(this.onBack) && !this.wide && !this.pane, (el) =>
             el.child(iconButton("rd-back", "arrow-left", "Back to the Inbox", (_e, cx) => this.onBack(cx))),
           )
-          .child(div().min_w(0).pl(4).truncate().text_size(14).font_semibold().child(it.title))
+          .child(div().min_w(0).pl(4).truncate().text_size(TEXT.prose).font_semibold().child(it.title))
           .child(tag(it.tag, { mono: true }))
           .child(div().flex_1())
           .when(ready, (el) => el.child(this.viewButtons(t)))
@@ -1622,7 +1536,7 @@ export class Reader {
                   tip: this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer",
                 }),
               )
-              .child(this.decision(t)),
+              .child(this.decision()),
           )
           .when(ready && !this.view.focus, (el) => el.child(this.sideButtons(t)))
           .when(!this.wide && ready, (el) => el.child(iconButton("rd-expand", "maximize-2", "Open in a window", () => this.expand())))
@@ -1664,7 +1578,7 @@ export class Reader {
               tip: this.item.mode === "plan" ? "Hide: the plan keeps waiting" : "Close the review without an answer",
             }),
           )
-          .child(this.decision(t)),
+          .child(this.decision()),
       );
   }
 
@@ -1687,7 +1601,7 @@ export class Reader {
     );
     const measure = (el) =>
       el.on_size_change((size, cx) => {
-        const w = size.width / (settings().zoom || 1);
+        const w = size.width / (Number(settings().zoom) || 1);
         if (Math.abs(w - this.full) > 4 || !this.full) {
           this.full = w;
           cx.notify();

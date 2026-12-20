@@ -6,8 +6,8 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, settings, wind
 import { setShared, shared } from "./lib/config/state.js";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
-import { empty, field, iconButton, loading } from "./lib/ui/controls.js";
-import { ICON, RADIUS, TEXT, colors } from "./lib/ui/tokens.js";
+import { dot, empty, failure, field, iconButton, loading, row2 } from "./lib/ui/controls.js";
+import { HEIGHT, ICON, RADIUS, TEXT, colors, mono, tone } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { git, parseStatus } from "./lib/clients/git.js";
 
@@ -35,6 +35,9 @@ const PER_FOLDER = 500,
   RESULTS = 200,
   DATED_RESULTS = 60;
 const RANK = { U: 1, M: 2, D: 3, C: 4 };
+/** @type {Record<string, import("./lib/ui/tokens.js").Tone>} */
+const TONES = { M: "working", U: "done", D: "blocked", C: "blocked", add: "done", del: "blocked" };
+const BINARY = "Binary file";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function when(ms) {
@@ -97,7 +100,7 @@ async function directory(path, on) {
   if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
   const fields = r.stdout.split("\0"),
     out = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d" });
+  for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d", mtime: 0 });
   const times = await mtimes(
     path,
     out.map((e) => e.name),
@@ -400,7 +403,7 @@ export default withKit(
             return;
           }
           if (text.includes("\0")) {
-            this.fileError = "Binary file · no text preview";
+            this.fileError = BINARY;
             return;
           }
           const t = colors(),
@@ -528,8 +531,8 @@ export default withKit(
 
     // --- drawing ------------------------------------------------------------------------------------------------
 
-    colors(t) {
-      return { M: t.ansi3, U: t.ansi4, D: t.ansi1, C: t.ansi1, add: t.ansi4, del: t.ansi1 };
+    colors(_t) {
+      return Object.fromEntries(Object.entries(TONES).map(([k, name]) => [k, tone(name)]));
     }
 
     diffstat(t, add, del) {
@@ -538,7 +541,7 @@ export default withKit(
         .flex_none()
         .gap(5)
         .text_size(TEXT.meta)
-        .font_family(settings().font_family)
+        .font_family(mono())
         .when(add > 0, (el) => el.child(div().text_color(c.add).child(`+${add}`)))
         .when(del > 0, (el) => el.child(div().text_color(c.del).child(`−${del}`)));
     }
@@ -552,7 +555,7 @@ export default withKit(
         .justify_center()
         .text_size(TEXT.meta)
         .font_semibold()
-        .font_family(settings().font_family)
+        .font_family(mono())
         .when(Boolean(st), (el) => el.text_color(c[st]).child(st === "C" ? "!" : st));
     }
 
@@ -573,6 +576,7 @@ export default withKit(
       return tail.child(this.statusMark(t, state?.st));
     }
 
+    // Only a file row's tail changes under the pointer (its actions); the background is the row's own hover look.
     hoverable(el, id) {
       return el.on_hover((on, cx) => {
         if (on) this.hover = id;
@@ -607,7 +611,7 @@ export default withKit(
           deleted = entry.deleted || state?.st === "D";
         const row = h_flex()
           .id(id)
-          .h(26)
+          .h(HEIGHT.row)
           .flex_none()
           .pl(6 + depth * 14)
           .pr(6)
@@ -615,7 +619,7 @@ export default withKit(
           .items_center()
           .rounded(RADIUS.control)
           .cursor_pointer()
-          .when(hovered, (el) => el.bg(t.hover))
+          .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => (entry.dir ? this.toggle(path, cx, entry.deleted) : !deleted && this.show(path, cx)))
           .child(entry.dir ? icon(`chevron-${open ? "down" : "right"}`, { size: ICON.sm, color: t.dim }) : div().w(12).flex_none())
           .child(icon(entry.dir ? "folder" : "file", { color: folderSt ? c[folderSt] : t.muted }))
@@ -642,11 +646,11 @@ export default withKit(
                       .flex_none()
                       .flex()
                       .justify_center()
-                      .when(Boolean(folderSt), (el) => el.child(div().size(6).rounded(3).bg(c[folderSt]))),
+                      .when(Boolean(folderSt), (el) => el.child(dot(TONES[folderSt], { size: 6 }))),
                   )
               : this.fileTail(t, id, abs, state, entry.mtime, hovered),
           );
-        out.push(this.hoverable(row, id));
+        out.push(entry.dir || deleted ? row : this.hoverable(row, id));
         if (entry.dir && open) this.rows(path, depth + 1, out, t, opts);
       }
       return out;
@@ -692,33 +696,14 @@ export default withKit(
             id = `hit-${hit.path}`,
             name = hit.path.slice(hit.slash),
             dir = hit.path.slice(0, Math.max(0, hit.slash - 1));
-          const row = h_flex()
-            .id(id)
-            .h(38)
-            .flex_none()
-            .pl(8)
-            .pr(6)
-            .gap(7)
-            .items_center()
-            .rounded(RADIUS.control)
-            .cursor_pointer()
-            .when(n === this.at || this.hover === id, (el) => el.bg(t.hover))
-            .on_click((_e, cx) => this.show(hit.path, cx))
-            .child(icon("file", { color: t.muted }))
-            .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .child(this.marked(t, name, hit.rank < 2 && hit.at >= 0 ? hit.at - hit.slash : -1, q, t.foreground))
-                .when(Boolean(dir), (el) =>
-                  el.child(
-                    div()
-                      .text_size(TEXT.meta)
-                      .child(this.marked(t, dir, hit.rank === 2 ? hit.at : -1, q, t.dim)),
-                  ),
-                ),
-            )
-            .child(this.fileTail(t, id, abs, this.stateOf(abs), this.dated.get(hit.path), this.hover === id));
+          const row = row2(id, {
+            lead: "file",
+            title: this.marked(t, name, hit.rank < 2 && hit.at >= 0 ? hit.at - hit.slash : -1, q, t.foreground),
+            subtitle: dir ? this.marked(t, dir, hit.rank === 2 ? hit.at : -1, q, t.dim) : undefined,
+            trailing: this.fileTail(t, id, abs, this.stateOf(abs), this.dated.get(hit.path), this.hover === id),
+            selected: n === this.at,
+            onClick: (_e, cx) => this.show(hit.path, cx),
+          }).flex_none();
           return this.hoverable(row, id);
         })
         .concat(
@@ -736,8 +721,7 @@ export default withKit(
 
     repoBlock(t) {
       const r = this.repo,
-        c = this.colors(t),
-        mono = settings().font_family;
+        c = this.colors(t);
       if (!this.root) return null;
       if (!r) {
         const shown = this.root.startsWith(home()) ? "~" + this.root.slice(home().length) : this.root;
@@ -776,6 +760,27 @@ export default withKit(
         ["U", "new"],
         ["D", "deleted"],
       ].filter(([k]) => r.count[k]);
+      // A worktree's folder is usually named after its branch: then one line says both.
+      const same = branch === r.name;
+      /** @type {{ n: number, name: import("./lib/ui/icons.js").IconName, color: any, tip: string }[]} */
+      const moves = [
+        { n: r.ahead, name: "arrow-up", color: c.add, tip: `${r.ahead} to push` },
+        { n: r.behind, name: "arrow-down", color: c.M, tip: `${r.behind} to pull` },
+      ];
+      const counts = moves
+        .filter(({ n }) => n > 0)
+        .map(({ n, name, color, tip }) =>
+          h_flex()
+            .ml(4)
+            .flex_none()
+            .gap(2)
+            .items_center()
+            .text_size(TEXT.meta)
+            .text_color(t.muted)
+            .tooltip(tip)
+            .child(icon(name, { size: ICON.sm, color }))
+            .child(String(n)),
+        );
       return v_flex()
         .px(14)
         .pt(2)
@@ -785,52 +790,37 @@ export default withKit(
             .gap(7)
             .items_center()
             .min_w(0)
-            .child(icon("folder-git-2", { color: t.muted }))
-            .child(div().flex_none().text_size(TEXT.title).font_semibold().child(r.name))
-            .when(Boolean(sub), (el) => el.child(div().min_w(0).truncate().text_size(TEXT.body).text_color(t.dim).child(`/ ${sub}`))),
-        )
-        .child(
-          h_flex()
-            .mt(4)
-            .gap(5)
-            .items_center()
-            .text_size(TEXT.meta)
-            .text_color(t.dim)
-            .child(icon("git-branch", { size: ICON.sm }))
-            .child(div().min_w(0).truncate().font_family(mono).text_color(t.muted).child(branch))
-            .when(r.ahead > 0, (el) =>
-              el.child(
-                h_flex()
-                  .ml(4)
-                  .flex_none()
-                  .gap(2)
-                  .items_center()
-                  .text_color(t.muted)
-                  .tooltip(`${r.ahead} to push`)
-                  .child(icon("arrow-up", { size: ICON.sm, color: c.add }))
-                  .child(String(r.ahead)),
-              ),
+            .child(icon(same ? "git-branch" : "folder-git-2", { color: t.muted }))
+            .child(
+              div()
+                .flex_none()
+                .text_size(TEXT.title)
+                .font_semibold()
+                .when(same, (el) => el.tooltip(`Folder and branch ${branch}`))
+                .child(r.name),
             )
-            .when(r.behind > 0, (el) =>
-              el.child(
-                h_flex()
-                  .ml(4)
-                  .flex_none()
-                  .gap(2)
-                  .items_center()
-                  .text_color(t.muted)
-                  .tooltip(`${r.behind} to pull`)
-                  .child(icon("arrow-down", { size: ICON.sm, color: c.M }))
-                  .child(String(r.behind)),
-              ),
-            ),
+            .when(Boolean(sub), (el) => el.child(div().min_w(0).truncate().text_size(TEXT.body).text_color(t.dim).child(`/ ${sub}`)))
+            .when(same, (el) => el.children(counts)),
+        )
+        .when(!same, (el) =>
+          el.child(
+            h_flex()
+              .mt(4)
+              .gap(5)
+              .items_center()
+              .text_size(TEXT.meta)
+              .text_color(t.dim)
+              .child(icon("git-branch", { size: ICON.sm }))
+              .child(div().min_w(0).truncate().font_family(mono()).text_color(t.muted).child(branch))
+              .children(counts),
+          ),
         )
         .when(changed > 0, (el) =>
           el
             .child(
               h_flex()
                 .mt(10)
-                .h(3)
+                .h(4)
                 .gap(2)
                 .children(legend.map(([k]) => div().h_full().flex_basis(0).flex_grow(r.count[k]).rounded(2).bg(c[k]))),
             )
@@ -843,7 +833,12 @@ export default withKit(
                 .text_color(t.muted)
                 .children(
                   legend.map(([k, label]) =>
-                    h_flex().flex_none().gap(5).items_center().child(div().size(6).rounded(3).bg(c[k])).child(`${r.count[k]} ${label}`),
+                    h_flex()
+                      .flex_none()
+                      .gap(5)
+                      .items_center()
+                      .child(dot(TONES[k], { size: 6 }))
+                      .child(`${r.count[k]} ${label}`),
                   ),
                 )
                 .child(div().flex_1())
@@ -909,9 +904,19 @@ export default withKit(
       );
     }
 
+    // The file's text, or why there is none yet.
+    fileBody() {
+      if (this.code) {
+        const font = settings();
+        return Editor.new(this.code).font_family(String(font.font_family)).text_size(Number(font.font_size)).flex_1().min_h(0);
+      }
+      if (this.fileError === BINARY) return empty({ icon: "file", title: BINARY, text: "No text preview" });
+      if (this.fileError) return failure("Cannot open this file", { text: this.fileError });
+      return loading("Loading file…");
+    }
+
     renderPane(t) {
       const { path } = this.pane,
-        font = settings(),
         slash = path.lastIndexOf("/");
       const dir = path.slice(0, slash),
         shown = dir.startsWith(home()) ? "~" + dir.slice(home().length) : dir;
@@ -924,7 +929,7 @@ export default withKit(
         .text_size(TEXT.body)
         .child(
           h_flex()
-            .h(30)
+            .h(HEIGHT.header)
             .flex_none()
             .px(12)
             .gap(7)
@@ -940,14 +945,7 @@ export default withKit(
             )
             .child(div().min_w(0).truncate().text_size(TEXT.meta).text_color(t.dim).child(shown)),
         )
-        .child(
-          this.code
-            ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
-            : div()
-                .p(12)
-                .text_color(t.dim)
-                .child(this.fileError || "Loading file…"),
-        );
+        .child(this.fileBody());
     }
 
     render(cx) {
@@ -963,7 +961,6 @@ export default withKit(
         for (const folder of this.folders) this.entries.delete(folder);
         this.folders.clear();
       }
-      const font = this.code ? settings() : null;
       const bare = props()?.bare === true;
       const searching = Boolean(this.query) && !this.file;
       const list = searching ? this.resultRows(t, opts, cx) : this.file ? [] : this.rows("", 0, [], t, opts);
@@ -977,7 +974,7 @@ export default withKit(
         .when(!bare, (el) => el.rounded(RADIUS.dialog).bg(t.background).border_1().border_color(t.border))
         .child(
           h_flex()
-            .h(bare ? 32 : 42)
+            .h(HEIGHT.header)
             .flex_none()
             .pl(14)
             .pr(8)
@@ -1071,16 +1068,7 @@ export default withKit(
                 ),
             ),
         )
-        .when(Boolean(this.file), (el) =>
-          el.child(div().h(1).flex_none().bg(t.border)).child(
-            this.code
-              ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
-              : div()
-                  .p(12)
-                  .text_color(t.dim)
-                  .child(this.fileError || "Loading file…"),
-          ),
-        );
+        .when(Boolean(this.file), (el) => el.child(div().h(1).flex_none().bg(t.border)).child(this.fileBody()));
     }
   },
 );

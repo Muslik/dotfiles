@@ -4,9 +4,9 @@ import { props, spaces, panes, terminals, home, run, exec, closeOverlay, window,
 import { setShared, shared } from "./lib/config/state.js";
 import { Scanner, address, url } from "./scan.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
-import { HEIGHT, RADIUS, TEXT, mono as monoFont, colors } from "./lib/ui/tokens.js";
+import { RADIUS, TEXT, mono as monoFont, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
-import { button, count, empty, iconButton } from "./lib/ui/controls.js";
+import { button, copyButton, count, dot, empty, failure, iconButton, loading, panelHeader, row2 } from "./lib/ui/controls.js";
 
 const KEY = "ports.data";
 const WIDTH = 440;
@@ -64,7 +64,7 @@ export default withKit(
       this.scanner = new Scanner();
       this.data = shared(KEY) ?? null;
       this.hover = null;
-      this.copied = null;
+      this.error = null;
       this.confirm = null;
       this.showExternal = localStorage.getItem("ports.external") === "1";
       // Opened from the palette (mod.open): a dialog that draws the list from what the bar's copy scans.
@@ -88,13 +88,14 @@ export default withKit(
           const { dirs } = spaceDirs();
           const ports = await this.scanner.scan([...dirs.values()].flatMap((s) => [...s]));
           this.data = { ports, roots: rootsOf(this.scanner) };
+          this.error = null;
           const sig = ports.map((p) => `${p.key}@${p.root}`).join(",");
           if (sig !== this.sig) {
             this.sig = sig;
             setShared(KEY, this.data);
           }
         } catch (e) {
-          console.log(`ports: ${e}`);
+          this.error = String(e instanceof Error ? e.message : e);
         } finally {
           this.busy = false;
         }
@@ -146,6 +147,7 @@ export default withKit(
     list(t, view) {
       const mono = monoFont();
       const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
+      const failed = this.error ? failure("Couldn't scan the ports", { text: this.error, retry: (_e, cx) => this.refresh(cx) }) : null;
       return v_flex()
         .id("ports-popup")
         .size_full()
@@ -153,23 +155,16 @@ export default withKit(
         .text_color(t.foreground)
         .text_size(TEXT.body)
         .child(
-          h_flex()
-            .h(44)
-            .flex_none()
-            .px(14)
-            .gap(8)
-            .items_center()
-            .border_b(1)
-            .border_color(t.border)
-            .child(div().size(HEIGHT.sm).flex().items_center().justify_center().rounded(RADIUS.control).bg(t.raised).text_color(t.accent).child(icon("plug")))
-            .child(div().font_semibold().text_size(TEXT.title).child("Ports"))
-            .child(div().flex_1())
-            .child(
+          panelHeader("ports-head", {
+            title: "Ports",
+            icon: "plug",
+            actions: [
               div()
                 .text_size(TEXT.meta)
                 .text_color(t.dim)
                 .child(view ? `${inSpaces} in spaces · ${view.external.length} other` : "Scanning…"),
-            ),
+            ],
+          }),
         )
         .child(
           v_flex()
@@ -179,9 +174,11 @@ export default withKit(
             .overflow_y_scrollbar()
             .px(6)
             .py(6)
-            .when(Boolean(view) && !view.groups.length, (el) => el.child(this.empty()))
-            .children(view ? view.groups.map((g) => this.section(t, mono, g)) : [])
-            .when(Boolean(view?.external.length), (el) => el.child(this.externalSection(t, mono, view.external))),
+            .when(Boolean(failed), (el) => el.child(failed))
+            .when(!failed && !view, (el) => el.child(loading("Scanning ports…")))
+            .when(!failed && Boolean(view) && !view.groups.length, (el) => el.child(this.empty()))
+            .when(!failed, (el) => el.children(view ? view.groups.map((g) => this.section(t, mono, g)) : []))
+            .when(!failed && Boolean(view?.external.length), (el) => el.child(this.externalSection(t, mono, view.external))),
         );
     }
 
@@ -199,13 +196,7 @@ export default withKit(
             .px(8)
             .gap(8)
             .items_center()
-            .child(
-              div()
-                .size(7)
-                .flex_none()
-                .rounded(4)
-                .bg(s.active ? t.accent : t.dim),
-            )
+            .child(dot(s.active ? "accent" : "idle", { size: 7 }))
             .child(div().min_w(0).truncate().font_semibold().child(s.name))
             .when(Boolean(s.branch) && s.branch !== s.name, (el) =>
               el.child(div().min_w(0).truncate().font_family(mono).text_size(TEXT.meta).text_color(t.dim).child(s.branch)),
@@ -262,21 +253,9 @@ export default withKit(
     row(t, mono, p, external = false) {
       const hovered = this.hover === p.key;
       const confirming = this.confirm?.key === p.key && Date.now() - this.confirm.at < 4000;
-      return h_flex()
-        .id(`row-${p.key}`)
-        .h(44)
-        .px(8)
-        .gap(12)
-        .items_center()
-        .rounded(RADIUS.menu)
-        .when(hovered, (el) => el.bg(t.hover))
-        .on_hover((h, cx) => {
-          if (h) this.hover = p.key;
-          else if (this.hover === p.key) this.hover = null;
-          cx.notify();
-        })
-        .child(
-          div()
+      return (
+        row2(`row-${p.key}`, {
+          lead: div()
             .w(52)
             .flex_none()
             .font_family(mono)
@@ -284,69 +263,45 @@ export default withKit(
             .text_size(TEXT.title)
             .text_color(external ? t.muted : t.foreground)
             .child(String(p.port)),
-        )
-        .child(
-          v_flex()
-            .flex_1()
+          title: h_flex()
+            .gap(6)
+            .items_center()
             .min_w(0)
-            .gap(1)
             .child(
-              h_flex()
-                .gap(6)
-                .items_center()
+              div()
                 .min_w(0)
-                .child(
-                  div()
-                    .min_w(0)
-                    .truncate()
-                    .text_color(external ? t.muted : t.foreground)
-                    .child(p.name),
-                )
-                .when(Boolean(p.via), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(p.via))),
+                .truncate()
+                .text_color(external ? t.muted : t.foreground)
+                .child(p.name),
             )
-            .child(div().min_w(0).truncate().font_family(mono).text_size(TEXT.meta).text_color(t.dim).child(address(p))),
-        )
-        .when(hovered || confirming, (el) =>
-          el.child(
-            h_flex()
-              .flex_none()
-              .gap(2)
-              .items_center()
-              .child(this.action(`open-${p.key}`, "external-link", `Open ${url(p)}`, (_e, cx) => cx.open_url(url(p))))
-              .child(
-                this.action(
-                  `copy-${p.key}`,
-                  this.copied === p.key ? "check" : "copy",
-                  `Copy ${address(p)}`,
-                  (_e, cx) => {
-                    cx.write_to_clipboard(address(p));
-                    this.copied = p.key;
-                    cx.timer.after(1500, (cx) => {
-                      if (this.copied === p.key) this.copied = null;
-                      cx.notify();
-                    });
-                    cx.notify();
-                  },
-                  this.copied === p.key ? t.working : undefined,
-                ),
-              )
-              .child(
-                confirming
-                  ? button(`kill-${p.key}`, "Stop", (_e, cx) => this.kill(p, cx), { kind: "danger", size: "sm", icon: "trash-2" })
-                  : this.action(
-                      `ask-${p.key}`,
-                      "trash-2",
-                      `Stop ${p.name} (pid ${p.pid})`,
-                      (_e, cx) => {
-                        this.confirm = { key: p.key, at: Date.now() };
-                        cx.timer.after(4000, (cx) => cx.notify());
-                        cx.notify();
-                      },
-                      undefined,
-                    ),
-              ),
-          ),
-        );
+            .when(Boolean(p.via), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(p.via))),
+          subtitle: div().font_family(mono).child(address(p)),
+          trailing:
+            hovered || confirming
+              ? h_flex()
+                  .gap(2)
+                  .children([
+                    this.action(`open-${p.key}`, "external-link", `Open ${url(p)}`, (_e, cx) => cx.open_url(url(p))),
+                    copyButton(`copy-${p.key}`, address(p), { tip: `Copy ${address(p)}` }),
+                    confirming
+                      ? button(`kill-${p.key}`, "Stop", (_e, cx) => this.kill(p, cx), { kind: "danger", size: "sm", icon: "trash-2" })
+                      : this.action(`ask-${p.key}`, "trash-2", `Stop ${p.name} (pid ${p.pid})`, (_e, cx) => {
+                          this.confirm = { key: p.key, at: Date.now() };
+                          cx.timer.after(4000, (cx) => cx.notify());
+                          cx.notify();
+                        }),
+                  ])
+              : null,
+        })
+          .gap(12)
+          .hover((s) => s.bg(t.hover))
+          // Only the actions follow the pointer; the background is the row's own hover look.
+          .on_hover((h, cx) => {
+            if (h) this.hover = p.key;
+            else if (this.hover === p.key) this.hover = null;
+            cx.notify();
+          })
+      );
     }
 
     action(id, name, label, onClick, tone) {

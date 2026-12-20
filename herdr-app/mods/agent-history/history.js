@@ -25,9 +25,9 @@ import { openMenu, contextMenu } from "./lib/ui/menu.js";
 import { locate } from "./lib/worktrees/worktrees-entry.js";
 import { gitSource, panelShown, takeFocus } from "./lib/panels/panels.js";
 import { inboxWatched, showInbox } from "./inbox.js";
-import { ICON, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { icon, programIcon } from "./lib/ui/icons.js";
-import { button, count, empty, failure, field, iconButton, loading, segments, tag } from "./lib/ui/controls.js";
+import { button, count, dot, empty, failure, field, iconButton, loading, segments, tag } from "./lib/ui/controls.js";
 
 const ROW = 120,
   HEAD = 34,
@@ -113,7 +113,7 @@ export class HistoryPanel {
       try {
         Object.assign(this, await loadSessions(this.list ?? []));
       } catch (e) {
-        this.error = String(e?.message ?? e);
+        this.error = String(e instanceof Error ? e.message : e);
       }
       this.loading = false;
       this.shownFor = null;
@@ -130,7 +130,7 @@ export class HistoryPanel {
       try {
         await job(cx);
       } catch (e) {
-        failed = String(e?.message ?? e);
+        failed = String(e instanceof Error ? e.message : e);
       }
       while (this.loading) await cx.sleep(50);
       this.load(cx);
@@ -150,7 +150,7 @@ export class HistoryPanel {
         const found = await searchAll(text);
         if (this.filter.value().trim() === text) this.matches = { text, keys: new Set(found) };
       } catch (e) {
-        this.error = String(e?.message ?? e);
+        this.error = String(e instanceof Error ? e.message : e);
       }
       this.searching = false;
       this.shownFor = null;
@@ -167,7 +167,7 @@ export class HistoryPanel {
       try {
         this.details.set(key, { at: s.at, data: await loadDetail(s) });
       } catch (e) {
-        this.details.set(key, { at: s.at, error: String(e?.message ?? e) });
+        this.details.set(key, { at: s.at, error: String(e instanceof Error ? e.message : e) });
       }
       cx.notify();
     });
@@ -453,7 +453,14 @@ export class HistoryPanel {
       .child(div().flex_1().min_w(0).truncate().text_size(TEXT.title).font_medium().child(r.label))
       .when(r.open > 0, (el) =>
         el.child(
-          h_flex().gap(4).flex_none().items_center().text_size(TEXT.meta).text_color(t.dim).child(div().size(6).rounded(3).bg(t.ansi2)).child(String(r.open)),
+          h_flex()
+            .gap(4)
+            .flex_none()
+            .items_center()
+            .text_size(TEXT.meta)
+            .text_color(t.dim)
+            .child(dot("done", { size: 6 }))
+            .child(String(r.open)),
         ),
       )
       .child(count(r.n));
@@ -493,7 +500,7 @@ export class HistoryPanel {
       .child(
         v_flex()
           .id(`as-h-${key}`)
-          .when(!open, (el) => el.h(ROW - 1).hover((x) => x.bg(t.surface)))
+          .when(!open, (el) => el.h(ROW - 1).hover((x) => x.bg(t.hover)))
           .px(14)
           .py(10)
           .gap(4)
@@ -513,12 +520,8 @@ export class HistoryPanel {
               .items_center()
               .when(Boolean(status), (el) =>
                 el.child(
-                  div()
+                  dot(["working", "blocked", "done"].includes(status) ? status : "done", { size: 7 })
                     .id(`as-dot-${key}`)
-                    .size(7)
-                    .flex_none()
-                    .rounded(4)
-                    .bg(status === "idle" ? t.ansi2 : (t[status] ?? t.ansi2))
                     .tooltip(`${status === "idle" ? "Open" : status[0].toUpperCase() + status.slice(1)}${paneOf(s) ? "" : " · in another app"}`),
                 ),
               )
@@ -579,7 +582,7 @@ export class HistoryPanel {
         .text_color(t.dim)
         .child(icon(name, { size: ICON.sm }))
         .child(label);
-    const box = (id) => v_flex().id(id).px(11).py(9).gap(5).rounded(8).bg(tint(t.foreground, 0.03)).border_1().border_color(tint(t.foreground, 0.05));
+    const box = (id) => v_flex().id(id).px(11).py(9).gap(5).rounded(RADIUS.menu).bg(tint(t.foreground, 0.03)).border_1().border_color(tint(t.foreground, 0.05));
     const says = (id, who, text, lines, aside = null) =>
       box(id)
         .child(
@@ -679,7 +682,7 @@ export class HistoryPanel {
       .pt(10)
       .pb(12)
       .gap(7)
-      .rounded(10)
+      .rounded(RADIUS.dialog)
       .border_1()
       .border_color(t.border)
       .child(
@@ -774,7 +777,7 @@ export class HistoryPanel {
                 .id(`am-${r.key}`)
                 .w_full()
                 .on_size_change((size, cx) => {
-                  const real = size.height / (settings().zoom ?? 1);
+                  const real = size.height / Number(settings().zoom ?? 1);
                   if (Math.abs(real - (this.heights.get(r.key) ?? 0)) > 1) {
                     this.heights.set(r.key, real);
                     cx.notify();
@@ -813,7 +816,7 @@ export class HistoryPanel {
       .text_size(TEXT.body)
       .track_focus(this.handle)
       .on_size_change((size, cx) => {
-        const width = size.width / (settings().zoom ?? 1),
+        const width = size.width / Number(settings().zoom ?? 1),
           changed = Math.abs(width - (this.width ?? 0)) > 8;
         this.width = width;
         if (changed) cx.notify();

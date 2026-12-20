@@ -1,13 +1,15 @@
 // @ts-check
-import { div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { run, focused, spaces, agents, settings } from "herdr";
+import { div } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { run, focused, spaces, agents } from "herdr";
 import { setShared, shared } from "../config/state.js";
 import { openReview, REVIEW_PANES } from "../panels/panels.js";
-import { tint } from "../ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT } from "../ui/tokens.js";
+import { pill, section } from "../ui/controls.js";
+import { icon } from "../ui/icons.js";
 
 // What waits for the person's decision, at the top of the sidebar's Agents block: "Needs you N" with Plannotator
-// reviews (plans, documents, code; accent) and agents that ask (blocked; yellow). Agents that are done stay in the
+// reviews (plans, documents, code; accent) and agents that ask (warn: orange). Agents that are done stay in the
 // agents list. A row says whose it is (space · agent) and, past two minutes, how long it waits; a click opens it where
 // it is answered (openReview: a review as a pane in its agent's tab). At the bottom, "History ›" opens the past sessions. Lives in agent-history,
 // copied into my-sheet-side by workbench/sync.py. The list is agent-history's (shared "inbox.items", already steadied).
@@ -44,43 +46,29 @@ export function needsYou(t, narrow) {
     open = shared(REVIEW_PANES) ?? {},
     here = focused()?.pane;
   if (narrow || !items.length) return [];
-  const header = h_flex()
-    .id("needs-you")
-    .mt(4)
-    .h(26)
-    .px(8)
-    .gap(7)
-    .flex_none()
-    .items_center()
-    .text_size(11.5)
-    .text_color(t.foreground)
-    .child(div().font_medium().child("Needs you"))
-    .child(div().text_color(t.dim).child(String(items.length)));
+  const header = section("needs-you", "Needs you", { count: items.length, hot: true }).mt(4).px(8).flex_none();
   return [
     header,
     ...items.map((i) => {
       const tag = tagOf(i),
         ask = i.kind === "blocked",
-        color = ask ? (t.ansi3 ?? t.blocked) : t.accent,
         selected = Boolean(here) && open[i.id] === here,
         from = sourceOf(i),
         waited = age(i.since);
       return h_flex()
         .id(`needs-${i.id}`)
-        .h(28)
+        .h(HEIGHT.md)
         .px(8)
         .gap(8)
         .flex_none()
         .items_center()
-        .rounded(7)
+        .rounded(RADIUS.group)
         .cursor_pointer()
         .when(selected, (el) => el.bg(t.selected))
         .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
         .tooltip(String(i.sub || i.title || from || tag))
         .on_click(() => openReview(i))
-        .child(
-          div().h(18).px(6).flex().flex_none().items_center().rounded(5).text_size(10.5).font_semibold().bg(tint(color, 0.15)).text_color(color).child(tag),
-        )
+        .child(pill(tag, ask ? "warn" : "accent"))
         .child(
           h_flex()
             .flex_1()
@@ -93,7 +81,7 @@ export function needsYou(t, narrow) {
                 .flex_none()
                 .max_w(160)
                 .truncate()
-                .text_size(13)
+                .text_size(TEXT.title)
                 .text_color(t.foreground)
                 .child(String((ask ? from.split(" · ")[0] || i.title : i.title) || (ask ? "Agent" : "Review"))),
             )
@@ -102,12 +90,12 @@ export function needsYou(t, narrow) {
                 .flex_1()
                 .min_w(0)
                 .truncate()
-                .text_size(12)
+                .text_size(TEXT.body)
                 .text_color(t.dim)
                 .child(String((ask ? from.split(" · ").slice(1).join(" · ") || i.title : from) ?? "")),
             ),
         )
-        .when(Boolean(waited), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(waited)));
+        .when(Boolean(waited), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(waited)));
     }),
   ];
 }
@@ -125,14 +113,14 @@ export function historyRow(t, narrow) {
       .id("agents-history")
       .mt(6)
       .mb(4)
-      .h(26)
+      .h(HEIGHT.row)
       .px(8)
       .gap(6)
       .flex_none()
       .items_center()
-      .rounded(7)
+      .rounded(RADIUS.group)
       .cursor_pointer()
-      .text_size(11.5)
+      .text_size(TEXT.small)
       .text_color(t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip("Past sessions: resume one")
@@ -142,6 +130,6 @@ export function historyRow(t, narrow) {
       })
       .on_click(() => run("agent-history.history"))
       .child(div().font_medium().child("History"))
-      .child(svg("assets/icons/chevron-right.svg").size(13).text_color(t.dim)),
+      .child(icon("chevron-right", { size: ICON.sm, color: t.dim })),
   ];
 }

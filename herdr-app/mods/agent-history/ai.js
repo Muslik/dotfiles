@@ -67,7 +67,7 @@ export function ask(r, cx) {
       try {
         patch(r.id, q.id, { state: "done", answer: await query(r, q.scope, q.question) });
       } catch (e) {
-        patch(r.id, q.id, { state: "done", error: String(e?.message ?? e) });
+        patch(r.id, q.id, { state: "done", error: String(e instanceof Error ? e.message : e) });
       } finally {
         running.delete(q.id);
       }
