@@ -171,6 +171,7 @@ export class WorktreeTree {
     const tabsMark = (path) => count.get(path) > 1 ? div().flex_none().text_size(10.5).text_color(t.dim).tooltip(`${count.get(path)} tabs`).child(String(count.get(path))) : null;
     const idle = list.filter((w) => !w.main && !groups.has(w.path) && !standing.has(w.path)).sort((a, b) => b.at - a.at);
     const showIdle = this.expanded.has(space.id);
+    /** @type {import("gpui-kit").Element[]} */
     const out = [];
 
     const menuFor = (w) => [
