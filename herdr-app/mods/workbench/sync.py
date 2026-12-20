@@ -635,54 +635,81 @@ def fingerprint():
     return h.hexdigest()
 
 
+def expected():
+    """Every file the build writes, as {path: bytes}, plus each clone's folder (files there outside the build are removed)."""
+    out, folders = {}, []
+    for clone in CLONES:
+        dst, files = build_clone(clone)
+        folders.append(dst)
+        out.update({dst / rel: data for rel, data in files.items()})
+    out[DST_LAYOUT] = (json.dumps(patch_layout(json.loads(SRC_LAYOUT.read_text())), indent=2, ensure_ascii=False) + "\n").encode()
+    for src, dst in COPIES:
+        out[HOME / dst] = (HOME / src).read_bytes()
+    for src, dst, swaps in GIT_IN_PANE:
+        text = (HOME / src).read_text()
+        for old, new in swaps:
+            text = text.replace(old, new)
+        out[HOME / dst] = text.encode()
+    return out, folders
+
+
+def strays(folders, files):
+    return [f for d in folders for f in d.rglob("*") if f.is_file() and not skipped(f.relative_to(d).as_posix()) and f not in files]
+
+
+GENERATED = HOME / "data/generated.json"
+
+
+# Exit 0: every copy is what the build makes. 3: Herdr's mods or the sources changed since the last build (run sync.py).
+# 4: a copy differs from what the build would write (edited by hand: edit its source and run sync.py).
 def check():
     try:
         stamp = json.loads(STAMP.read_text()).get("fingerprint")
     except (OSError, ValueError):
         stamp = None
-    same = stamp == fingerprint()
-    print("up to date" if same else "Herdr's mods changed since the last build")
-    sys.exit(0 if same else 3)
+    if stamp != fingerprint():
+        print("Herdr's mods or the shared sources changed since the last build: run mods/workbench/sync.py")
+        sys.exit(3)
+    try:
+        files, folders = expected()
+    except (OSError, KeyError, ValueError) as e:
+        raise SystemExit(f"cannot read the shipped files: {e}")
+    differ = [p for p, data in files.items() if not p.exists() or p.read_bytes() != data] + strays(folders, files)
+    if differ:
+        print("edited by hand (change the source and run mods/workbench/sync.py):")
+        print("\n".join(f"  {p.relative_to(HOME)}" for p in sorted(differ)))
+        sys.exit(4)
+    print("up to date")
+    sys.exit(0)
 
 
 def main():
     if "--check" in sys.argv:
         check()
     try:
-        built = [build_clone(c) for c in CLONES]
-        layout = patch_layout(json.loads(SRC_LAYOUT.read_text()))
+        files, folders = expected()
     except (OSError, KeyError, ValueError) as e:
         raise SystemExit(f"cannot read the shipped files: {e}")
     try:
-        for dst, files in built:
-            # Each file is replaced atomically; the entry main.js goes last.
-            for rel in sorted(files, key=lambda r: r == "main.js"):
-                write_atomic(dst / rel, files[rel])
-            for f in dst.rglob("*"):
-                rel = f.relative_to(dst).as_posix()
-                if f.is_file() and rel not in files and not skipped(rel):
-                    f.unlink()
-        write_atomic(DST_LAYOUT, (json.dumps(layout, indent=2, ensure_ascii=False) + "\n").encode())
-        for src, dst in COPIES:
-            write_atomic(HOME / dst, (HOME / src).read_bytes())
-        for src, dst, swaps in GIT_IN_PANE:
-            text = (HOME / src).read_text()
-            for old, new in swaps:
-                text = text.replace(old, new)
-            (HOME / dst).parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(HOME / dst, text.encode())
+        # Each file is replaced atomically; a clone's entry main.js goes last.
+        for path in sorted(files, key=lambda p: (p.name == "main.js", str(p))):
+            if not path.exists() or path.read_bytes() != files[path]:
+                write_atomic(path, files[path])
+        for f in strays(folders, files):
+            f.unlink()
+        write_atomic(GENERATED, (json.dumps(sorted(str(p.relative_to(HOME)) for p in files), indent=1) + "\n").encode())
     except OSError as e:
         print(f"sync failed while writing (each file is all-or-nothing, run again): {e}", file=sys.stderr)
         sys.exit(1)
     write_atomic(STAMP, json.dumps({"fingerprint": fingerprint()}).encode())
-    print("rebuilt " + ", ".join(str(dst.name) for dst, _ in built) + f" and {DST_LAYOUT.name}")
+    print("rebuilt " + ", ".join(d.name for d in folders) + f" and {DST_LAYOUT.name}")
 
 
 if __name__ == "__main__":
     try:
         main()
     except SystemExit as e:
-        if e.code not in (None, 0, 1, 3):
+        if e.code not in (None, 0, 1, 3, 4):
             print(f"sync failed, live copies untouched: {e}", file=sys.stderr)
             sys.exit(1)
         raise
