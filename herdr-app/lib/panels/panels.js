@@ -1,5 +1,6 @@
 import { run, panes, agents, spaces, openOverlay, notify, exec, layout } from "herdr";
 import { setShared, shared } from "../config/state.js";
+import { git } from "../clients/git.js";
 
 // My panels: the tabs of the one sidebar at the right, in the order and with the names chosen in Workbench > Panels.
 // Everything that opens or names one goes through here. Copied by workbench/sync.py into the mods that import it.
@@ -116,7 +117,7 @@ export async function openById(id) {
     return notify({ title: `${panelList().find((p) => p.id === id).name} is for Work spaces`, body: "Switch to a Work space to open it.", timeout: 4000 });
   const from = id === "git" ? gitSource() : null, on = activeSpace()?.machine ?? null;
   if (from) {
-    const r = await exec("git", ["rev-parse", "--git-dir"], { cwd: from.cwd, on }).catch(() => null);
+    const r = await git(["rev-parse", "--git-dir"], { cwd: from.cwd, on }).catch(() => null);
     if (r && r.code !== 0 && /not a git repository/i.test(r.stderr))
       return openOverlay({ mod: "wt-review", width: 300, height: 190, kind: "dialog", props: { view: "init", cwd: from.cwd, on } });
   }

@@ -6,11 +6,11 @@ import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
 import { readJson, updateJson } from "./lib/config/store.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
 import { worktreeTree, exists, revisions, changedFiles, fileDiff, wholeDiff, fileText, around, mapLine, revertFile, imageFile } from "./local-git.js";
-import { gateFor, answer } from "./plannotator.js";
+import { codeReviewFor, answerCodeReview } from "./lib/clients/plannotator.js";
 import { BUSY, message, lastReviewBlock, parseReview, readScreen, projectRules, pastSessions, reviewPrompt, runReviewer, askPrompt, runAsk } from "./agent-link.js";
 import { agentsIn, appOf, send, takesMessages } from "./lib/agents/providers.js";
 import { gitSource } from "./lib/panels/panels.js";
-import { revertHunk, stagedCount } from "./lib/git-ui/git.js";
+import { revertHunk, stagedCount } from "./lib/clients/git.js";
 import { plural } from "./lib/git-ui/widgets.js";
 import { button, checkbox, count, empty, iconButton, loading, pill, section, segments, tag } from "./lib/ui/controls.js";
 import { ICON, RADIUS, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
@@ -481,9 +481,9 @@ export class LocalReview extends DiffReview {
   // One message with these comments; they become "sent" with the tree they were sent against.
   sendComments(list, cx) {
     if (!list.length || this.sending) return;
-    const gate = gateFor(this.root);
+    const gate = codeReviewFor(this.root);
     if (gate) return this.deliver(list, cx, async () => {
-      await answer(gate, list);
+      await answerCodeReview(gate, list);
       return { terminal: gate.terminal, quiet: true };
     });
     const agent = this.agent();
@@ -512,7 +512,7 @@ export class LocalReview extends DiffReview {
     this.sending = true;
     this.redraw(cx);
     cx.spawn(async (cx) => {
-      try { await answer(gate, []); } catch (e) { this.error = `Couldn't approve: ${this.describe(e)}`; }
+      try { await answerCodeReview(gate, []); } catch (e) { this.error = `Couldn't approve: ${this.describe(e)}`; }
       this.sending = false;
       this.redraw(cx);
     });
@@ -815,7 +815,7 @@ export class LocalReview extends DiffReview {
     this.t = t;
     this.mono = mono();
     if (this.state) this.ensureDiff(this.selected, cx);
-    const stop = (_e, cx) => cx.stop_propagation(), gate = this.root ? gateFor(this.root) : null, g = this.git;
+    const stop = (_e, cx) => cx.stop_propagation(), gate = this.root ? codeReviewFor(this.root) : null, g = this.git;
     if (g) Object.assign(g, { t, mono: this.mono });
     const left = this.leftColumn(t);
     return v_flex().id("wt-review").size_full().min_h(0).relative().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)

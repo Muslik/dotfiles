@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { settings } from "herdr";
-import { barAction, syncCounts } from "./lib/git-ui/git.js";
+import { barAction, syncCounts } from "./lib/clients/git.js";
 import { ago, plural } from "./lib/git-ui/widgets.js";
 import { button, iconButton } from "./lib/ui/controls.js";
 import { icon } from "./lib/ui/icons.js";

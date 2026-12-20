@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, EditorState, Editor, ScrollHandle, Scrollbar } from "gpui-base";
 import { theme } from "herdr";
-import * as git from "./git.js";
+import * as git from "../clients/git.js";
 import { plural } from "./widgets.js";
 import { button, loading } from "../ui/controls.js";
 import { mono, tint, colors } from "../ui/tokens.js";

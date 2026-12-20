@@ -2,6 +2,7 @@ import { View, div } from "gpui-kit";
 import { nextCommand, checking, exec, focused, notify, run, spaces, window } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { PANELS, PANE_MODS, FLOATS, activeSpace, claimPanes, floatPane, gitSource, keepStacks, noteTerminal, openById, placeOf, toggleStack } from "./lib/panels/panels.js";
+import { git, parseStatus } from "./lib/clients/git.js";
 
 // Headless, always in the layout: takes the panels' commands (panels.git, panels.agents, …) from keys and the palette,
 // and counts changed files for the tab row. mod.json's palette is written by Workbench > Panels, with the chosen names.
@@ -53,8 +54,8 @@ export default class Panels extends View {
     if (!space || !from || this.counting) return;
     this.counting = true;
     try {
-      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames"], { cwd: from.cwd, on: space.machine });
-      const next = { repo: r.code === 0, n: r.code === 0 ? r.stdout.split("\0").filter(Boolean).length : 0 }, was = placeOf(space), all = shared("panels.places") ?? {};
+      const r = await git(["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all"], { cwd: from.cwd, on: space.machine });
+      const next = { repo: r.code === 0, n: r.code === 0 ? parseStatus(r.stdout).files.length : 0 }, was = placeOf(space), all = shared("panels.places") ?? {};
       if (all[space.id] && was.repo === next.repo && was.n === next.n) return;
       const known = new Set(spaces().map((s) => s.id));
       setShared("panels.places", { ...Object.fromEntries(Object.entries(all).filter(([id]) => known.has(id))), [space.id]: next });

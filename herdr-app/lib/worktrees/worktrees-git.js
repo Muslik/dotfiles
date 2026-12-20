@@ -1,9 +1,10 @@
 import { exec } from "herdr";
+import { git as runGit, parseStatus } from "../clients/git.js";
 
 // Git facts about checkouts. Shared by the worktrees mod, the sidebar tree and the tab-row chip
 // (sync.py copies this file next to them, since a mod imports only its own files).
 
-const git = (cwd, args) => exec("git", ["--no-optional-locks", ...args], { cwd });
+const git = (cwd, args) => runGit(args, { cwd });
 const line = (r) => (r.code === 0 ? r.stdout.trim() : "");
 
 // The checkout a folder is in: its root, whether it's a linked worktree, its branch, and the main checkout.
@@ -56,11 +57,11 @@ export async function branchesOf(main) {
 // What removing a worktree would lose: uncommitted files and commits that are on no remote.
 export async function lossOf(path) {
   const [status, unpushed] = await Promise.all([
-    git(path, ["status", "--porcelain"]),
+    git(path, ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all"]),
     git(path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]),
   ]);
   return {
-    changed: status.code === 0 ? status.stdout.split("\n").filter(Boolean).length : 0,
+    changed: status.code === 0 ? parseStatus(status.stdout).files.length : 0,
     unpushed: Number(line(unpushed)) || 0,
   };
 }

@@ -7,6 +7,7 @@ import { menuState, menuView } from "./lib/ui/menu.js";
 import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, props, closeOverlay, openOverlay, checking, window } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { services } from "./lib/config/workbench.js";
+import { git } from "./lib/clients/git.js";
 
 // Work / Personal for every space, published for the sidebar and for any mod:
 //   shared("contexts.of")     { <spaceId>: "work" | "personal" | … }
@@ -146,9 +147,9 @@ class Contexts {
   async classify(folder, machine) {
     const mark = this.markFor(folder);
     if (mark) return { context: mark.context, why: "marked" };
-    const r = await exec("git", ["remote", "get-url", "origin"], { cwd: folder, on: machine }).catch(() => null);
+    const r = await git(["remote", "get-url", "origin"], { cwd: folder, on: machine }).catch(() => null);
     if (!r || r.code !== 0) {
-      const inside = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: folder, on: machine }).catch(() => null);
+      const inside = await git(["rev-parse", "--is-inside-work-tree"], { cwd: folder, on: machine }).catch(() => null);
       return { context: this.config.fallback, why: inside?.code === 0 ? "git, no remote" : "no git" };
     }
     const host = hostOf(r.stdout);
@@ -297,7 +298,7 @@ class Contexts {
     if (!cwd || cwd === known?.folder || this.learning.has(space.id)) return;
     this.learning.add(space.id);
     cx.spawn(async (cx) => {
-      const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd }).catch(() => null);
+      const r = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd }).catch(() => null);
       const common = r?.code === 0 ? r.stdout.trim() : "";
       const folder = common.endsWith("/.git") ? common.slice(0, -5) : cwd;
       this.learning.delete(space.id);

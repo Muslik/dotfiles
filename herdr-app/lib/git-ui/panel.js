@@ -3,7 +3,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "
 import { props, settings, panes, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
 import { setShared, shared } from "../config/state.js";
 import { DiffReview, fileTree, highlightDiff, plain } from "../review/review-core.js";
-import * as git from "./git.js";
+import * as git from "../clients/git.js";
 import { Job } from "./run.js";
 import { panels, newId } from "./registry.js";
 import { GIT_AT, activeSpace, gitSource, sideShown, takeFocus } from "../panels/panels.js";

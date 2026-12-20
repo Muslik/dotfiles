@@ -4,7 +4,7 @@ import { props, spaces, panes, exec, closeOverlay, openOverlay } from "herdr";
 import { shared } from "./lib/config/state.js";
 import { methodsOf, methodOf, defaultMethodId, nameError } from "./lib/config/workbench-config.js";
 import { readJson, updateJson } from "./lib/config/store.js";
-import { jira, readJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
+import { jira, readJiraToken, DEFAULT_JIRA } from "./lib/clients/jira.js";
 import { AgentPicker } from "./lib/agents/agent-picker.js";
 import { RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
@@ -14,6 +14,7 @@ import { slug } from "./lib/worktrees/slug.js";
 import { worktreeTab, move } from "./actions.js";
 import { keyOf } from "./lib/worktrees/worktrees-git.js";
 import { services } from "./lib/config/workbench.js";
+import { git } from "./lib/clients/git.js";
 
 const caption = (t, text, aside) => h_flex().mb(6).items_center().child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child(text)).when(Boolean(aside), (el) => el.child(aside));
 
@@ -81,8 +82,8 @@ export class AddWorktree {
     if (!this.target) return;
     const main = this.target.main;
     const [refs, head] = await Promise.all([
-      exec("git", ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin"], { cwd: main }),
-      exec("git", ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], { cwd: main }),
+      git(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin"], { cwd: main }),
+      git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], { cwd: main }),
     ]).catch(() => [null, null]);
     this.refs = (refs?.stdout ?? "").split("\n").map((s) => s.trim()).filter((s) => s && s !== "origin" && s !== "origin/HEAD");
     const remembered = this.saved.repos?.[main]?.base;

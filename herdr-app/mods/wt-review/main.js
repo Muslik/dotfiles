@@ -5,7 +5,7 @@ import { LocalReview } from "./local-review.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, openSide } from "./lib/panels/panels.js";
 import { GitPanel } from "./lib/git-ui/panel.js";
-import { initRepo, quietFetch } from "./lib/git-ui/git.js";
+import { initRepo, quietFetch } from "./lib/clients/git.js";
 import { button } from "./lib/ui/controls.js";
 import { TEXT, colors } from "./lib/ui/tokens.js";
 import { withKit } from "./lib/ui/popover.js";

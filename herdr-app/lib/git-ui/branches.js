@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
-import { loadBranches } from "./git.js";
+import { loadBranches } from "../clients/git.js";
 import { ago } from "./widgets.js";
 import { empty, failure, field, iconButton, loading } from "../ui/controls.js";
 import { icon } from "../ui/icons.js";

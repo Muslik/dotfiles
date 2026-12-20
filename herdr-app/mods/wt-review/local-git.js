@@ -1,11 +1,12 @@
 import { exec, appHome } from "herdr";
-import { parseDiff as withPatches } from "./lib/git-ui/git.js";
+import { parseDiff as withPatches } from "./lib/clients/git.js";
+import { git as runGit } from "./lib/clients/git.js";
 
 // The local source of the review window: a worktree's changes as git trees. The working tree (with
 // untracked files, minus ignored ones) is written as a tree object through a throwaway index, so every
 // scope is a plain tree-to-tree diff and a "review sent" snapshot is just that tree's id.
 
-const git = (cwd, args, timeout = 60000) => exec("git", ["--no-optional-locks", "-c", "core.quotePath=false", ...args], { cwd, timeout });
+const git = (cwd, args, timeout = 60000) => runGit(args, { cwd, timeout });
 
 async function out(cwd, args, timeout) {
   const r = await git(cwd, args, timeout);

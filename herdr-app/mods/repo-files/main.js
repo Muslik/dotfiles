@@ -9,6 +9,7 @@ import { openMenu } from "./lib/ui/menu.js";
 import { empty, field, iconButton, loading } from "./lib/ui/controls.js";
 import { ICON, RADIUS, TEXT, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
+import { git, parseStatus } from "./lib/clients/git.js";
 
 const OPTIONS = "repo-files.options";
 const options = () => ({ hidden: true, changed: false, collapseAt: 0, ...(shared(OPTIONS) ?? {}) });
@@ -81,13 +82,12 @@ async function directory(path, on) {
 // The repository around cwd: branch, ahead/behind, each changed file (absolute path → { st, add, del }) and
 // the strongest change under each folder. null outside git.
 async function gitScan(cwd, on) {
-  const top = await exec("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(() => null);
+  const top = await git(["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(() => null);
   if (top?.code !== 0) return null;
   const [root, prefix = ""] = top.stdout.split("\n");
   // Paths are kept as cwd spells them: git's root may be the real path behind a link, or use other separators.
   const local = (rel) => rel.startsWith(prefix) ? under(cwd, rel.slice(prefix.length)) : null;
-  const git = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];
-  const status = await exec("git", [...git, "status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"], { cwd: root, on });
+  const status = await git(["status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"], { cwd: root, on });
   if (status.code !== 0) throw new Error(status.stderr || "git status failed");
   const repo = { root, sub: prefix.replace(/\/$/, ""), name: base(root), branch: null, oid: null, upstream: null, ahead: 0, behind: 0, files: new Map(), folders: new Map() };
   const untracked = [];
@@ -98,28 +98,15 @@ async function gitScan(cwd, on) {
     const path = local(rel);
     if (path) repo.files.set(path, state);
   };
-  const fields = status.stdout.split("\0");
-  for (let i = 0; i < fields.length; i++) {
-    const e = fields[i];
-    if (!e) continue;
-    if (e.startsWith("# branch.head ")) repo.branch = e.slice(14);
-    else if (e.startsWith("# branch.oid ")) repo.oid = e.slice(13) === "(initial)" ? null : e.slice(13);
-    else if (e.startsWith("# branch.upstream ")) repo.upstream = e.slice(18);
-    else if (e.startsWith("# branch.ab ")) {
-      const [a, b] = e.slice(12).split(" ");
-      repo.ahead = Math.abs(Number(a)) || 0; repo.behind = Math.abs(Number(b)) || 0;
-    } else if (e[0] === "1") {
-      const p = e.split(" "), xy = p[1];
-      mark(p.slice(8).join(" "), xy.includes("D") ? "D" : xy.includes("A") ? "U" : "M");
-    } else if (e[0] === "2") {
-      mark(e.split(" ").slice(9).join(" "), "M");
-      i++; // the original path
-    } else if (e[0] === "u") mark(e.split(" ").slice(10).join(" "), "C");
-    else if (e[0] === "?") { mark(e.slice(2), "U"); untracked.push(e.slice(2)); }
+  const parsed = parseStatus(status.stdout);
+  Object.assign(repo, { branch: parsed.branch, oid: parsed.oid, upstream: parsed.upstream, ahead: parsed.ahead, behind: parsed.behind });
+  for (const f of parsed.files) {
+    mark(f.path, f.untracked || f.type === "ADD" ? "U" : f.type === "CONFLICT" ? "C" : f.type === "DELETE" ? "D" : "M");
+    if (f.untracked) untracked.push(f.path);
   }
   if (repo.files.size) {
     const [numstat, lines] = await Promise.all([
-      exec("git", [...git, "diff", "--numstat", "-z", "--no-renames", "HEAD"], { cwd: root, on }).catch(() => null),
+      git(["diff", "--numstat", "-z", "--no-renames", "HEAD"], { cwd: root, on }).catch(() => null),
       untracked.length && untracked.length <= 200
         ? exec("wc", ["-l", "--", ...untracked], { cwd: root, on }).catch(() => null) : null,
     ]);
@@ -346,7 +333,7 @@ export default withKit("repo-files", class Files extends View {
       let list = [], error = null;
       try {
         if (this.repo) {
-          const r = await exec("git", ["-c", "core.quotepath=false", "ls-files", "-co", "--exclude-standard", "-z"], { cwd: context.cwd, on: context.on });
+          const r = await git(["ls-files", "-co", "--exclude-standard", "-z"], { cwd: context.cwd, on: context.on });
           if (r.code !== 0) throw new Error(r.stderr);
           list = r.stdout.split("\0").filter(Boolean);
         } else {
