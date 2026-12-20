@@ -1,8 +1,23 @@
-import { test } from "vitest"; import assert from "node:assert/strict"; import { readFileSync, mkdtempSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os";
-const dir = mkdtempSync(`${tmpdir()}/rb-`); writeFileSync(`${dir}/b.mjs`, readFileSync(new URL("../../mods/bitbucket-pr/review-bot.js", import.meta.url), "utf8").replace(/^import .*herdr";$/m, "const exec = null, home = () => '/h', notify = null, window = null;"));
-const { botState } = await import(`${dir}/b.mjs`), M = 60_000, now = 1000 * M;
+import { test } from "vitest";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+const dir = mkdtempSync(`${tmpdir()}/rb-`);
+writeFileSync(
+  `${dir}/b.mjs`,
+  readFileSync(new URL("../../mods/bitbucket-pr/review-bot.js", import.meta.url), "utf8").replace(
+    /^import .*herdr";$/m,
+    "const exec = null, home = () => '/h', notify = null, window = null;",
+  ),
+);
+const { botState } = await import(`${dir}/b.mjs`),
+  M = 60_000,
+  now = 1000 * M;
 const run = (ago, more = {}) => ({ timestamp: now - ago * M, building: false, result: "SUCCESS", url: "u", ...more });
-const say = (data, started) => { const s = botState({ data, started }, now); return [s.label, s.busy]; };
+const say = (data, started) => {
+  const s = botState({ data, started }, now);
+  return [s.label, s.busy];
+};
 test("states of the bot", () => {
   assert.deepEqual(say({ runs: [], pr: { verdict: null } }), ["Not run", false]);
   assert.deepEqual(say({ runs: [] }, now - M), ["Starting", true]);

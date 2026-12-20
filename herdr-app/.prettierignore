@@ -1,0 +1,8 @@
+# Herdr's own files and the copies sync.py builds
+node_modules/
+frame/
+icons/
+data/
+layouts/
+mods/my-*/
+*.d.ts
