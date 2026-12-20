@@ -1,9 +1,9 @@
 local api = vim.api
 local git = require('myFunctions.git')
-local split = Utils.split
-local match = Utils.match
-local capture = Utils.capture
-local is_buffer_empty = Utils.is_buffer_empty
+local split = require('utils').split
+local match = require('utils').match
+local capture = require('utils').capture
+local is_buffer_empty = require('utils').is_buffer_empty
 
 local GIT_BLAME_COMMAND = 'git blame -lL %d,%d %s'
 
@@ -53,7 +53,7 @@ local function create_remote_url(url, commit_hash)
 end
 
 local function open_commit_in_browser()
-  if is_buffer_empty() or not git.is_git_repo(vim.loop.cwd()) then
+  if is_buffer_empty() or not git.is_git_repo(vim.uv.cwd()) then
     return
   end
 

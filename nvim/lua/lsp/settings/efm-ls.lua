@@ -1,15 +1,5 @@
 local tbl_keys = vim.tbl_keys
 
-local eslint = {
-  lintCommand = 'eslint_d -f visualstudio --stdin --stdin-filename ${INPUT}',
-  lintIgnoreExitCode = true,
-  lintStdin = true,
-  lintFormats = {
-    "%f(%l,%c): %tarning %m",
-    "%f(%l,%c): %rror %m"
-  },
-}
-
 local prettier = {
   formatCommand = 'npx prettier --stdin-filepath ${INPUT} || prettier --config ~/dotfiles/prettierconfig_default.yaml --stdin-filepath ${INPUT}',
   formatStdin = true,
@@ -32,9 +22,9 @@ local stylua = {
 }
 
 local mix_format = {
-		formatCommand = 'mix format -',
-		formatStdin = true
-	}
+  formatCommand = 'mix format -',
+  formatStdin = true,
+}
 
 local black = {
   formatCommand = 'black --quiet -',
@@ -46,15 +36,15 @@ local format_config = {
   c = { clangd },
   css = { prettier },
   html = { prettier },
-  javascript = { eslint, prettier },
+  javascript = { prettier },
   elixir = { mix_format },
-  javascriptreact = { eslint, prettier },
+  javascriptreact = { prettier },
   json = { prettier },
   lua = { stylua },
   markdown = { prettier },
   scss = { prettier },
-  typescript = { eslint, prettier },
-  typescriptreact = { eslint, prettier },
+  typescript = { prettier },
+  typescriptreact = { prettier },
   yaml = { prettier },
   vue = { prettier },
   prisma = { prettier },
@@ -62,8 +52,6 @@ local format_config = {
 }
 
 return {
-  --[[ cmd = { 'efm-langserver' }, ]]
-  cmd = { 'efm-langserver', '-logfile', '/tmp/efm.log', '-loglevel', '5' },
   init_options = { documentFormatting = true },
   root_dir = function(_, on_dir)
     on_dir(vim.fn.getcwd())

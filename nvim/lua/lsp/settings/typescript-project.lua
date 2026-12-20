@@ -28,14 +28,46 @@ function M.local_tsc(root_dir)
   end
 end
 
-function M.major_version(cmd)
-  local result = vim.system({ cmd, '--version' }, { text = true }):wait()
-  if result.code ~= 0 or not result.stdout then
+local versions = {}
+
+local function read_version(package_json)
+  local file = io.open(package_json)
+  if not file then
     return nil
   end
+  local ok, package = pcall(vim.json.decode, file:read('*a'))
+  file:close()
+  if ok and type(package) == 'table' and package.version then
+    return package.name, tonumber(package.version:match('^(%d+)'))
+  end
+end
 
-  local major = result.stdout:match('Version%s+(%d+)')
-  return major and tonumber(major) or nil
+local function package_version(cmd)
+  local bin_dir = vim.fs.dirname(cmd)
+  if vim.fs.basename(bin_dir) == '.bin' then
+    local _, version = read_version(vim.fs.joinpath(vim.fs.dirname(bin_dir), 'typescript', 'package.json'))
+    if version then
+      return version
+    end
+  end
+
+  local path = vim.uv.fs_realpath(vim.fn.exepath(cmd))
+  if not path then
+    return nil
+  end
+  for dir in vim.fs.parents(path) do
+    local name, version = read_version(vim.fs.joinpath(dir, 'package.json'))
+    if name == 'typescript' or (name and name:match('^@typescript/')) then
+      return version
+    end
+  end
+end
+
+function M.major_version(cmd)
+  if versions[cmd] == nil then
+    versions[cmd] = package_version(cmd) or false
+  end
+  return versions[cmd] or nil
 end
 
 function M.supports_lsp(cmd)

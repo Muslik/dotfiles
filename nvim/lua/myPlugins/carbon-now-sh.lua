@@ -70,7 +70,7 @@ end
 
 local function encode_uri(text)
   local cmd = string.format(ENCODE_URI_COMMAND, text)
-  return Utils.capture(cmd)
+  return require('utils').capture(cmd)
 end
 
 local function get_url_params(selection, language)

@@ -1,6 +1,6 @@
 return {
   cmd = {
-    "clangd",
-    "--offset-encoding=utf-16",
+    'clangd',
+    '--offset-encoding=utf-16',
   },
 }

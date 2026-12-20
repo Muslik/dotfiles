@@ -1,6 +1,6 @@
 local api = vim.api
-local match = Utils.match
-local capture = Utils.capture
+local match = require('utils').match
+local capture = require('utils').capture
 local blame_parser = require('myFunctions.blame_parser')
 
 local GIT_BLAME_PORCELAIN_COMMAND = 'git blame --line-porcelain -lL %d,%d %s'
@@ -25,7 +25,7 @@ local function is_git_repo(path)
 end
 
 local function get_parsed_blame_line()
-  if not is_git_repo(vim.loop.cwd()) then
+  if not is_git_repo(vim.uv.cwd()) then
     return
   end
   local parser = blame_parser:new()

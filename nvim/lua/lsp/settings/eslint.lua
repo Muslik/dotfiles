@@ -6,5 +6,5 @@ return {
     ['eslint/noLibrary'] = function()
       return {}
     end,
-  }
+  },
 }

@@ -33,9 +33,7 @@ return {
       lens = {
         enable = true,
       },
-      checkOnSave = {
-        command = 'clippy',
-      },
+      check = { command = 'clippy' },
     },
   },
 }

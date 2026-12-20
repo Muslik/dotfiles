@@ -1,5 +1,5 @@
-local split = Utils.split
-local slice = Utils.slice
+local split = require('utils').split
+local slice = require('utils').slice
 
 local BLAME_MAPPING = {
   ['author'] = 'author',
