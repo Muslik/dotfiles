@@ -9,14 +9,35 @@ import { HEIGHT, TEXT, tint } from "./lib/ui/tokens.js";
 // What goes to git in the Changes pane: History › under the tree, and the git bar across the bottom (branch, ↑↓, one
 // action; the commit message opens above it). `g` is the pane's GitPanel (git/panel.js), drawn here instead of its own shell.
 
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof import("./lib/ui/tokens.js").colors>} Theme
+ * @typedef {import("./lib/git-ui/panel.js").GitPanel} GitPanel
+ * @typedef {import("./local-review.js").LocalReview} LocalReview
+ */
+
+/** @type {import("./lib/git-ui/panel.js").Selection} */
 const WIP = { kind: "wip" };
 
+/**
+ * Back to the uncommitted changes: out of a branch looked at, else the working tree selected.
+ * @param {GitPanel} g
+ * @param {Cx} cx
+ */
 export const backToChanges = (g, cx) => (g.view ? g.leaveView(cx) : g.select(WIP, cx));
 
+/**
+ * History › under the file tree: folded to its last commit, open to the panel's history.
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function historyBar(review, g, t) {
   const open = Boolean(g.historyOpen),
     last = !g.view ? g.commits?.[0] : null;
-  const toggle = (_e, cx) => {
+  const toggle = (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
     g.historyOpen = !open;
     review.redraw(cx);
     g.redraw(cx);
@@ -29,7 +50,7 @@ export function historyBar(review, g, t) {
     .items_center()
     .border_t(1)
     .border_color(t.border)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_down("left", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation())
     .child(
       section("wr-history-head", "History", {
         folded: !open,
@@ -48,9 +69,15 @@ export function historyBar(review, g, t) {
   return v_flex().flex_1().min_h(0).w_full().child(head).child(div().flex_1().min_h(0).w_full().child(g.parts.history));
 }
 
-// The bar across the bottom of the pane: the branch with what it has to send (↑) or to take (↓), shown only when there
-// is some, and the one action that makes sense now (barAction). Fetch runs by itself (main.js) and is
-// in the branch menu.
+/**
+ * The bar across the bottom of the pane: the branch with what it has to send (↑) or to take (↓), shown only when there
+ * is some, and the one action that makes sense now (barAction). Fetch runs by itself (main.js) and is
+ * in the branch menu.
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function gitBar(review, g, t) {
   const s = g.status,
     running = g.job?.state === "running",
@@ -71,7 +98,7 @@ export function gitBar(review, g, t) {
     .bg(t.chrome)
     .border_t(1)
     .border_color(t.border)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_down("left", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation())
     .child(
       branchButton(
         "wr-branch",
@@ -83,27 +110,58 @@ export function gitBar(review, g, t) {
       ),
     )
     .child(div().flex_1())
-    .when(act.quiet === "push", (el) => el.child(button("wr-push-quiet", `Push ${ahead}`, (_e, cx) => g.push(cx), { kind: "ghost", disabled: !canPush })))
-    .when(act.main === "commit", (el) =>
-      el.child(button("wr-commit-open", `Commit ${plural(n, "file")}`, (_e, cx) => openCompose(review, g, cx), { kind: "primary" })),
+    .when(act.quiet === "push", (el) =>
+      el.child(
+        button("wr-push-quiet", `Push ${ahead}`, (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => g.push(cx), { kind: "ghost", disabled: !canPush }),
+      ),
     )
-    .when(act.main === "pull", (el) => el.child(button("wr-pull", `Pull ${behind}`, (_e, cx) => g.pull([], cx), { kind: "primary", icon: "arrow-down" })))
-    .when(act.main === "push" && canPush, (el) => el.child(button("wr-push", `Push ${ahead}`, (_e, cx) => g.push(cx), { kind: "primary", icon: "arrow-up" })));
+    .when(act.main === "commit", (el) =>
+      el.child(
+        button("wr-commit-open", `Commit ${plural(n, "file")}`, (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => openCompose(review, g, cx), {
+          kind: "primary",
+        }),
+      ),
+    )
+    .when(act.main === "pull", (el) =>
+      el.child(
+        button("wr-pull", `Pull ${behind}`, (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => g.pull([], cx), { kind: "primary", icon: "arrow-down" }),
+      ),
+    )
+    .when(act.main === "push" && canPush, (el) =>
+      el.child(button("wr-push", `Push ${ahead}`, (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => g.push(cx), { kind: "primary", icon: "arrow-up" })),
+    );
 }
 
+/**
+ * Opens the commit message above the bar.
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @param {Cx} cx
+ */
 export function openCompose(review, g, cx) {
   g.composing = true;
   g.message.focus();
   review.redraw(cx);
 }
 
+/**
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @param {Cx} cx
+ */
 function closeCompose(review, g, cx) {
   g.composing = false;
   g.amend = false;
   review.redraw(cx);
 }
 
-// Above the bar while committing: the message (several lines; ⌘↵ commits), Amend, Cancel, Commit and Commit & push.
+/**
+ * Above the bar while committing: the message (several lines; ⌘↵ commits), Amend, Cancel, Commit and Commit & push.
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function composeArea(review, g, t) {
   const can = g.canCommit(),
     pushed = g.amend && g.status?.own && !g.status.ahead,
@@ -119,8 +177,8 @@ export function composeArea(review, g, t) {
     .bg(t.chrome)
     .border_t(1)
     .border_color(t.border)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_key_down((e, cx) => {
+    .on_mouse_down("left", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation())
+    .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
       if (e.key === "escape") {
         cx.stop_propagation();
         closeCompose(review, g, cx);
@@ -148,7 +206,7 @@ export function composeArea(review, g, t) {
       ),
     )
     .child(
-      textarea("wr-commit-message", g.message, { focused: true }).on_mouse_down("left", (_e, cx) => {
+      textarea("wr-commit-message", g.message, { focused: true }).on_mouse_down("left", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
         cx.stop_propagation();
         g.message.focus();
       }),
@@ -158,28 +216,34 @@ export function composeArea(review, g, t) {
         .gap(6)
         .items_center()
         .child(
-          checkbox("wr-amend", Boolean(g.amend), (_e, cx) => g.toggleAmend(cx), {
+          checkbox("wr-amend", Boolean(g.amend), (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => g.toggleAmend(cx), {
             label: "Amend",
             tip: "Replace the last commit",
             disabled: !g.status?.oid,
           }),
         )
         .child(div().flex_1())
-        .child(button("wr-compose-cancel", "Cancel", (_e, cx) => closeCompose(review, g, cx), { kind: "ghost" }))
+        .child(button("wr-compose-cancel", "Cancel", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => closeCompose(review, g, cx), { kind: "ghost" }))
         .child(
           splitButton(
             "wr-commit",
             g.amend ? "Amend" : "Commit",
-            (_e, cx) => g.commitStaged(cx, false),
-            g.menuItems([{ label: g.amend ? "Amend & push" : "Commit & push", disabled: !can, run: (cx) => g.commitStaged(cx, true) }]),
+            (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => g.commitStaged(cx, false),
+            g.menuItems([{ label: g.amend ? "Amend & push" : "Commit & push", disabled: !can, run: (/** @type {Cx} */ cx) => g.commitStaged(cx, true) }]),
             { kind: "primary", disabled: !can, tip: can ? "⌘↵" : "Write a message" },
           ),
         ),
     );
 }
 
-// The diff side while git shows something else than the uncommitted changes: a commit from the History, a branch
-// looked at, a comparison. Its files on the left, the diff on the right.
+/**
+ * The diff side while git shows something else than the uncommitted changes: a commit from the History, a branch
+ * looked at, a comparison. Its files on the left, the diff on the right.
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function commitSide(review, g, t) {
   const c = g.commit,
     sel = g.sel;
@@ -197,7 +261,7 @@ export function commitSide(review, g, t) {
         .border_b(1)
         .border_color(t.border)
         .child(
-          button("wr-back", "Changes", (_e, cx) => backToChanges(g, cx), {
+          button("wr-back", "Changes", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => backToChanges(g, cx), {
             kind: "ghost",
             size: "sm",
             icon: "chevron-left",
@@ -217,7 +281,12 @@ export function commitSide(review, g, t) {
     );
 }
 
-// The git side's diff (or a conflict's resolution), measured: the panel lays its lines out for this width.
+/**
+ * The git side's diff (or a conflict's resolution), measured: the panel lays its lines out for this width.
+ * @param {LocalReview} review
+ * @param {GitPanel} g
+ * @returns {El}
+ */
 export function diffBox(review, g) {
   return div()
     .id("wr-git-diff")
@@ -225,7 +294,7 @@ export function diffBox(review, g) {
     .min_w(0)
     .min_h(0)
     .h_full()
-    .on_size_change((size, cx) => {
+    .on_size_change((/** @type {{ width: number, height: number }} */ size, /** @type {Cx} */ cx) => {
       const width = size.width / Number(settings().zoom ?? 1);
       if (Math.abs(width - (review.gitDiffWidth ?? 0)) < 1) return;
       review.gitDiffWidth = width;
@@ -235,8 +304,15 @@ export function diffBox(review, g) {
     .child(g.parts.diff);
 }
 
-// Merge, rebase or conflicts in the working tree: the operation's bar above the diff, and an agent to ask.
-export function conflictSide(review, g, t, body) {
+/**
+ * Merge, rebase or conflicts in the working tree: the operation's bar above the diff, and an agent to ask.
+ * @param {LocalReview} _review
+ * @param {GitPanel} g
+ * @param {Theme} t
+ * @param {El} body
+ * @returns {El}
+ */
+export function conflictSide(_review, g, t, body) {
   const left = (g.status?.files ?? []).some((f) => f.conflict),
     workers = g.workers();
   return v_flex()
@@ -257,7 +333,7 @@ export function conflictSide(review, g, t, body) {
           .text_color(t.dim)
           .child(div().flex_1().min_w(0).truncate().child("Files marked ! are in conflict: pick one to resolve it here"))
           .child(
-            button("wr-ask-agent", "Ask an agent to resolve", (_e, cx) => g.askAgent(cx), {
+            button("wr-ask-agent", "Ask an agent to resolve", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => g.askAgent(cx), {
               size: "sm",
               disabled: !workers.length,
               tip: workers.length ? "Sends the list of files; you continue yourself" : "No agent works in this folder",
@@ -268,6 +344,12 @@ export function conflictSide(review, g, t, body) {
     .child(div().flex_1().min_h(0).w_full().flex().child(body));
 }
 
+/**
+ * The git panel's error, dismissable.
+ * @param {GitPanel} g
+ * @param {Theme} t
+ * @returns {El}
+ */
 export function gitError(g, t) {
   return h_flex()
     .px(12)
@@ -284,7 +366,7 @@ export function gitError(g, t) {
         "wr-git-error-x",
         "x",
         "Dismiss",
-        (_e, cx) => {
+        (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
           g.error = null;
           g.redraw(cx);
         },

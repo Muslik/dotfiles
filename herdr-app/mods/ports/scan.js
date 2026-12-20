@@ -16,6 +16,13 @@ const TOPLEVELS = `for d in "$@"; do printf '%s\\t%s\\n' "$d" "$(git -C "$d" rev
 const INTERPRETERS = /^(node|bun|deno|python[\d.]*|ruby|php|java|uv|uvx|npx|pnpm|yarn)$/;
 const GENERIC = new Set(["index", "cli", "main", "bin", "server", "start", "run"]);
 
+/**
+ * @typedef {{ key: string, pid: number, port: number, host: string, cmd: string }} Listener a listening socket as lsof shows it
+ * @typedef {{ name: string, via: string | null }} Described what the process is: its name and the interpreter running it
+ * @typedef {Listener & Described & { cwd: string | null, root: string | null }} Port a listening port with its process and checkout
+ */
+
+/** @param {string} out */
 function sections(out) {
   const [listen = "", rest = ""] = out.split("\n@@cwd\n");
   const [cwd = "", tail = ""] = rest.split("\n@@ps\n");
@@ -23,7 +30,12 @@ function sections(out) {
   return { listen, cwd, ps, comm };
 }
 
+/**
+ * @param {string} text
+ * @returns {Listener[]}
+ */
 function listeners(text) {
+  /** @type {Map<string, Listener>} */
   const found = new Map();
   let pid = 0;
   let cmd = "";
@@ -44,7 +56,9 @@ function listeners(text) {
   return [...found.values()];
 }
 
+/** @param {string} text */
 function cwds(text) {
+  /** @type {Map<number, string>} */
   const map = new Map();
   let pid = 0;
   for (const line of text.split("\n")) {
@@ -54,7 +68,9 @@ function cwds(text) {
   return map;
 }
 
+/** @param {string} text */
 function commands(text) {
+  /** @type {Map<number, string>} */
   const map = new Map();
   for (const line of text.split("\n")) {
     const m = line.match(/^\s*(\d+)\s+(.*)$/);
@@ -63,6 +79,7 @@ function commands(text) {
   return map;
 }
 
+/** @param {string} path */
 function scriptName(path) {
   const pkg = path.match(/node_modules\/((?:@[^/]+\/)?[^/.][^/]*)\//);
   if (pkg) return pkg[1].split("/").pop();
@@ -71,6 +88,13 @@ function scriptName(path) {
   return GENERIC.has(base) ? parts.pop() || base : base;
 }
 
+/**
+ * Names the process behind a port: the script an interpreter runs, else the executable.
+ * @param {string | undefined} exe the executable path (ps comm)
+ * @param {string | undefined} args the whole command line (ps args)
+ * @param {string} cmd lsof's short command name
+ * @returns {Described}
+ */
 export function describe(exe, args, cmd) {
   const path = exe || cmd;
   const rest = args && args.startsWith(path) ? args.slice(path.length) : (args ?? "").replace(/^\S+/, "");
@@ -86,18 +110,33 @@ export function describe(exe, args, cmd) {
   return { name, via: null };
 }
 
+/**
+ * host:port, with `*` shown as 0.0.0.0.
+ * @param {{ host: string, port: number }} p
+ */
 export const address = (p) => `${p.host === "*" ? "0.0.0.0" : p.host}:${p.port}`;
 
+/**
+ * The URL to open the port in a browser: localhost for loopback and wildcard hosts.
+ * @param {{ host: string, port: number }} p
+ */
 export function url(p) {
   const local = p.host === "*" || p.host.startsWith("127.") || p.host === "[::1]" || p.host === "[::]" || p.host === "0.0.0.0";
   return `http://${local ? "localhost" : p.host}:${p.port}`;
 }
 
+/** Scans listening ports and remembers which checkout each folder belongs to. */
 export class Scanner {
   constructor() {
+    /** @type {Map<string, string | null>} folder → its git toplevel, null outside a repo */
     this.roots = new Map();
   }
 
+  /**
+   * The listening ports, sorted, each with its folder and checkout; also resolves the checkouts of `spaceDirs`.
+   * @param {string[]} spaceDirs
+   * @returns {Promise<Port[]>}
+   */
   async scan(spaceDirs) {
     const r = await exec("sh", ["-c", LISTENERS]);
     const { listen, cwd, ps, comm } = sections(r.stdout);
@@ -109,6 +148,7 @@ export class Scanner {
     return ports.map((p) => ({ ...p, root: p.cwd ? (this.roots.get(p.cwd) ?? null) : null })).sort((a, b) => a.port - b.port);
   }
 
+  /** @param {(string | null)[]} dirs */
   async resolve(dirs) {
     const unknown = [...new Set(dirs.filter((d) => d && d !== "/" && !this.roots.has(d)))];
     if (!unknown.length) return;
@@ -119,6 +159,10 @@ export class Scanner {
     }
   }
 
+  /**
+   * @param {string} dir
+   * @returns {string | null}
+   */
   root(dir) {
     return this.roots.get(dir) ?? null;
   }

@@ -29,11 +29,42 @@ import { confirm } from "./lib/ui/dialog.js";
 import { openDialog } from "./lib/ui/popover.js";
 import { chooser } from "./task.js";
 
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {import("./lib/clients/bitbucket.js").PrRef} PrRef
+ * @typedef {import("./lib/clients/bitbucket.js").PrThread} PrThread
+ * @typedef {import("./lib/clients/bitbucket.js").PrComment} PrComment
+ * @typedef {import("./lib/clients/bitbucket.js").PrDiff} PrDiff
+ * @typedef {import("./lib/clients/bitbucket.js").BbAnchor} BbAnchor
+ * @typedef {import("./lib/review/review-core.js").DiffLine} DiffLine
+ * @typedef {import("./lib/review/review-core.js").DirRow} DirRow
+ * @typedef {import("./lib/config/workbench.js").Services} Services
+ * @typedef {Awaited<ReturnType<typeof loadChanges>>[number]} PrFile a changed file of the PR
+ * @typedef {Awaited<ReturnType<typeof loadPrState>>} PrState the head commit, the reviewers' statuses and the author
+ * @typedef {ReturnType<typeof textareaState>} Textarea
+ * @typedef {{ ref?: PrRef, url?: string, title?: string, from?: string, to?: string, id?: number, tab?: string }} ReviewMeta
+ *   the PR the window shows, as the panel opened it (tab: the tab it was opened in)
+ * @typedef {{ ref?: PrRef, meta?: ReviewMeta, path?: string | null, comment?: number | null, at: number }} Goto
+ *   a thread to show, asked by the panel
+ * @typedef {{ goto: "bitbucket-pr.review-goto", token: "bitbucket-pr.token-version", ask: "bitbucket-pr.ask" }} ReviewKeys
+ *   the shared keys the window reads and writes
+ * @typedef {{ key: string, anchor: BbAnchor, state: Textarea }} Composer a line comment being written: its diff line's key
+ * @typedef {{ state: Textarea | null, close: (() => void) | null, redraw: (() => void) | null, status: string }} Finishing
+ *   the Finish review dialog: its summary, its close, a redraw of its copy and the verdict picked
+ * @typedef {"APPROVED" | "NEEDS_WORK" | "UNAPPROVED"} Verdict
+ */
+
 const GENERAL = "\u0000general";
 const OUTDATED = "\u0000outdated";
+/** @param {string} key */
 const isPseudo = (key) => key === GENERAL || key === OUTDATED;
+/** @type {Record<string, [string, "ansi1" | "ansi2" | "ansi3" | "ansi4"]>} */
 const STATUS = { ADD: ["A", "ansi2"], DELETE: ["D", "ansi1"], MODIFY: ["M", "ansi3"], RENAME: ["R", "ansi4"], MOVE: ["R", "ansi4"], COPY: ["C", "ansi4"] };
+/** @param {PrComment} c @returns {PrComment[]} */
 const flatten = (c) => [c, ...c.replies.flatMap(flatten)];
+/** @param {PrRef | null | undefined} a @param {PrRef | null | undefined} b */
 const sameRef = (a, b) => a && b && a.project === b.project && a.repo === b.repo && a.id === b.id;
 
 const MOVED = new Set(["RENAME", "MOVE"]);
@@ -41,8 +72,18 @@ const MOVED = new Set(["RENAME", "MOVE"]);
 export { layoutRows } from "./lib/review/review-core.js";
 export { fileTree, highlightDiff };
 
+/**
+ * The review window of a Bitbucket PR: changed files, diffs with their threads, replies, resolves and my review
+ * (draft comments, a verdict).
+ * @extends {DiffReview<PrFile>}
+ */
 export class ReviewView extends DiffReview {
-  constructor(cx, { key, config, ago }, p = props()?.pr ?? {}) {
+  /**
+   * @param {Cx} cx
+   * @param {{ key: ReviewKeys, config: () => Services, ago: (ms: number) => string }} options
+   * @param {ReviewMeta} [p] the PR to show: the window's props by default
+   */
+  constructor(cx, { key, config, ago }, p = /** @type {ReviewMeta} */ (props()?.pr) ?? {}) {
     super();
     this.watchScroll(cx);
     this.KEY = key;
@@ -51,15 +92,28 @@ export class ReviewView extends DiffReview {
     this.meta = p;
     this.ref = p.ref;
     // A goto names its tab: the panel points the review pane of the tab it was clicked in, not every one.
+    /** @type {`bitbucket-pr.review-goto${string}`} */
     this.gotoKey = p.tab ? `${key.goto}.${p.tab}` : key.goto;
     // My review: the draft threads Bitbucket keeps for me, and the line comment being written.
+    /** @type {PrThread[]} */
     this.draft = [];
     this.reviewMode = false;
+    /** @type {Composer | null} */
     this.composer = null;
-    this.editing = new Map();
+    /** @type {Map<number, Textarea>} */
+    this.editing = new Map(); // comment id -> its text being edited
+    /** @type {Finishing | null} */
     this.finishing = null;
+    /** @type {PrState | null} */
     this.prState = null;
+    /** @type {string | null} */
     this.slug = null;
+    /** @type {string | null} */
+    this.writing = null; // the write running now ("Edit", "Publish review", …)
+    this.loading = false;
+    this.reload = false;
+    this.placeOnLoad = false;
+    /** @type {`bitbucket-pr.review-state.${string}`} */
     this.stateKey = `bitbucket-pr.review-state.${p.tab ?? "any"}`;
     this.handle = cx.focus_handle();
     this.born = Date.now();
@@ -75,32 +129,40 @@ export class ReviewView extends DiffReview {
         }
       });
     }
+    /** @type {PrThread[] | null} */
     this.threads = null;
+    /** @type {"all" | "threads"} */
     this.filter = "all";
     this.showResolved = true;
-    this.replying = new Map();
-    this.busy = new Set();
+    /** @type {Map<number, Textarea>} */
+    this.replying = new Map(); // thread id -> its reply being written
+    /** @type {Set<number>} */
+    this.busy = new Set(); // threads with a write running
     this.error = null;
+    /** @type {number | null} */
     this.focusThread = null;
     this.pendingScroll = false;
+    /** @type {number | null} */
     this.gotoSeen = null;
     // Reopened after a minimize: come back to the same file, with all files listed.
-    const saved = /** @type {any} */ (shared(this.stateKey));
+    const saved = shared(this.stateKey);
     if (saved && sameRef(saved.ref, this.ref)) {
       this.selected = saved.selected ?? null;
       this.showResolved = saved.showResolved ?? this.showResolved;
       this.collapsed = new Set(saved.collapsed ?? []);
     }
-    this.applyGoto(shared(this.gotoKey), true);
+    this.applyGoto(/** @type {Goto | undefined} */ (shared(this.gotoKey)), true);
     if (!checking()) this.load(cx);
   }
 
+  /** The Bitbucket token; rejects without one. @returns {Promise<string>} */
   async token() {
     const token = await readToken(this.config().server);
     if (!token) throw new Error("No Bitbucket token: open the PR panel settings");
     return token;
   }
 
+  /** Loads the files, threads, my draft, the PR state and who I am. @param {Cx} cx */
   load(cx) {
     this.loading = true;
     this.error = null;
@@ -112,9 +174,9 @@ export class ReviewView extends DiffReview {
         const [files, threads, draft, prState, slug] = await Promise.all([
           loadChanges(server, token, this.ref),
           loadThreads(server, token, this.ref),
-          loadReview(server, token, this.ref).catch(() => []),
-          loadPrState(server, token, this.ref).catch(() => null),
-          this.slug ? this.slug : mySlug(server, token).catch(() => null),
+          loadReview(server, token, this.ref).catch(() => /** @type {PrThread[]} */ ([])),
+          loadPrState(server, token, this.ref).catch(() => /** @type {PrState | null} */ (null)),
+          this.slug ? this.slug : mySlug(server, token).catch(() => /** @type {string | null} */ (null)),
         ]);
         if (gen !== this.gen) return;
         this.files = files;
@@ -142,10 +204,16 @@ export class ReviewView extends DiffReview {
     });
   }
 
+  /** An error as text: Bitbucket's detail, else its message. @param {any} e @returns {string} */
   describe(e) {
     return e?.detail ?? String(e?.message ?? e);
   }
 
+  /**
+   * Shows the thread the panel asked for, switching PRs when it is another one.
+   * @param {Goto | null | undefined} goto
+   * @param {boolean} initial on construction: the PR is the props' already
+   */
   applyGoto(goto, initial) {
     if (!goto || goto.at === this.gotoSeen) return;
     this.gotoSeen = goto.at;
@@ -169,36 +237,43 @@ export class ReviewView extends DiffReview {
     }
   }
 
+  /** Selects the first file with an open thread, else the first file, else the PR comments. */
   selectFirst() {
     const open = (this.threads ?? []).filter(countsAsOpen);
     const withOpen = this.visibleFiles().find((f) => open.some((th) => th.path === f.path));
     this.selected = withOpen?.path ?? this.visibleFiles()[0]?.path ?? (this.generalThreads().length ? GENERAL : null);
   }
 
+  /** @param {string} path @returns {PrThread[]} */
   threadsFor(path) {
     return (this.threads ?? []).filter((th) => th.path === path);
   }
 
+  /** Where a thread is listed: its file, Outdated or General. @param {{ path?: string | null }} th @returns {string} */
   placeOf(th) {
     if (!th.path) return GENERAL;
     return (this.files ?? []).some((f) => f.path === th.path) ? th.path : OUTDATED;
   }
 
+  /** Threads on files no longer in the PR. @returns {PrThread[]} */
   outdatedThreads() {
     const paths = new Set((this.files ?? []).map((f) => f.path));
     return (this.threads ?? []).filter((th) => th.path && !paths.has(th.path));
   }
 
+  /** Threads on the PR, not on a file. @returns {PrThread[]} */
   generalThreads() {
     return (this.threads ?? []).filter((th) => !th.path);
   }
 
+  /** The files the filter shows. @returns {PrFile[]} */
   visibleFiles() {
-    const files = this.files ?? [];
+    const files = this.files ?? /** @type {PrFile[]} */ ([]);
     return this.filter === "threads" ? files.filter((f) => this.threadsFor(f.path).length) : files;
   }
 
   // Every open thread in file-tree order, then by line: what ↑/↓ walks through.
+  /** @returns {PrThread[]} */
   openThreads() {
     const ordered = this.tree
       ? this.tree(new Set())
@@ -209,6 +284,7 @@ export class ReviewView extends DiffReview {
     return (this.threads ?? []).filter(countsAsOpen).sort((a, b) => (order.get(a.path) ?? 1e9) - (order.get(b.path) ?? 1e9) || (a.line ?? 0) - (b.line ?? 0));
   }
 
+  /** Shows the next (1) or previous (-1) open thread. @param {number} dir @param {Cx} cx */
   step(dir, cx) {
     const list = this.openThreads();
     if (!list.length) return;
@@ -220,30 +296,37 @@ export class ReviewView extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @returns {string} */
   liveKey() {
     return JSON.stringify([shared(this.gotoKey), shared(this.KEY.token)]);
   }
 
+  /** @param {string} path @returns {Promise<PrDiff>} */
   async fetchDiff(path) {
     return loadDiff(this.config().server, await this.token(), this.ref, path, this.srcPathOf(path));
   }
 
+  /** @param {string} path @param {PrDiff} diff @param {Cx} cx */
   onDiff(path, diff, cx) {
     if (diff.binary && IMAGE.test(path)) this.loadImages(path, diff, cx);
   }
 
+  /** A moved file's old path, else null. @param {string} path @returns {string | null} */
   srcPathOf(path) {
     const f = (this.files ?? []).find((x) => x.path === path);
     return f && MOVED.has(f.type) && f.from && f.from !== f.path ? f.from : null;
   }
 
   // Before/after of an image: each side downloaded once per commit into the app's data folder.
+  /** @param {string} path @param {PrDiff} diff @param {Cx} cx */
   loadImages(path, diff, cx) {
     const type = (this.files ?? []).find((f) => f.path === path)?.type;
+    /** @type {["before" | "after", string | false | null, string][]} */
     const sides = [
       ["before", type !== "ADD" && diff.fromHash, this.srcPathOf(path) ?? path],
       ["after", type !== "DELETE" && diff.toHash, path],
     ];
+    /** @type {{ before?: string, after?: string, error?: string }} */
     const entry = { before: null, after: null, error: null };
     this.images.set(path, entry);
     for (const [side, hash, file] of sides) {
@@ -262,6 +345,7 @@ export class ReviewView extends DiffReview {
   }
 
   // After a reply or a resolve: refetch the threads and the open file's diff, and nudge the panel.
+  /** @param {Cx} cx */
   refreshAfterChange(cx) {
     const path = this.selected;
     cx.spawn(async (cx) => {
@@ -285,6 +369,7 @@ export class ReviewView extends DiffReview {
     });
   }
 
+  /** Opens a reply field under the thread. @param {PrThread} th @param {Cx} cx */
   startReply(th, cx) {
     if (this.replying.has(th.id)) return;
     const state = textareaState({ placeholder: "Reply…  ⌘↵ to send", minRows: 2, maxRows: 10 });
@@ -294,12 +379,14 @@ export class ReviewView extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @param {PrThread} th @param {Cx} cx */
   cancelReply(th, cx) {
     this.replying.get(th.id)?.release();
     this.replying.delete(th.id);
     this.redraw(cx);
   }
 
+  /** Sends the thread's reply (pending while reviewing). @param {PrThread} th @param {Cx} cx */
   sendReply(th, cx) {
     const state = this.replying.get(th.id);
     const text = state?.value().trim();
@@ -319,6 +406,7 @@ export class ReviewView extends DiffReview {
     });
   }
 
+  /** Resolves or reopens the thread. @param {PrThread} th @param {Cx} cx */
   toggleResolved(th, cx) {
     if (this.busy.has(th.id)) return;
     this.busy.add(th.id);
@@ -335,24 +423,34 @@ export class ReviewView extends DiffReview {
     });
   }
 
+  /** My pending comments. @returns {number} */
   draftCount() {
     return pendingComments(this.draft).length;
   }
 
+  /** A review is going on: started, or with pending comments. @returns {boolean} */
   reviewing() {
     return this.reviewMode || this.draftCount() > 0;
   }
 
   // Bitbucket refuses a verdict from the PR's author.
+  /** @returns {boolean} */
   mine() {
     return Boolean(this.slug) && this.prState?.authorSlug === this.slug;
   }
 
+  /** My verdict on the PR, or null. @returns {string | null} */
   myStatus() {
     return (this.slug && this.prState?.statuses?.[this.slug]) || null;
   }
 
   // Runs one write against Bitbucket, then refreshes the threads, the draft and the open diff.
+  /**
+   * @param {string} label what it is called in the buttons and the error
+   * @param {(server: string, token: string) => Promise<unknown>} job
+   * @param {Cx} cx
+   * @param {() => void} [after] after it succeeded
+   */
   write(label, job, cx, after) {
     if (this.writing) return;
     this.writing = label;
@@ -373,9 +471,11 @@ export class ReviewView extends DiffReview {
   }
 
   // The anchor Bitbucket wants for a diff line: added and context lines on the new side, removed on the old.
+  /** @param {DiffLine} line @returns {BbAnchor} */
   anchorFor(line) {
     const entry = this.diffs.get(this.selected);
     const removed = line.type === "REMOVED";
+    /** @type {BbAnchor} */
     const anchor = {
       path: this.selected,
       line: removed ? line.source : line.destination,
@@ -390,6 +490,7 @@ export class ReviewView extends DiffReview {
     return anchor;
   }
 
+  /** Opens the line comment field under a diff line. @param {string} key @param {DiffLine} line @param {Cx} cx */
   openComposer(key, line, cx) {
     if (this.composer?.key === key && this.composer.anchor.path === this.selected) return;
     this.composer?.state.release();
@@ -400,12 +501,14 @@ export class ReviewView extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @param {Cx} cx */
   closeComposer(cx) {
     this.composer?.state.release();
     this.composer = null;
     this.redraw(cx);
   }
 
+  /** Posts the line comment, now or into my review. @param {boolean} pending @param {Cx} cx */
   submitComposer(pending, cx) {
     const c = this.composer;
     const text = c?.state.value().trim();
@@ -421,6 +524,7 @@ export class ReviewView extends DiffReview {
     );
   }
 
+  /** Opens a pending comment's text for editing. @param {PrComment} c @param {Cx} cx */
   startEdit(c, cx) {
     if (this.editing.has(c.id)) return;
     const state = textareaState({ value: c.text, minRows: 2, maxRows: 12 });
@@ -429,12 +533,14 @@ export class ReviewView extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @param {PrComment} c @param {Cx} cx */
   cancelEdit(c, cx) {
     this.editing.get(c.id)?.release();
     this.editing.delete(c.id);
     this.redraw(cx);
   }
 
+  /** @param {PrComment} c @param {Cx} cx */
   saveEdit(c, cx) {
     const text = this.editing.get(c.id)?.value().trim();
     if (!text) return;
@@ -446,14 +552,21 @@ export class ReviewView extends DiffReview {
     );
   }
 
+  /** @param {PrComment} c @param {Cx} cx */
   deletePending(c, cx) {
     this.write("Delete", (server, token) => deleteComment(server, token, this.ref, c.id, c.version), cx);
   }
 
   // A dialog over the window: its summary field is made in the dialog's copy (setup); the publish runs in this one.
+  /** @param {string | null} status the verdict to start with (null: my current one) @param {Cx} cx */
   openFinish(status, cx) {
     if (this.finishing) return;
-    const f = (this.finishing = { state: null, close: null, redraw: null, status: status ?? (this.myStatus() === "APPROVED" ? "APPROVED" : "UNAPPROVED") });
+    const f = (this.finishing = /** @type {Finishing} */ ({
+      state: null,
+      close: null,
+      redraw: null,
+      status: status ?? (this.myStatus() === "APPROVED" ? "APPROVED" : "UNAPPROVED"),
+    }));
     openDialog(
       "rv-finish",
       ({ close, state }) => {
@@ -478,10 +591,12 @@ export class ReviewView extends DiffReview {
     this.redraw(cx);
   }
 
+  /** Closes the Finish review dialog. */
   closeFinish() {
     this.finishing?.close?.();
   }
 
+  /** Publishes my review with the dialog's summary and verdict. @param {Cx} cx */
   publish(cx) {
     const f = this.finishing;
     if (!f?.state) return;
@@ -497,6 +612,7 @@ export class ReviewView extends DiffReview {
     );
   }
 
+  /** Discards my review, asking first when it has pending comments. @param {Cx} cx */
   discard(cx) {
     const drafts = this.draftCount();
     cx.spawn(async (cx) => {
@@ -522,6 +638,7 @@ export class ReviewView extends DiffReview {
 
   // Approve / Needs work: with a draft, finishing the review carries the verdict; without one it is
   // set directly, and pressing the current verdict again withdraws it.
+  /** @param {Verdict} status @param {Cx} cx */
   verdict(status, cx) {
     if (this.draftCount() > 0) return this.openFinish(status, cx);
     if (!this.slug) {
@@ -537,16 +654,19 @@ export class ReviewView extends DiffReview {
     );
   }
 
+  /** Keeps the selection for the next open and closes the window. */
   minimize() {
     setShared(this.stateKey, { ref: this.ref, selected: this.selected, showResolved: this.showResolved, collapsed: [...this.collapsed] });
     closeOverlay(props()?.overlay);
   }
 
+  /** The thread in Bitbucket, or null. @param {PrThread} th @returns {string | null} */
   threadUrl(th) {
     return this.meta.url ? `${this.meta.url}/overview?commentId=${th.id}` : null;
   }
 
   // Puts the thread into the agent's input without pressing Enter, so the person adds the ask.
+  /** @param {PrThread} th @param {Cx} cx */
   addToAgent(th, cx) {
     const space = spaces().find((s) => s.active);
     const tab = space?.tabs.find((tb) => tb.active)?.id;
@@ -566,8 +686,9 @@ export class ReviewView extends DiffReview {
     run("terminal.paste");
   }
 
+  /** @param {Cx} cx @returns {El} */
   render(cx) {
-    this.applyGoto(shared(this.gotoKey), false);
+    this.applyGoto(/** @type {Goto | undefined} */ (shared(this.gotoKey)), false);
     if (this.reload) {
       this.reload = false;
       this.load(cx);
@@ -577,7 +698,7 @@ export class ReviewView extends DiffReview {
     this.mono = mono();
     this.ensureDiff(this.selected, cx);
     // A window is dragged by any press the mod doesn't stop: only the top bar moves it.
-    const stop = (_e, cx) => cx.stop_propagation();
+    const stop = (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation();
     return v_flex()
       .id("pr-review")
       .size_full()
@@ -607,6 +728,7 @@ export class ReviewView extends DiffReview {
       );
   }
 
+  /** The title row and the tools row. @param {Theme} t @returns {El} */
   topBar(t) {
     const all = this.files?.length ?? 0;
     const withThreads = (this.files ?? []).filter((f) => this.threadsFor(f.path).length).length;
@@ -702,9 +824,11 @@ export class ReviewView extends DiffReview {
       );
   }
 
+  /** The file tree, then Outdated and General. @param {Theme} t @returns {El} */
   fileList(t) {
     const files = this.visibleFiles();
     const general = this.generalThreads();
+    /** @param {PrThread[]} threads */
     const badge = (threads) => {
       const open = threads.filter(countsAsOpen).length;
       if (!threads.length) return null;
@@ -717,6 +841,10 @@ export class ReviewView extends DiffReview {
         .child(icon("message-square", { size: ICON.sm }))
         .child(String(open || threads.length));
     };
+    /**
+     * @param {string} id @param {string} key what selecting it selects @param {string} label @param {string} dir
+     * @param {[string, "ansi1" | "ansi2" | "ansi3" | "ansi4"] | null} status @param {PrThread[]} threads
+     */
     const row = (id, key, label, dir, status, threads) => {
       const b = badge(threads);
       return h_flex()
@@ -751,8 +879,11 @@ export class ReviewView extends DiffReview {
     };
     // One pass: the threads under every folder and on every file.
     const visible = new Set(files.map((f) => f.path));
+    /** @type {Map<string, PrThread[]>} */
     const threadsUnder = new Map(),
+      /** @type {Map<string, PrThread[]>} */
       byPath = new Map();
+    /** @param {string} path */
     const ancestors = (path) => {
       const parts = path.split("/");
       return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
@@ -767,6 +898,7 @@ export class ReviewView extends DiffReview {
       }
     }
     const items = [...this.treeRows(visible)];
+    /** @param {any} r a tree row (DirRow, a file row) or an { key, el } row */
     const draw = (r) =>
       r.el
         ? r.el()
@@ -789,18 +921,22 @@ export class ReviewView extends DiffReview {
       .flex_none();
   }
 
+  /** The selected file's diff with its threads, or the Outdated or General threads. @param {Theme} t @param {Cx} cx @returns {El} */
   diffView(t, cx) {
     this.drawn.delete(this.scroll); // only near() lists need a redraw on scroll
     this.tops = new Map();
+    /** @param {El[]} children */
     const box = (children) => this.scrollBox("rv-diff", children, { scroll: this.scroll, pb: 40 });
+    /** @param {string} text */
     const note = (text) => [div().p(16).text_color(t.dim).child(text)];
     if (!this.selected)
       return box([
         this.files ? empty({ icon: "file", title: "Pick a file" }) : this.loading ? loading("Loading…") : empty({ icon: "file", title: "Nothing loaded" }),
       ]);
+    /** @param {PrThread} th */
     const showThread = (th) => this.showResolved || !th.resolved || th.id === this.focusThread;
     if (this.selected === OUTDATED) {
-      const where = (th) =>
+      const where = (/** @type {PrThread} */ th) =>
         div()
           .mx(12)
           .mt(10)
@@ -824,13 +960,14 @@ export class ReviewView extends DiffReview {
       ]);
     }
     const entry = this.diffs.get(this.selected) ?? { loading: true };
+    const loaded = /** @type {PrDiff} */ (entry.diff);
     const file = (this.files ?? []).find((f) => f.path === this.selected);
     const parts = this.selected.split("/");
     const header = this.fileHeader(t, parts.pop(), parts.join("/"), file);
     if (entry.loading) return box([header, loading("Loading diff…")]);
     if (entry.error) return box([header, failure("Couldn’t load the diff", { text: entry.error })]);
     // Threads the activity feed has for this file but the diff endpoint left out still get a card.
-    const known = new Set(entry.diff.threads.map((th) => th.id));
+    const known = new Set(loaded.threads.map((th) => th.id));
     const missing = this.threadsFor(this.selected)
       .filter((th) => !known.has(th.id))
       .map((th) => ({ ...th, orphaned: true }));
@@ -838,9 +975,9 @@ export class ReviewView extends DiffReview {
     // root is a new thread on its line. Neither is in the diff endpoint's answer.
     const draftHere = this.draft.filter((th) => th.path === this.selected);
     const byId = new Map(draftHere.map((th) => [th.id, th]));
-    const merged = [...entry.diff.threads, ...missing].map((th) => byId.get(th.id) ?? th);
+    const merged = [...loaded.threads, ...missing].map((th) => byId.get(th.id) ?? th);
     const seen = new Set(merged.map((th) => th.id));
-    const diff = { ...entry.diff, threads: [...merged, ...draftHere.filter((th) => !seen.has(th.id))] };
+    const diff = { ...loaded, threads: [...merged, ...draftHere.filter((th) => !seen.has(th.id))] };
     if (diff.binary) {
       const cards = diff.threads.filter(showThread).map((th) => this.card(t, th));
       if (IMAGE.test(this.selected)) return box([header, this.imagePreview(t, this.selected), ...cards]);
@@ -884,6 +1021,7 @@ export class ReviewView extends DiffReview {
     return box([...drawn, this.plusPart(t)]);
   }
 
+  /** @param {Theme} t @param {string} name @param {string} dir @param {PrFile | null | undefined} file @returns {El} */
   fileHeader(t, name, dir, file) {
     return h_flex()
       .h(HEIGHT.header)
@@ -905,11 +1043,14 @@ export class ReviewView extends DiffReview {
       );
   }
 
+  /** A thread: its comments, the reply field and its buttons. @param {Theme} t @param {PrThread} th @returns {El} */
   card(t, th) {
     const focused = th.id === this.focusThread;
     const busy = this.busy.has(th.id);
     const state = this.replying.get(th.id);
     const comments = flatten(th);
+    const stop = (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation();
+    /** @param {PrComment} c @param {number} i */
     const entry = (c, i) =>
       v_flex()
         .px(12)
@@ -976,7 +1117,7 @@ export class ReviewView extends DiffReview {
             .mx(10)
             .mb(8)
             .gap(8)
-            .child(textarea(`rv-reply-${th.id}`, state, { focused: true }).on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
+            .child(textarea(`rv-reply-${th.id}`, state, { focused: true }).on_mouse_down("left", stop))
             .child(
               h_flex()
                 .gap(6)
@@ -1018,6 +1159,7 @@ export class ReviewView extends DiffReview {
       );
   }
 
+  /** A pending comment's mark with Edit and Delete. @param {Theme} t @param {PrComment} c @returns {El} */
   pendingBar(t, c) {
     return h_flex()
       .gap(4)
@@ -1032,6 +1174,7 @@ export class ReviewView extends DiffReview {
       .child(div().text_size(TEXT.meta).text_color(t.dim).child("only you see it until you finish the review"));
   }
 
+  /** The line comment being written. @param {Theme} t @returns {El} */
   composerCard(t) {
     const c = this.composer,
       reviewing = this.reviewing(),
@@ -1077,15 +1220,17 @@ export class ReviewView extends DiffReview {
       );
   }
 
+  /** Start / Discard / Finish review and the verdict buttons. @param {Theme} t @returns {El[]} */
   reviewControls(t) {
     const drafts = this.draftCount(),
       status = this.myStatus();
+    /** @param {string} id @param {string} label @param {string} done its label when it is my verdict @param {Verdict} value @param {import("./lib/ui/tokens.js").Color} color */
     const verdict = (id, label, done, value, color) =>
       button(id, status === value ? done : label, (_e, cx) => this.verdict(value, cx), {
         kind: status === value ? "secondary" : "ghost",
         icon: status === value ? "check" : undefined,
         disabled: Boolean(this.writing),
-      }).when(status === value, (el) => el.text_color(color));
+      }).when(status === value, (/** @type {El} */ el) => el.text_color(color));
     const out = [];
     if (this.reviewing()) {
       out.push(pill(drafts ? `Reviewing · ${drafts} pending` : "Reviewing", "working"));
@@ -1110,8 +1255,10 @@ export class ReviewView extends DiffReview {
     return out;
   }
 
+  /** @param {Theme} t @param {Finishing} f @param {Textarea} summary @returns {El} */
   finishDialog(t, f, summary) {
     const drafts = pendingComments(this.draft);
+    /** @param {PrThread} root */
     const where = (root) => (root.path ? `${root.path.split("/").pop()}${root.line ? `:${root.line}` : ""}` : "general");
     return v_flex()
       .id("rv-finish")
@@ -1198,7 +1345,7 @@ export class ReviewView extends DiffReview {
             button(
               "rv-finish-publish",
               this.writing ? "Publishing…" : "Publish review",
-              this.choose((cx) => this.publish(cx)),
+              this.choose((/** @type {Cx} */ cx) => this.publish(cx)),
               { kind: "primary", icon: "check", disabled: Boolean(this.writing) },
             ),
           ),

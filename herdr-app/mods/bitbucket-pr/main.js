@@ -52,6 +52,36 @@ import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { agentIn, appOf } from "./lib/agents/providers.js";
 import { saveServices, services } from "./lib/config/workbench.js";
 import { gitLine } from "./lib/clients/git.js";
+
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {import("./lib/ui/icons.js").IconName} IconName
+ * @typedef {(event: any, cx: Cx) => void} Handler
+ * @typedef {"ok" | "bad" | "warn"} Verdict ok passed, bad failed, warn waits on someone
+ * @typedef {ReturnType<typeof tones>} Tones
+ * @typedef {Awaited<ReturnType<typeof loadPullRequest>>} Loaded
+ * @typedef {NonNullable<Loaded["pr"]>} PrSummary the PR of the checkout's branch, as loadPullRequest sums it up
+ * @typedef {import("./lib/clients/bitbucket.js").PrThread} PrThread
+ * @typedef {{ kind: string, pr?: PrSummary, task?: string | null, branch?: string, repo?: string, createUrl?: string,
+ *   remote?: string | null, message?: string }} PrResult what the panel shows: loadPullRequest's answer, or "disconnected" /
+ *   "no-folder"
+ * @typedef {{ ref: import("./lib/clients/bitbucket.js").PrRef, url: string, title: string, from: string, to: string, id: number }} ReviewPr
+ *   what the review window needs of a PR
+ * @typedef {{ space: string | null, on: string | null, branch: string | null, cwd: string | null }} Place where the panel looks
+ * @typedef {{ root: string, branch: string, base: string, ahead: number, behind: number, changed: number }} CheckoutFacts
+ * @typedef {{ data: CheckoutFacts | null | undefined, to: string | null, at: number, loading: boolean }} CheckoutEntry
+ *   data: null when the folder is no checkout, undefined while it loads
+ * @typedef {{ message?: string, status?: number }} FailureError
+ * @typedef {{ loading: boolean, data?: Awaited<ReturnType<typeof failureOf>>, error?: FailureError }} FailureEntry a failed build's reason
+ * @typedef {{ tone: Verdict | null, text: string, detail?: string }} Note the settings' answer
+ * @typedef {import("./loop-watch.js").LoopThread} LoopThread
+ * @typedef {import("./review-bot.js").BotState} BotState
+ * @typedef {(tone: Verdict | null, text: string, link?: string | null) => El} StatusText
+ * @typedef {(tone: Verdict | null, name: IconName) => El} Mark
+ */
+
 const INTERVALS = [30, 60, 120, 300];
 // Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
 const KEY = /** @type {const} */ ({
@@ -60,14 +90,16 @@ const KEY = /** @type {const} */ ({
   token: "bitbucket-pr.token-version",
   settings: "bitbucket-pr.open-settings",
   goto: "bitbucket-pr.review-goto",
-  summary: (space) => `bitbucket-pr.${space}`,
+  summary: (/** @type {string} */ space) => `bitbucket-pr.${space}`,
 });
 
 // Shared state, not per-copy storage: the poller and the panel have different props.
 // The services' settings live in workbench.json (lib/config/workbench.js); saving publishes them to every copy.
 const config = () => services();
+/** @param {Partial<import("./lib/config/workbench.js").Services>} next */
 const saveConfig = (next) =>
   saveServices(next).catch((e) => notify({ title: "Settings not saved", body: String(/** @type {Error} */ (e)?.message ?? e), level: "error" }));
+/** @param {string} key @param {unknown} value */
 const setIfChanged = (key, value) => {
   if (JSON.stringify(shared(key) ?? null) !== JSON.stringify(value ?? null)) setShared(key, value);
 };
@@ -75,6 +107,7 @@ const setIfChanged = (key, value) => {
 // The repo is a terminal's folder: the focused pane's, or — when a mod pane (the review) has focus —
 // the first terminal in the tab. The space's own folder is only a last resort: it is where the space
 // was opened, not necessarily the checkout its terminals work in.
+/** @returns {Place} */
 function location() {
   const space = spaces().find((s) => s.active),
     f = focused();
@@ -83,9 +116,12 @@ function location() {
   return { space: space?.id ?? null, on: space?.machine ?? null, branch: pane?.branch ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null };
 }
 // cwd is left out: a cd inside the same checkout needs no refetch.
+/** @param {Place} loc */
 const repoKey = (loc) => `${loc.space}|${loc.on}|${loc.branch}`;
+/** @param {Place | null} a @param {Place | null} b */
 const sameRepoView = (a, b) => Boolean(a && b) && a.space === b.space && a.on === b.on && a.branch === b.branch;
 
+/** How long ago, as "5m ago". @param {number} ms @returns {string} */
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return "just now";
@@ -99,11 +135,13 @@ function ago(ms) {
 const TONE = { ok: "done", bad: "blocked", warn: "working" };
 const tones = () => ({ ok: tone("done"), bad: tone("blocked"), warn: tone("working") });
 
+/** @type {Record<string, { label: string, tone: Verdict | null }>} */
 const REVIEW = {
   APPROVED: { label: "Approved", tone: "ok" },
   NEEDS_WORK: { label: "Needs work", tone: "warn" },
   UNAPPROVED: { label: "Not reviewed", tone: null },
 };
+/** @type {Record<string, { label: string, tone: Verdict | null, icon: IconName }>} */
 const BUILD = {
   SUCCESSFUL: { label: "Passed", tone: "ok", icon: "check" },
   FAILED: { label: "Failed", tone: "bad", icon: "x" },
@@ -111,6 +149,7 @@ const BUILD = {
 };
 
 // A reviewer: the kit's avatar with their verdict as a dot on its corner.
+/** @param {string} name @param {Verdict | null} verdict */
 const reviewer = (name, verdict) =>
   div()
     .flex_none()
@@ -120,6 +159,7 @@ const reviewer = (name, verdict) =>
 
 // The review opens as a window over the workspace, one per tab (its key): minimizing closes it and
 // leaves the tab as it was; opening it again restores the file and filters it showed.
+/** @param {ReviewPr} pr @param {{ path?: string | null, id?: number } | null} target a thread to show */
 function openReview(pr, target) {
   const tab = spaces()
     .find((s) => s.active)
@@ -138,9 +178,16 @@ function openReview(pr, target) {
 
 // Headless copy: in the layout from the start, so the tab button is live before the panel is ever opened.
 class Poller {
+  /** @param {Cx} cx */
   constructor(cx) {
+    /** @type {Place | null} */
     this.loc = null;
+    /** @type {Map<string, PrResult>} */
     this.cache = new Map();
+    /** @type {string | null} */
+    this.inflight = null;
+    /** @type {boolean} */
+    this.watching = false;
     this.gen = 0;
     this.lastPoll = 0;
     this.ask = shared(KEY.ask);
@@ -171,12 +218,14 @@ class Poller {
       else this.check(cx);
     });
     // Builds of all my open PRs, also while the window is away: a toast when one finishes.
+    /** @type {Record<string, string | null> | null} */
     this.told = null;
     this.loop = new LoopWatch(cx);
     cx.timer.after(8000, (cx) => this.watchBuilds(cx));
     cx.timer.every(60000, (cx) => this.watchBuilds(cx));
   }
 
+  /** @param {Cx} cx */
   watchBuilds(cx) {
     if (this.watching) return;
     this.watching = true;
@@ -197,18 +246,20 @@ class Poller {
   }
 
   // The toast takes you to the checkout's terminal, where the Task tab tells the rest.
+  /** @param {import("./lib/clients/bitbucket.js").PrBuild} n */
   async tellBuild(n) {
     const name = n.task ?? n.branch,
       pane = panes().find((p) => p.branch === n.branch && p.terminal);
     const action = pane ? { name: "pane.focus", args: { pane: pane.pane } } : undefined;
     if (n.state === "SUCCESSFUL") return notify({ title: `${name} built`, body: n.name, level: "success", action });
     let body = n.name;
-    const f = await failureOf(n.url).catch(() => null);
+    const f = await failureOf(n.url).catch(() => /** @type {FailureEntry["data"]} */ (null));
     if (f)
       body = [`Failed in ${f.stage.name}`, f.failure.total ?? (f.failure.tests.length ? `${f.failure.tests.length} tests` : null)].filter(Boolean).join(" · ");
     notify({ title: `${name} build failed`, body, level: "error", action });
   }
 
+  /** @param {Cx} cx */
   check(cx) {
     if (shared(KEY.token) !== this.tokenVersion) {
       this.tokenVersion = shared(KEY.token);
@@ -221,6 +272,7 @@ class Poller {
     }
   }
 
+  /** @param {Cx} cx @param {boolean} [restart] load again even while a load of this place runs */
   refresh(cx, restart = false) {
     const loc = location(),
       cacheKey = repoKey(loc);
@@ -234,6 +286,7 @@ class Poller {
     this.lastPoll = Date.now();
     setShared(KEY.view, { loading: true, result: keep, key: cacheKey });
     cx.spawn(async () => {
+      /** @type {PrResult} */
       let result;
       try {
         const { server } = config();
@@ -262,9 +315,11 @@ class Poller {
   }
 }
 
+/** The Task panel (PR, Task and Loop tabs, settings), its headless poller copy, the review window and the board. */
 export default withKit(
   "bitbucket-pr",
   class BitbucketPr extends View {
+    /** @param {unknown} _props @param {Cx} cx */
     init(_props, cx) {
       if (props()?.view === "review") {
         this.review = new ReviewView(cx, { key: KEY, config, ago }).mount(cx);
@@ -285,10 +340,12 @@ export default withKit(
         return;
       }
       this.screen = "pr";
+      /** @type {Record<string, string>} */
       this.tabs = {}; // task key -> the tab shown for it
       this.settingsSeen = shared(KEY.settings);
       // Opened by the palette's settings command just now: this copy did not exist yet when it was asked.
       if (Date.now() - (this.settingsSeen ?? 0) < 3000) this.screen = "settings";
+      /** @type {Note | null} */
       this.note = null;
       this.saving = false;
       this.serverInput = InputState.new({ placeholder: DEFAULT_SERVER, value: config().server });
@@ -317,11 +374,13 @@ export default withKit(
         place: () => location(),
         pr: () => shared(KEY.view)?.result?.pr?.id,
         editing: () => this.screen === "settings" && sideShown() === "pr",
-        why: async (key) => (this.bot?.found.get(this.bot.path()) ? this.bot.call(["why", key]) : null),
+        why: async (/** @type {string} */ key) => (this.bot?.found.get(this.bot.path()) ? this.bot.call(["why", key]) : null),
         changed: (cx) => cx.notify(),
       });
-      this.checkouts = new Map(); // cwd -> { data: facts | null (not a checkout) | undefined (loading), to, at, loading }
-      this.failures = new Map(); // build url -> { loading, data, error }
+      /** @type {Map<string, CheckoutEntry>} */
+      this.checkouts = new Map(); // cwd -> its facts
+      /** @type {Map<string, FailureEntry>} */
+      this.failures = new Map(); // build url -> why it failed
       this.jenkinsInput = InputState.new({ placeholder: "user:token" });
       this.jenkinsInput.set_masked(true);
       if (!checking())
@@ -331,10 +390,12 @@ export default withKit(
         });
     }
 
+    /** Asks the poller to load the PR again. */
     askRefresh() {
       setShared(KEY.ask, Date.now());
     }
 
+    /** Saves the settings and checks the token. @param {Cx} cx */
     saveSettings(cx) {
       if (this.saving) return;
       const server = this.serverInput.value().trim().replace(/\/+$/, "") || DEFAULT_SERVER;
@@ -363,6 +424,12 @@ export default withKit(
       });
     }
 
+    /**
+     * Checks the typed token (else the kept one) and keeps it.
+     * @param {string} server
+     * @param {string} typed
+     * @returns {Promise<Note>}
+     */
     async connect(server, typed) {
       const token = typed || (await readToken(server));
       if (!token) return { tone: "bad", text: "Paste an HTTP access token" };
@@ -385,6 +452,7 @@ export default withKit(
       return { tone: "ok", text: name ? `Connected as ${name}` : "Connected", detail: "Token is stored in macOS Keychain" };
     }
 
+    /** Forgets the token. @param {Cx} cx */
     disconnect(cx) {
       cx.spawn(async (cx) => {
         try {
@@ -397,11 +465,13 @@ export default withKit(
       });
     }
 
+    /** @param {Verdict | null} tone @param {string} text @param {Cx} cx */
     setNote(tone, text, cx) {
       this.note = { tone, text };
       cx.notify();
     }
 
+    /** @param {Cx} cx */
     openSettings(cx) {
       this.screen = "settings";
       this.note = null;
@@ -411,6 +481,7 @@ export default withKit(
       cx.notify();
     }
 
+    /** @param {Cx} cx @returns {El} */
     render(cx) {
       if (this.review) return div().size_full().child(this.review);
       if (this.boardView) return this.boardView.render(cx);
@@ -440,12 +511,14 @@ export default withKit(
         .children(this.screen === "settings" ? this.settings(t) : this.main(t));
     }
 
+    /** @param {string} title @param {El[]} actions @param {Handler} [back] @returns {El} */
     header(title, actions, back) {
       return panelHeader("pr-header", { title, icon: back ? iconButton("pr-back", "arrow-left", "Back", back) : "clipboard-check", actions });
     }
 
     // The checkout the panel is about: its branch, how far from the PR's target (or origin's default), changes.
     // Kept per folder, so a tab never shows another folder's line; the target only from this place's own PR.
+    /** @param {Cx} cx @param {boolean} [force] */
     loadCheckout(cx, force = false) {
       if (window()?.visible === false || sideShown() !== "pr") return;
       const loc = location();
@@ -456,6 +529,7 @@ export default withKit(
         kept = this.checkouts.get(loc.cwd);
       if (kept?.loading) return;
       if (!force && kept && kept.to === to && Date.now() - kept.at < 30000) return;
+      /** @type {CheckoutEntry} */
       const entry = { data: kept && kept.to === to ? kept.data : undefined, to, at: Date.now(), loading: true };
       this.checkouts.set(loc.cwd, entry);
       cx.spawn(async (cx) => {
@@ -465,7 +539,7 @@ export default withKit(
             entry.data = null;
             return;
           }
-          const git = (args) => gitLine(args, { cwd: c.root });
+          const git = (/** @type {string[]} */ args) => gitLine(args, { cwd: c.root });
           const base = to ? `origin/${to}` : (await git(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])) || "origin/master";
           const [counts, status] = await Promise.all([git(["rev-list", "--left-right", "--count", `${base}...HEAD`]), git(["status", "--porcelain"])]);
           const [behind, ahead] = counts.split(/\s+/).map(Number);
@@ -487,23 +561,25 @@ export default withKit(
       });
     }
 
-    // This folder's checkout facts, or null while they load or when it isn't one.
+    /** This folder's checkout facts, or null while they load or when it isn't one. @returns {CheckoutFacts | null} */
     checkout() {
       const cwd = location().cwd;
       return (cwd && this.checkouts.get(cwd)?.data) ?? null;
     }
 
+    /** Reads why the PR's build failed. @param {Cx} cx @param {boolean} [force] */
     loadFailure(cx, force = false) {
       const pr = this.result?.kind === "pr" ? this.result.pr : null,
         url = pr?.build?.state === "FAILED" ? pr.build.url : null;
       if (!url || sideShown() !== "pr" || (!force && this.failures.has(url))) return;
+      /** @type {FailureEntry} */
       const f = { loading: true };
       this.failures.set(url, f);
       cx.spawn(async (cx) => {
         try {
           f.data = await failureOf(url);
         } catch (e) {
-          f.error = e;
+          f.error = /** @type {FailureError} */ (e);
         }
         f.loading = false;
         cx.notify();
@@ -511,12 +587,14 @@ export default withKit(
     }
 
     // Under a failed build: where it broke, what failed, and the fix handed to the agent.
+    /** @param {Theme} t @param {PrSummary} pr @returns {El} */
     failureBlock(t, pr) {
-      const f = this.failures.get(pr.build.url),
-        note = (title, body, action) =>
-          callout("pr-fail", { tone: "bad", title, body, action })
-            .mt(8)
-            .on_click((_e, cx) => cx.stop_propagation());
+      const f = this.failures.get(pr.build.url);
+      /** @param {string} title @param {string | El} body @param {{ label: string, onClick: Handler }} [action] */
+      const note = (title, body, action) =>
+        callout("pr-fail", { tone: "bad", title, body, action })
+          .mt(8)
+          .on_click((/** @type {any} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation());
       if (!f || f.loading) return note("Build failed", "Looking at Jenkins…");
       if (f.error)
         return note(
@@ -528,8 +606,8 @@ export default withKit(
       if (!d) return note("Build failed", "Jenkins shows no failed stage");
       const { tests, total, tail } = d.failure,
         shown = tests.slice(0, 5),
-        line = (text) => div().font_family(mono()).truncate().child(text);
-      const open = (id, label, url) =>
+        line = (/** @type {string} */ text) => div().font_family(mono()).truncate().child(text);
+      const open = (/** @type {string} */ id, /** @type {string} */ label, /** @type {string} */ url) =>
         button(
           id,
           label,
@@ -574,6 +652,7 @@ export default withKit(
       );
     }
 
+    /** Hands the failed build to the checkout's agent. @param {PrSummary} pr @param {FailureEntry["data"]} d @param {Cx} cx */
     fix(pr, d, cx) {
       const text = fixMessage({ key: pr.task, branch: pr.from, url: pr.build.url, stage: d.stage, failure: d.failure });
       cx.spawn(async (cx) => {
@@ -586,9 +665,12 @@ export default withKit(
     }
 
     // The Loop tab: the task's threads, the new replies first; a click opens the thread and counts it read.
+    /** @param {Theme} t @param {string} key @returns {El[]} */
     loopRows(t, key) {
       const data = shared(LOOP_KEY)?.[key],
+        /** @type {LoopThread[]} */
         threads = data?.threads ?? [];
+      /** @param {(cx: Cx) => Promise<unknown>} fn @returns {Handler} */
       const act = (fn) => (_e, cx) => {
         cx.stop_propagation();
         cx.spawn(async (cx) => {
@@ -658,10 +740,12 @@ export default withKit(
       return [div().h(8), ...rows, ...this.task.addLinkRows(t, key, "+ Link a thread")];
     }
 
+    /** @param {string} url */
     openUrl(url) {
-      exec("open", [url]).catch(() => null);
+      exec("open", [url]).catch(() => {});
     }
 
+    /** The checkout's line: branch, how far from the target, changes, its agent. @param {Theme} t @returns {El} */
     strip(t) {
       const loc = location(),
         w = loc.cwd && !loc.on ? this.checkouts.get(loc.cwd)?.data : null;
@@ -702,6 +786,7 @@ export default withKit(
         );
     }
 
+    /** The panel's PR, Task and Loop tabs. @param {Theme} t @returns {El[]} */
     main(t) {
       const r = this.result;
       const pr = r?.kind === "pr" ? r.pr : null,
@@ -762,7 +847,7 @@ export default withKit(
         .gap(6)
         .border_b_1()
         .border_color(t.border)
-        .child(this.task.head(t, tones, key))
+        .child(this.task.head(t, this.ui.tones, key))
         .child(this.strip(t))
         .child(
           h_flex()
@@ -789,25 +874,29 @@ export default withKit(
       return [top, ...this.scroll(`pr-tab-${tab}`, body)];
     }
 
+    /** @param {string} key @returns {string} */
     tabOf(key) {
       return this.tabs?.[key] ?? localStorage.getItem(`task.tab.${key}`) ?? "task";
     }
 
+    /** @param {string} key @param {string} value */
     setTab(key, value) {
       (this.tabs ??= {})[key] = value;
       localStorage.setItem(`task.tab.${key}`, value);
     }
 
+    /** @param {Theme} t @param {string} key @returns {El[]} */
     taskTab(t, key) {
       const { tones } = this.ui,
         chain = this.task.chainRows(t, key);
       return [
         ...(chain.length ? [this.section(t, "Chain", null, chain).mt(10)] : []),
-        this.section(t, "Docs", null, this.task.docsRows(t, key)).when(!chain.length, (el) => el.mt(10)),
+        this.section(t, "Docs", null, this.task.docsRows(t, key)).when(!chain.length, (/** @type {El} */ el) => el.mt(10)),
         this.section(t, "Fields", null, this.task.fieldRows(t, tones, key)),
       ];
     }
 
+    /** @param {Theme} t @param {PrResult} r @param {string | null} key @returns {El} */
     noPr(t, r, key) {
       return callout("pr-none", {
         tone: "info",
@@ -818,6 +907,7 @@ export default withKit(
     }
 
     // The PR tab: what it is, a failed build's reason, then all its details.
+    /** @param {Theme} t @param {PrSummary} pr @returns {El[]} */
     prTab(t, pr) {
       return [
         h_flex()
@@ -834,6 +924,7 @@ export default withKit(
       ];
     }
 
+    /** @param {string} id @param {El[]} children @returns {El[]} */
     scroll(id, children) {
       return [
         div()
@@ -849,12 +940,13 @@ export default withKit(
               .px(16)
               .pt(10)
               .pb(16)
-              .children(children.map((c) => c.flex_shrink_0())),
+              .children(children.map((/** @type {El} */ c) => c.flex_shrink_0())),
           )
           .child(Scrollbar.vertical(id).absolute().inset_0()),
       ];
     }
 
+    /** @param {Theme} t @param {string} title @param {string | null} aside @param {El[]} rows @returns {El} */
     section(t, title, aside, rows) {
       return v_flex()
         .mt(18)
@@ -864,14 +956,21 @@ export default withKit(
     }
 
     // Two lines (what, then its detail), its edge in line with the section titles.
+    /**
+     * @param {string} id @param {El} lead @param {string} title @param {string | null} sub @param {El} right
+     * @param {Handler | null} [onClick]
+     * @returns {El}
+     */
     row(id, lead, title, sub, right, onClick) {
       return row2(id, { lead, title, subtitle: sub ?? undefined, trailing: right, onClick: onClick ?? undefined }).mx(-8);
     }
 
+    /** @param {Theme} t @param {PrSummary} pr @returns {El[]} */
     prDetails(t, pr) {
       const { tones } = this.ui;
       const build = pr.build && (BUILD[pr.build.state] ?? { label: pr.build.state, tone: null, icon: "circle-dashed" });
       const approved = pr.reviewers.filter((r) => r.status === "APPROVED").length;
+      /** @type {StatusText} */
       const status = (tone, text, link) =>
         h_flex()
           .gap(6)
@@ -880,7 +979,9 @@ export default withKit(
           .text_color(tone ? tones[tone] : t.muted)
           .child(text)
           .when(Boolean(link), (el) => el.child(icon("external-link", { size: ICON.sm, color: t.muted })));
+      /** @type {Mark} */
       const mark = (tone, name) => icon(name, { size: ICON.lg, color: tone ? tones[tone] : t.dim }).when(name === "loader-circle", (el) => el.spin(900));
+      /** @param {number} value @param {string} label @param {Verdict | null} [tone] */
       const stat = (value, label, tone) =>
         v_flex()
           .flex_1()
@@ -994,12 +1095,14 @@ export default withKit(
     }
 
     // The company's AI reviewer: its last verdict, and a start that is confirmed first.
+    /** @param {Theme} t @param {PrSummary} pr @param {Mark} mark @param {StatusText} status @returns {El[]} */
     botRows(t, pr, mark, status) {
       const e = this.bot?.entry(pr);
       if (!e) return [];
       const s = e.data ? botState(e, Date.now()) : null,
         waits = !s && !e.error;
       const sub = e.error ?? (waits ? "Looking in Jenkins…" : `code_review_bot${s?.at ? ` · ${ago(s.at)}` : ""}`);
+      /** @param {string} id @param {string} text @param {(cx: Cx) => void} onClick @param {boolean} [primary] */
       const small = (id, text, onClick, primary) =>
         button(
           id,
@@ -1063,11 +1166,12 @@ export default withKit(
       return rows;
     }
 
+    /** @param {Theme} t @param {PrSummary} pr @returns {El} */
     threadsSection(t, pr) {
       const open = pr.threads.filter(countsAsOpen);
       const resolved = pr.threads.filter((th) => th.resolved).length;
       const shown = open.slice(0, 5);
-      const where = (th) => (th.path ? `${th.path.split("/").slice(-2).join("/")}${th.line ? `:${th.line}` : ""}` : "General");
+      const where = (/** @type {PrThread} */ th) => (th.path ? `${th.path.split("/").slice(-2).join("/")}${th.line ? `:${th.line}` : ""}` : "General");
       const rows = shown.map((th) =>
         row2(`pr-thread-${th.id}`, {
           lead: avatar(th.author),
@@ -1109,9 +1213,12 @@ export default withKit(
       return this.section(t, "Threads", open.length ? `${open.length} unresolved` : null, rows);
     }
 
+    /** Why there is no PR to show. @param {Theme} t @param {PrResult} r @returns {El} */
     empty(t, r) {
       const { server } = config();
+      /** @type {Handler} */
       const open = (_e, cx) => this.openSettings(cx);
+      /** @type {Record<string, { title: string, text: string, action?: El, failed?: boolean }>} */
       const states = {
         none: {
           title: "No open pull request",
@@ -1156,6 +1263,7 @@ export default withKit(
         );
     }
 
+    /** @returns {El} */
     skeleton() {
       return v_flex()
         .flex_1()
@@ -1170,11 +1278,13 @@ export default withKit(
         .child(skeleton({ height: HEIGHT.md }));
     }
 
+    /** @param {Theme} t @returns {El[]} */
     settings(t) {
       const { interval } = config();
-      const label = (text) => section(`pr-label-${text}`, text).mt(12).mb(2);
-      const input = (id, state, monospace) => field(id, Input.new(state).w_full().text_color(t.foreground), { monospace });
-      const hint = (text) => div().mt(8).text_size(TEXT.meta).line_height("17px").text_color(t.muted).whitespace_normal().child(text);
+      const label = (/** @type {string} */ text) => section(`pr-label-${text}`, text).mt(12).mb(2);
+      const input = (/** @type {string} */ id, /** @type {import("gpui-base").InputState} */ state, /** @type {boolean} */ monospace) =>
+        field(id, Input.new(state).w_full().text_color(t.foreground), { monospace });
+      const hint = (/** @type {string} */ text) => div().mt(8).text_size(TEXT.meta).line_height("17px").text_color(t.muted).whitespace_normal().child(text);
       const note = this.note;
       const content = [
         label("Bitbucket server").mt(4),

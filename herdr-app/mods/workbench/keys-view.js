@@ -10,8 +10,25 @@ import { DEFAULT_PREFIX, DIGITS, actionOf, actions, chord, norm, prefix, pretty 
 // Workbench > Keys: the prefix and what follows it (workbench.json), and the direct keys (keys.json). Nothing is written
 // before Save, except the section below while a key is being recorded.
 
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {Record<string, import("./lib/ui/tokens.js").Color>} Theme */
+/** @typedef {import("./lib/actions/registry.js").Config} Config */
+/** @typedef {import("./lib/actions/registry.js").Bound} Bound */
+/** @typedef {import("./lib/config/workbench.js").WorkbenchConfig["panels"]} Panels */
+/** @typedef {import("./lib/config/workbench.js").WorkbenchConfig["commands"][number]} Command */
+/** A keys.json action: a command (`name` or `name:value`) or one with named arguments. @typedef {string | { command: string, args?: Record<string, unknown> }} KeyAction */
+/** keys.json: section → key → action. @typedef {Record<string, Record<string, KeyAction>>} KeyMap */
+/** A direct key (or an action that lost its key) as listed. @typedef {{ id: string, section: string, key: string | null, action: KeyAction }} Row */
+/** @typedef {Row & { label: string, group: string }} LabeledRow */
+/** A key being recorded: after the prefix (`id` the action's), the prefix itself, or a direct key (`row`). @typedef {{ kind: "after" | "prefix" | "direct", id?: string, row?: LabeledRow, ready?: boolean }} Recording */
+/** What already has a key: a direct key (section, action) or an action after the prefix (after). @typedef {{ id: string, label: string, key: string | null, section?: string, action?: KeyAction, after?: boolean }} Taker */
+/** @typedef {{ recording: Recording, key: string, other: Taker }} Conflict */
+/** @typedef {{ id: string, name: import("gpui-base").InputState, command: import("gpui-base").InputState }} CommandInputs */
+
 const GROUPS = ["Panels", "Tabs", "Panes", "Spaces", "Agents", "Other", "My commands"];
 // Keys terminal programs need: usable, but the person should know what they take.
+/** @type {Record<string, string>} */
 const TERMINAL = {
   "ctrl-c": "stops programs",
   "ctrl-d": "ends input",
@@ -30,10 +47,12 @@ const TERMINAL = {
 const RECORDING = "mod:workbench";
 const BASELINE = "data/keys-baseline.json"; // keys.json before the first change made here: what "back" goes to
 
-const words = (s) => s.replace(/[._:-]+/g, " ").trim();
-const textOf = (action) => (typeof action === "string" ? action : `${action?.command ?? "?"} ${Object.values(action?.args ?? {}).join(" ")}`);
+const words = (/** @type {string} */ s) => s.replace(/[._:-]+/g, " ").trim();
+const textOf = (/** @type {KeyAction} */ action) =>
+  typeof action === "string" ? action : `${action?.command ?? "?"} ${Object.values(action?.args ?? {}).join(" ")}`;
 
 // A keys.json binding's name and group: its action's in the registry (lib/actions/registry.js), else from the command.
+/** @param {KeyAction} action @param {Config} [config] */
 function labelOf(action, config) {
   const text = textOf(action),
     known = actionOf(text, config);
@@ -42,9 +61,10 @@ function labelOf(action, config) {
   if (m?.[1] === "my-sheet-tabs") return `Tab ${m[2].replace("tab-", "")}`;
   if (m?.[1] === "tab.select") return `Tab ${m[2]} (whole space)`;
   if (m?.[1] === "space.select") return `Space ${m[2]}`;
-  return text.startsWith("send:") ? "Send keys to the program" : words(text).replace(/^./, (c) => c.toUpperCase());
+  return text.startsWith("send:") ? "Send keys to the program" : words(text).replace(/^./, (/** @type {string} */ c) => c.toUpperCase());
 }
 
+/** @param {KeyAction} action @param {string} section @param {Config} config @returns {string} */
 const groupOf = (action, section, config) => {
   if (section === "terminal") return "Terminal";
   const a = textOf(action),
@@ -61,23 +81,36 @@ const groupOf = (action, section, config) => {
           : "Other";
 };
 
+/** Workbench › Keys: the prefix, the keys after it (workbench.json) and the direct keys (keys.json), edited as a draft until saved. */
 export class KeysView {
+  /** @param {Config} bench workbench.json as saved @param {KeyMap} file keys.json as read */
   constructor(bench, file) {
+    /** @type {"after" | "direct"} */
     this.mode = "after";
     this.prefix = prefix(bench);
     this.keys = { ...(bench.keys ?? {}) };
     this.commands = (bench.commands ?? []).map((c) => this.command(c));
     this.file = file; // keys.json as it was read
+    /** @type {KeyMap} */
     this.map = JSON.parse(JSON.stringify(file)); // and as it will be saved
     delete this.map[RECORDING];
+    /** @type {KeyMap | null} */
     this.baseline = null;
+    /** @type {string | null | undefined} keys-baseline.json's text, once read or written */
+    this.baselineText = undefined;
     this.filter = InputState.new({ placeholder: "Find an action…" });
-    this.filter.on("change", (_e, cx) => cx.notify());
-    this.recording = null; // { kind: "after" | "prefix" | "direct", id, row? }
+    this.filter.on("change", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.notify());
+    /** @type {Recording | null} */
+    this.recording = null;
+    /** @type {Conflict | null} */
     this.conflict = null;
+    /** @type {string[]} */
     this.taken = [];
+    /** @type {string | null | undefined} */
+    this.note = undefined;
   }
 
+  /** @param {Command} [c] @returns {CommandInputs} */
   command(c = { id: `c${Date.now().toString(36)}`, name: "", command: "" }) {
     return {
       id: c.id,
@@ -86,7 +119,11 @@ export class KeysView {
     };
   }
 
-  // What the list is made from: this window's unsaved state.
+  /**
+   * What the list is made from: this window's unsaved state.
+   * @param {Panels} panels
+   * @returns {Config & { prefix: string, panels: Panels, keys: Record<string, string | null>, commands: Command[] }}
+   */
   draft(panels) {
     return {
       panels,
@@ -96,6 +133,7 @@ export class KeysView {
     };
   }
 
+  /** What goes into workbench.json. @param {Panels} panels */
   saved(panels) {
     const d = this.draft(panels),
       ids = new Set(actions(d).map((a) => a.id));
@@ -108,6 +146,7 @@ export class KeysView {
 
   // ---- recording
 
+  /** Starts recording a key: keys.json sends the bound keys here meanwhile. @param {Recording} what @param {Cx} cx */
   async record(what, cx) {
     this.conflict = null;
     this.recording = { ...what, ready: false };
@@ -126,13 +165,14 @@ export class KeysView {
       for (let i = 0; i < 40 && this.recording === mine && !liveKeys().some((k) => k.section === RECORDING); i++) await cx.sleep(50);
     } catch (e) {
       if (this.recording === mine) this.recording = null;
-      this.note = `Can't record a key now: ${String(e?.message ?? e)}`;
+      this.note = `Can't record a key now: ${String(/** @type {{ message?: string } | null} */ (e)?.message ?? e)}`;
     }
     if (this.recording === mine) mine.ready = true;
     else if (!this.recording) await clearRecording(); // cancelled while the section was being written
     cx.notify();
   }
 
+  /** @param {Cx} [cx] */
   async stop(cx) {
     this.recording = null;
     cx?.notify();
@@ -140,24 +180,27 @@ export class KeysView {
   }
 
   // A bound key arrives as a command, any other as a key event.
+  /** @param {string} name the mod command (`rec-<n>`) @param {Panels} panels @param {Cx} cx */
   onCommand(name, panels, cx) {
     const n = /^rec-(\d+)$/.exec(name)?.[1];
     if (n !== undefined && this.recording) this.take(norm(this.taken[Number(n)]), panels, cx);
   }
 
+  /** @param {any} e a key event @param {Panels} panels @param {Cx} cx @returns {boolean} whether it was taken */
   onKey(e, panels, cx) {
     if (!this.recording) return false;
     const key = chord(e);
     if (!key) return true;
-    if (key === "escape") cx.spawn((cx) => this.stop(cx));
+    if (key === "escape") cx.spawn((/** @type {Cx} */ cx) => this.stop(cx));
     else if (key === "backspace") this.put(null, cx);
     else this.take(key, panels, cx);
     return true;
   }
 
+  /** @param {string} key @param {Panels} panels @param {Cx} cx */
   take(key, panels, cx) {
     const r = this.recording,
-      refuse = (why) => {
+      refuse = (/** @type {string} */ why) => {
         this.note = why;
         cx.notify();
       };
@@ -174,6 +217,7 @@ export class KeysView {
       return cx.notify();
     }
     if (r.kind === "direct" && norm(key) === norm(this.prefix)) return refuse(`${pretty(key)} is the prefix: change that one first.`);
+    /** @type {Taker | undefined} */
     const other =
       r.kind === "after"
         ? actions(this.draft(panels)).find((a) => a.id !== r.id && a.key && norm(a.key) === norm(key))
@@ -185,12 +229,13 @@ export class KeysView {
             .map((a) => ({ ...a, after: true }))[0]); // a direct key acts first, so that one would stop working
     if (other) {
       this.conflict = { recording: r, key, other };
-      cx.spawn((cx) => this.stop(cx));
+      cx.spawn((/** @type {Cx} */ cx) => this.stop(cx));
       return;
     }
     this.put(key, cx);
   }
 
+  /** @param {string | null} key null removes it @param {Cx} cx @param {Recording} [r] */
   put(key, cx, r = this.recording) {
     this.note =
       key && r.kind !== "after" && TERMINAL[norm(key)] ? `${pretty(key)} ${TERMINAL[norm(key)]} in terminal programs: they won't get it any more.` : null;
@@ -202,10 +247,11 @@ export class KeysView {
       this.rebind("global", old, key, "prefix-keys.open");
       this.rebind("mod:prefix-keys", old, key, "prefix-keys.literal");
     } else this.rebind(r.row.section, r.row.key, key, r.row.action);
-    cx.spawn((cx) => this.stop(cx));
+    cx.spawn((/** @type {Cx} */ cx) => this.stop(cx));
     cx.notify();
   }
 
+  /** @param {string} section @param {string | null} old @param {string | null} key @param {KeyAction} action */
   rebind(section, old, key, action) {
     const m = { ...(this.map[section] ?? {}) };
     for (const k of Object.keys(m)) if (old && norm(k) === norm(old) && JSON.stringify(m[k]) === JSON.stringify(action)) delete m[k];
@@ -213,8 +259,9 @@ export class KeysView {
     this.map[section] = m;
   }
 
+  /** @param {Cx} cx */
   replace(cx) {
-    const { recording, key, other } = /** @type {any} */ (this.conflict);
+    const { recording, key, other } = this.conflict;
     this.conflict = null;
     if (recording.kind === "after" || other.after) this.keys[other.id] = null;
     else this.rebind(other.section, other.key, null, other.action);
@@ -223,7 +270,9 @@ export class KeysView {
 
   // ---- direct keys
 
+  /** @param {Panels} panels @returns {LabeledRow[]} */
   rows(panels) {
+    /** @type {Row[]} */
     const out = [];
     for (const [section, m] of Object.entries(this.map)) {
       if (section.startsWith("mod:") || (section.startsWith("layout:") && section !== "layout:my-main")) continue;
@@ -240,7 +289,7 @@ export class KeysView {
       for (const [section, m] of Object.entries(from)) {
         if (section.startsWith("mod:") || (section.startsWith("layout:") && section !== "layout:my-main")) continue;
         for (const action of Object.values(m)) {
-          const same = (x) => JSON.stringify(x.action) === JSON.stringify(action);
+          const same = (/** @type {{ action: KeyAction }} */ x) => JSON.stringify(x.action) === JSON.stringify(action);
           const bound = Object.values(this.map[section] ?? {}).some((x) => same({ action: x }));
           if (!bound && action !== "prefix-keys.open" && !out.some((x) => x.section === section && same(x)))
             out.push({ id: `${section}|${JSON.stringify(action)}`, section, key: null, action });
@@ -252,11 +301,12 @@ export class KeysView {
   }
 
   // Back to how keys.json had this action before anything was changed here.
+  /** @param {LabeledRow} row @param {Cx} cx */
   restore(row, cx) {
     const was = Object.entries((this.baseline ?? this.file)[row.section] ?? {})
       .filter(([, a]) => JSON.stringify(a) === JSON.stringify(row.action))
       .map(([k]) => k);
-    const taken = /** @type {[string, [string, any]][]} */ (
+    const taken = /** @type {[string, [string, KeyAction]][]} */ (
       was.map((k) => [k, Object.entries(this.map[row.section] ?? {}).find(([x, a]) => norm(x) === norm(k) && JSON.stringify(a) !== JSON.stringify(row.action))])
     ).find(([, x]) => x);
     if (taken) {
@@ -269,6 +319,7 @@ export class KeysView {
   }
 
   // An action after the prefix back to its usual key, unless another has that now.
+  /** @param {Bound} a @param {Panels} panels @param {Cx} cx */
   usual(a, panels, cx) {
     const other = a.standard && actions(this.draft(panels)).find((x) => x.id !== a.id && x.key && norm(x.key) === norm(a.standard));
     if (other) this.note = `${pretty(a.standard)} is “${other.label}” now: change that one first.`;
@@ -277,14 +328,15 @@ export class KeysView {
   }
 
   // Only what was changed here is written, onto the file as it is now.
+  /** Writes the changed direct keys into keys.json. */
   async write() {
     if (!this.baselineText) {
-      this.baselineText = await writeJson(BASELINE, this.file, null).catch(() => null);
+      this.baselineText = await writeJson(BASELINE, this.file, null).catch(() => /** @type {string | null} */ (null));
       this.baseline = JSON.parse(JSON.stringify(this.file));
     }
     const before = this.file,
       after = this.map;
-    const next = await updateJson("keys.json", (d) => {
+    const next = await updateJson("keys.json", (/** @type {KeyMap} */ d) => {
       delete d[RECORDING];
       for (const section of new Set([...Object.keys(before), ...Object.keys(after)])) {
         if (section === RECORDING) continue;
@@ -303,6 +355,12 @@ export class KeysView {
 
   // ---- drawing
 
+  /**
+   * A key cap; click to record.
+   * @param {Theme} t @param {string} id @param {string | null} key @param {boolean} recording this cap's key is being recorded
+   * @param {import("./lib/ui/controls.js").Handler} onClick
+   * @returns {El}
+   */
   cap(t, id, key, recording, onClick) {
     const on = recording && this.recording;
     return div()
@@ -322,23 +380,25 @@ export class KeysView {
       .text_color(on ? t.accent : key ? t.foreground : t.dim)
       .font_family(mono())
       .text_size(TEXT.meta)
-      .hover((s) => s.border_color(t.accent))
+      .hover((/** @type {El} */ s) => s.border_color(t.accent))
       .tooltip(on ? "Esc cancels, ⌫ removes the key" : "Click, then press the new key")
       .on_click(onClick)
       .child(on ? (this.recording.ready ? "press keys…" : "…") : pretty(key));
   }
 
   // The key of an action after the prefix; Panels shows it too.
+  /** @param {Theme} t @param {string} id the action's @param {string | null} key @param {boolean} [withPrefix] @returns {El} */
   afterCap(t, id, key, withPrefix = false) {
     const on = this.recording?.kind === "after" && this.recording.id === id;
     return h_flex()
       .gap(5)
       .items_center()
       .flex_none()
-      .when(withPrefix, (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(pretty(this.prefix))))
-      .child(this.cap(t, `wk-after-${id}`, key, on, (_e, cx) => cx.spawn((cx) => this.record({ kind: "after", id }, cx))));
+      .when(withPrefix, (/** @type {El} */ el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(pretty(this.prefix))))
+      .child(this.cap(t, `wk-after-${id}`, key, on, (_e, cx) => cx.spawn((/** @type {Cx} */ cx) => this.record({ kind: "after", id }, cx))));
   }
 
+  /** The question when a new key is taken already. @param {Theme} t @returns {El} */
   conflictBar(t) {
     const c = this.conflict;
     if (!c) return div();
@@ -371,9 +431,15 @@ export class KeysView {
       .child(button("wk-replace", "Replace", (_e, cx) => this.replace(cx), { kind: "primary" }));
   }
 
+  /**
+   * @param {Theme} t
+   * @param {Panels} panels Workbench › Panels' draft
+   * @param {(title: string, text: string) => El} heading
+   * @returns {El}
+   */
   render(t, panels, heading) {
     const q = this.filter.value().trim().toLowerCase(),
-      hit = (label, key) => !q || label.toLowerCase().includes(q) || pretty(key).toLowerCase().includes(q);
+      hit = (/** @type {string} */ label, /** @type {string | null} */ key) => !q || label.toLowerCase().includes(q) || pretty(key).toLowerCase().includes(q);
     const seg = segments(
       "wk-mode",
       [
@@ -387,7 +453,9 @@ export class KeysView {
         cx.notify();
       },
     );
-    const back = (id, onClick) => iconButton(id, "rotate-ccw", "Back to the usual key", onClick);
+    const back = (/** @type {string} */ id, /** @type {import("./lib/ui/controls.js").Handler} */ onClick) =>
+      iconButton(id, "rotate-ccw", "Back to the usual key", onClick);
+    /** @param {string} id @param {string} label @param {string | null} aside @param {El} cap @param {El} [reset] */
     const line = (id, label, aside, cap, reset) =>
       h_flex()
         .id(id)
@@ -398,10 +466,10 @@ export class KeysView {
         .border_t(1)
         .border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().child(label))
-        .when(Boolean(aside), (el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(aside)))
+        .when(Boolean(aside), (/** @type {El} */ el) => el.child(div().flex_none().text_size(TEXT.meta).text_color(t.dim).child(aside)))
         .child(cap)
         .child(reset ?? div().w(26).flex_none());
-    const box = (title, rows) =>
+    const box = (/** @type {string} */ title, /** @type {El[]} */ rows) =>
       v_flex()
         .rounded(RADIUS.dialog)
         .border_1()
@@ -411,45 +479,49 @@ export class KeysView {
         .child(div().px(12).py(7).text_size(TEXT.meta).text_color(t.dim).child(title.toUpperCase()))
         .children(rows);
 
+    /** @type {El[]} */
     let boxes;
     if (this.mode === "after") {
       // What can go after the prefix: what has a key there or is in the palette; Herdr's own (Copy, Quit…) have direct keys only.
       const all = actions(this.draft(panels)).filter((a) => !a.command && (a.standard || a.key || a.palette) && hit(a.label, a.key));
       const digits = DIGITS.filter(([key, label]) => hit(label, key));
       boxes = GROUPS.filter((g) => g !== "My commands")
-        .map((g) => [
-          g,
-          [
-            ...all
-              .filter((a) => a.group === g)
-              .map((a) =>
-                line(
-                  `wk-${a.id}`,
-                  a.label,
-                  null,
-                  this.afterCap(t, a.id, a.key),
-                  a.key === a.standard ? null : back(`wk-back-${a.id}`, (_e, cx) => this.usual(a, panels, cx)),
-                ),
-              ),
-            ...digits
-              .filter((d) => d[2] === g)
-              .map(([key, label]) =>
-                line(
-                  `wk-d-${key}`,
-                  label,
-                  "always",
-                  div().min_w(46).flex_none().text_center().text_size(TEXT.meta).text_color(t.dim).child(key.replace("ctrl-", "⌃").replace("shift-", "⇧")),
-                ),
-              ),
-          ],
-        ])
+        .map(
+          (g) =>
+            /** @type {[string, El[]]} */ ([
+              g,
+              [
+                ...all
+                  .filter((a) => a.group === g)
+                  .map((a) =>
+                    line(
+                      `wk-${a.id}`,
+                      a.label,
+                      null,
+                      this.afterCap(t, a.id, a.key),
+                      a.key === a.standard ? null : back(`wk-back-${a.id}`, (_e, /** @type {Cx} */ cx) => this.usual(a, panels, cx)),
+                    ),
+                  ),
+                ...digits
+                  .filter((d) => d[2] === g)
+                  .map(([key, label]) =>
+                    line(
+                      `wk-d-${key}`,
+                      label,
+                      "always",
+                      div().min_w(46).flex_none().text_center().text_size(TEXT.meta).text_color(t.dim).child(key.replace("ctrl-", "⌃").replace("shift-", "⇧")),
+                    ),
+                  ),
+              ],
+            ]),
+        )
         .filter(([, rows]) => rows.length)
         .map(([g, rows]) => box(g, rows));
       boxes.push(this.commandsBox(t, panels, box));
     } else {
       const all = this.rows(panels).filter((x) => hit(x.label, x.key));
       boxes = ["Panels", "Tabs", "Panes", "Spaces", "Agents", "Terminal", "Other", "My commands"]
-        .map((g) => /** @type {[string, any[]]} */ ([g, all.filter((x) => x.group === g && x.action !== "prefix-keys.open")]))
+        .map((g) => /** @type {[string, LabeledRow[]]} */ ([g, all.filter((x) => x.group === g && x.action !== "prefix-keys.open")]))
         .filter(([, rows]) => rows.length)
         .map(([g, rows]) =>
           box(
@@ -464,8 +536,8 @@ export class KeysView {
                 `wk-${x.id}`,
                 x.label,
                 null,
-                this.cap(t, `wk-cap-${x.id}`, x.key, on, (_e, cx) => cx.spawn((cx) => this.record({ kind: "direct", id: x.id, row: x }, cx))),
-                changed ? back(`wk-back-${x.id}`, (_e, cx) => this.restore(x, cx)) : null,
+                this.cap(t, `wk-cap-${x.id}`, x.key, on, (_e, cx) => cx.spawn((/** @type {Cx} */ cx) => this.record({ kind: "direct", id: x.id, row: x }, cx))),
+                changed ? back(`wk-back-${x.id}`, (_e, /** @type {Cx} */ cx) => this.restore(x, cx)) : null,
               );
             }),
           ),
@@ -497,7 +569,9 @@ export class KeysView {
               .flex_none()
               .child(div().text_color(t.muted).child("Prefix"))
               .child(
-                this.cap(t, "wk-prefix", this.prefix, this.recording?.kind === "prefix", (_e, cx) => cx.spawn((cx) => this.record({ kind: "prefix" }, cx))),
+                this.cap(t, "wk-prefix", this.prefix, this.recording?.kind === "prefix", (_e, cx) =>
+                  cx.spawn((/** @type {Cx} */ cx) => this.record({ kind: "prefix" }, cx)),
+                ),
               ),
           ),
       )
@@ -514,11 +588,12 @@ export class KeysView {
           ),
       )
       .child(this.conflictBar(t))
-      .when(Boolean(this.note), (el) => el.child(div().text_size(TEXT.body).text_color(t.ansi3).whitespace_normal().child(this.note)))
+      .when(Boolean(this.note), (/** @type {El} */ el) => el.child(div().text_size(TEXT.body).text_color(t.ansi3).whitespace_normal().child(this.note)))
       .children(boxes);
   }
 
   // Own commands: typed into the terminal, by a key after the prefix or from the terminal's right-click menu.
+  /** @param {Theme} t @param {Panels} panels @param {(title: string, rows: El[]) => El} box @returns {El} */
   commandsBox(t, panels, box) {
     const all = actions(this.draft(panels));
     return box("My commands", [
@@ -545,7 +620,7 @@ export class KeysView {
           )
           .child(this.afterCap(t, `command-${c.id}`, all.find((a) => a.id === `command-${c.id}`)?.key ?? null))
           .child(
-            iconButton(`wk-cx-${c.id}`, "x", "Remove", (_e, cx) => {
+            iconButton(`wk-cx-${c.id}`, "x", "Remove", (_e, /** @type {Cx} */ cx) => {
               this.commands = this.commands.filter((x) => x !== c);
               delete this.keys[`command-${c.id}`];
               cx.notify();
@@ -572,6 +647,11 @@ export class KeysView {
   }
 }
 
+/**
+ * The Keys section for `bench`, with keys.json and its baseline read; throws when keys.json is broken.
+ * @param {Config} bench
+ * @returns {Promise<KeysView>}
+ */
 export async function loadKeys(bench) {
   await clearRecording();
   const [file, base] = await Promise.all([readJson("keys.json"), readJson(BASELINE)]);
@@ -582,10 +662,11 @@ export async function loadKeys(bench) {
   return view;
 }
 
+/** Removes the recording section from keys.json, when it is there. */
 export async function clearRecording() {
   const { data } = await readJson("keys.json");
   if (RECORDING in data)
-    await updateJson("keys.json", (d) => {
+    await updateJson("keys.json", (/** @type {KeyMap} */ d) => {
       delete d[RECORDING];
       return d;
     });

@@ -1,0 +1,37 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noImplicitAny": true
+  },
+  "include": [
+    "mods/*/*.js"
+  ],
+  "exclude": [
+    "mods/my-*/**",
+    "mods/*/lib/**",
+    "mods/agents/**",
+    "mods/changes/**",
+    "mods/confirm/**",
+    "mods/files/**",
+    "mods/help/**",
+    "mods/machine-add/**",
+    "mods/menu/**",
+    "mods/new-menu/**",
+    "mods/pane/**",
+    "mods/peek/**",
+    "mods/picker/**",
+    "mods/prompt/**",
+    "mods/sheet-pane/**",
+    "mods/sheet-side/**",
+    "mods/sheet-tabs/**",
+    "mods/spaces/**",
+    "mods/tabs/**",
+    "mods/terminals-bar/**",
+    "mods/terminals-pane/**",
+    "mods/toast/**",
+    "mods/win98/**",
+    "mods/workspace-chrome/**",
+    "mods/workspace-status/**",
+    "mods/worktree/**"
+  ]
+}

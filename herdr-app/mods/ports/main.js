@@ -8,12 +8,25 @@ import { RADIUS, TEXT, mono as monoFont, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, copyButton, count, dot, empty, failure, iconButton, loading, panelHeader, row2 } from "./lib/ui/controls.js";
 
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {import("herdr").SpaceInfo} SpaceInfo
+ * @typedef {import("./scan.js").Port} Port
+ * @typedef {{ ports: Port[], roots: Record<string, string | null> }} Data what a scan found, as shared under KEY
+ * @typedef {{ space: SpaceInfo, ports: Port[] }} Group a space and the ports of its folders
+ * @typedef {{ groups: Group[], external: Port[] }} Grouped
+ */
+
 const KEY = "ports.data";
 const WIDTH = 440;
 
+/** Each local space with the folders its panes and terminals are in. */
 function spaceDirs() {
   const local = spaces().filter((s) => !s.machine);
   const spaceOfTab = new Map(local.flatMap((s) => s.tabs.map((t) => [t.id, s.id])));
+  /** @type {Map<string, Set<string>>} */
   const dirs = new Map(local.map((s) => [s.id, new Set(s.folder ? [s.folder] : [])]));
   for (const p of panes()) {
     const id = spaceOfTab.get(p.tab);
@@ -26,12 +39,21 @@ function spaceDirs() {
   return { local, dirs };
 }
 
+/**
+ * Puts each port in the space whose checkout or folder it runs in; the rest are external.
+ * @param {Port[]} ports
+ * @param {Record<string, string | null>} roots
+ * @returns {Grouped}
+ */
 function group(ports, roots) {
   const { local, dirs } = spaceDirs();
   const me = home();
-  const groups = new Map(local.map((s) => [s.id, { space: s, ports: [] }]));
+  /** @type {Map<string, Group>} */
+  const groups = new Map(local.map((s) => [s.id, { space: s, ports: /** @type {Port[]} */ ([]) }]));
+  /** @type {Port[]} */
   const external = [];
   for (const p of ports) {
+    /** @type {SpaceInfo | null} */
     let best = null;
     if (p.root)
       best =
@@ -53,19 +75,36 @@ function group(ports, roots) {
   return { groups: [...groups.values()].filter((g) => g.ports.length), external };
 }
 
+/** @param {Scanner} scanner */
 function rootsOf(scanner) {
   return Object.fromEntries(scanner.roots);
 }
 
+/** The Ports button in the bottom bar, its popover, and the same list as a dialog when opened from the palette. */
 export default withKit(
   "ports",
   class Ports extends View {
+    /**
+     * @param {unknown} _props
+     * @param {Cx} cx
+     */
     init(_props, cx) {
       this.scanner = new Scanner();
-      this.data = shared(KEY) ?? null;
+      /** @type {Data | null} */
+      this.data = /** @type {Data | undefined} */ (shared(KEY)) ?? null;
+      /** @type {string | null} the row under the pointer */
       this.hover = null;
+      /** @type {string | null} */
       this.error = null;
+      /** @type {{ key: string, at: number } | null} a Stop pressed once, waiting for the second press */
       this.confirm = null;
+      /** @type {boolean} */
+      this.busy = false;
+      /** @type {string | undefined} */
+      this.sig = undefined;
+      /** @type {number | undefined} */
+      this.ticks = undefined;
+      /** @type {boolean} */
       this.showExternal = localStorage.getItem("ports.external") === "1";
       // Opened from the palette (mod.open): a dialog that draws the list from what the bar's copy scans.
       this.dialog = Boolean(props()?.overlay);
@@ -80,6 +119,7 @@ export default withKit(
       });
     }
 
+    /** @param {Cx} cx */
     refresh(cx) {
       if (this.busy) return;
       this.busy = true;
@@ -105,11 +145,16 @@ export default withKit(
 
     render() {
       const t = colors();
-      if (this.dialog) this.data = shared(KEY) ?? this.data;
+      if (this.dialog) this.data = /** @type {Data | undefined} */ (shared(KEY)) ?? this.data;
       const view = this.data ? group(this.data.ports, this.data.roots) : null;
       return this.dialog ? this.list(t, view) : this.button(t, view);
     }
 
+    /**
+     * @param {Theme} t
+     * @param {Grouped | null} view
+     * @returns {El}
+     */
     button(t, view) {
       const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
       const other = view?.external.length ?? 0;
@@ -134,6 +179,7 @@ export default withKit(
         );
     }
 
+    /** @param {Grouped | null} view */
     open(view) {
       const rows = view ? view.groups.reduce((n, g) => n + 38 + g.ports.length * 46, 0) + 40 + (this.showExternal ? view.external.length * 46 : 0) : 200;
       const height = Math.max(180, Math.min(600, 52 + rows + 12));
@@ -144,10 +190,17 @@ export default withKit(
       });
     }
 
+    /**
+     * @param {Theme} t
+     * @param {Grouped | null} view
+     * @returns {El}
+     */
     list(t, view) {
       const mono = monoFont();
       const inSpaces = view ? view.groups.reduce((n, g) => n + g.ports.length, 0) : 0;
-      const failed = this.error ? failure("Couldn't scan the ports", { text: this.error, retry: (_e, cx) => this.refresh(cx) }) : null;
+      const failed = this.error
+        ? failure("Couldn't scan the ports", { text: this.error, retry: (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => this.refresh(cx) })
+        : null;
       return v_flex()
         .id("ports-popup")
         .size_full()
@@ -186,6 +239,12 @@ export default withKit(
       return empty({ icon: "plug", title: "No servers running in your spaces", text: "Start a dev server and it shows up here" });
     }
 
+    /**
+     * @param {Theme} t
+     * @param {string} mono
+     * @param {Group} g
+     * @returns {El}
+     */
     section(t, mono, g) {
       const s = g.space;
       return v_flex()
@@ -207,7 +266,7 @@ export default withKit(
                 `go-${s.id}`,
                 "folder-open",
                 s.active ? "Current space" : "Go to space",
-                (_e, cx) => {
+                () => {
                   run("space.select", { id: s.id });
                   closeOverlay(props()?.overlay);
                 },
@@ -219,6 +278,12 @@ export default withKit(
         .children(g.ports.map((p) => this.row(t, mono, p)));
     }
 
+    /**
+     * @param {Theme} t
+     * @param {string} mono
+     * @param {Port[]} ports
+     * @returns {El}
+     */
     externalSection(t, mono, ports) {
       const open = this.showExternal;
       return v_flex()
@@ -236,8 +301,8 @@ export default withKit(
             .rounded(RADIUS.control)
             .cursor_pointer()
             .text_color(t.muted)
-            .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => {
+            .hover((/** @type {El} */ s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
               this.showExternal = !open;
               localStorage.setItem("ports.external", this.showExternal ? "1" : "0");
               cx.notify();
@@ -250,6 +315,12 @@ export default withKit(
         .when(open, (el) => el.children(ports.map((p) => this.row(t, mono, p, true))));
     }
 
+    /**
+     * @param {Theme} t
+     * @param {string} mono
+     * @param {Port} p
+     * @returns {El}
+     */
     row(t, mono, p, external = false) {
       const hovered = this.hover === p.key;
       const confirming = this.confirm?.key === p.key && Date.now() - this.confirm.at < 4000;
@@ -281,22 +352,26 @@ export default withKit(
               ? h_flex()
                   .gap(2)
                   .children([
-                    this.action(`open-${p.key}`, "external-link", `Open ${url(p)}`, (_e, cx) => cx.open_url(url(p))),
+                    this.action(`open-${p.key}`, "external-link", `Open ${url(p)}`, (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.open_url(url(p))),
                     copyButton(`copy-${p.key}`, address(p), { tip: `Copy ${address(p)}` }),
                     confirming
-                      ? button(`kill-${p.key}`, "Stop", (_e, cx) => this.kill(p, cx), { kind: "danger", size: "sm", icon: "trash-2" })
-                      : this.action(`ask-${p.key}`, "trash-2", `Stop ${p.name} (pid ${p.pid})`, (_e, cx) => {
+                      ? button(`kill-${p.key}`, "Stop", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => this.kill(p, cx), {
+                          kind: "danger",
+                          size: "sm",
+                          icon: "trash-2",
+                        })
+                      : this.action(`ask-${p.key}`, "trash-2", `Stop ${p.name} (pid ${p.pid})`, (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
                           this.confirm = { key: p.key, at: Date.now() };
-                          cx.timer.after(4000, (cx) => cx.notify());
+                          cx.timer.after(4000, (/** @type {Cx} */ cx) => cx.notify());
                           cx.notify();
                         }),
                   ])
               : null,
         })
           .gap(12)
-          .hover((s) => s.bg(t.hover))
+          .hover((/** @type {El} */ s) => s.bg(t.hover))
           // Only the actions follow the pointer; the background is the row's own hover look.
-          .on_hover((h, cx) => {
+          .on_hover((/** @type {boolean} */ h, /** @type {Cx} */ cx) => {
             if (h) this.hover = p.key;
             else if (this.hover === p.key) this.hover = null;
             cx.notify();
@@ -304,14 +379,26 @@ export default withKit(
       );
     }
 
+    /**
+     * @param {string} id
+     * @param {import("./lib/ui/icons.js").IconName} name
+     * @param {string} label
+     * @param {import("./lib/ui/controls.js").Handler} onClick
+     * @param {import("./lib/ui/tokens.js").Color} [tone]
+     * @returns {El}
+     */
     action(id, name, label, onClick, tone) {
       return iconButton(id, name, label, onClick, { size: "sm", tone });
     }
 
+    /**
+     * @param {Port} p
+     * @param {Cx} cx
+     */
     kill(p, cx) {
       this.confirm = null;
       cx.spawn(async (cx) => {
-        await exec("kill", ["-TERM", String(p.pid)]).catch(() => null);
+        await exec("kill", ["-TERM", String(p.pid)]).catch(() => {});
         await cx.sleep(700);
         this.refresh(cx);
       });

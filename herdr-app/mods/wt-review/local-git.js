@@ -6,14 +6,36 @@ import { git as runGit } from "./lib/clients/git.js";
 // untracked files, minus ignored ones) is written as a tree object through a throwaway index, so every
 // scope is a plain tree-to-tree diff and a "review sent" snapshot is just that tree's id.
 
+/**
+ * @typedef {import("herdr").ExecResult} ExecResult
+ * @typedef {import("./lib/clients/git.js").Hunk} GitHunk
+ * @typedef {import("./lib/review/review-core.js").Hunk} ReviewHunk
+ * @typedef {"ADD" | "DELETE" | "MODIFY" | "RENAME" | "COPY"} FileType
+ * @typedef {{ path: string, from: string | null, type: FileType, added: number, removed: number, binary: boolean, blob: string }} LocalFile
+ *   a file changed between two trees; blob: the new side's object id ("deleted" when gone)
+ * @typedef {{ base: string | null, head: string | null, mergeBase: string | null }} Revisions
+ * @typedef {{ line: number, gone: boolean }} Mapped
+ */
+
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {Promise<ExecResult>}
+ */
 const git = (cwd, args, timeout = 60000) => runGit(args, { cwd, timeout });
 
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {number} [timeout]
+ */
 async function out(cwd, args, timeout) {
   const r = await git(cwd, args, timeout);
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `git ${args[0]} failed`).trim());
   return r.stdout;
 }
 
+/** @param {ExecResult} r */
 const line = (r) => (r.code === 0 ? r.stdout.trim() : "");
 
 // The working tree as a tree object: the real index copied (its stat cache keeps `add -A` fast), then
@@ -27,6 +49,10 @@ const SNAPSHOT = [
   'GIT_INDEX_FILE="$idx" git write-tree',
 ].join("\n");
 
+/**
+ * The working tree (untracked files included, ignored ones not) written as a tree object; its id.
+ * @param {string} root
+ */
 export async function worktreeTree(root) {
   const r = await exec("sh", ["-c", SNAPSHOT], { cwd: root, timeout: 120000 });
   const tree = r.stdout.trim();
@@ -34,11 +60,20 @@ export async function worktreeTree(root) {
   return tree;
 }
 
+/**
+ * Whether `object` (a tree or commit id) is still in the repository.
+ * @param {string} root
+ * @param {string | null | undefined} object
+ */
 export async function exists(root, object) {
   return Boolean(object) && (await git(root, ["cat-file", "-e", object])).code === 0;
 }
 
-// The branch this one is compared with: origin's default, else master / main.
+/**
+ * The branch this one is compared with: origin's default, else master / main.
+ * @param {string} root
+ * @returns {Promise<string | null>}
+ */
 export async function baseBranch(root) {
   const head = line(await git(root, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]));
   if (head) return head;
@@ -48,6 +83,11 @@ export async function baseBranch(root) {
   return null;
 }
 
+/**
+ * The base branch, HEAD and their merge base.
+ * @param {string} root
+ * @returns {Promise<Revisions>}
+ */
 export async function revisions(root) {
   const base = await baseBranch(root);
   const [head, mergeBase] = await Promise.all([
@@ -57,14 +97,22 @@ export async function revisions(root) {
   return { base, head: head || null, mergeBase: mergeBase || null };
 }
 
+/** @type {Record<string, FileType>} */
 const TYPES = { A: "ADD", D: "DELETE", M: "MODIFY", T: "MODIFY", R: "RENAME", C: "COPY" };
 
-// Changed files between two trees: { path, from, type, added, removed, blob } (blob: the new side's id).
+/**
+ * Changed files between two trees: { path, from, type, added, removed, blob } (blob: the new side's id).
+ * @param {string} root
+ * @param {string} from
+ * @param {string} to
+ * @returns {Promise<LocalFile[]>}
+ */
 export async function changedFiles(root, from, to) {
   const [raw, num] = await Promise.all([
     out(root, ["diff", "--raw", "-z", "-M", "--no-abbrev", from, to]),
     out(root, ["diff", "--numstat", "-z", "-M", from, to]),
   ]);
+  /** @type {LocalFile[]} */
   const files = [];
   const parts = raw.split("\0");
   for (let i = 0; i < parts.length; i++) {
@@ -91,10 +139,16 @@ export async function changedFiles(root, from, to) {
   return files;
 }
 
-// A unified diff in the review's shape: hunks of ADDED / REMOVED / CONTEXT lines with both line numbers.
+/**
+ * A unified diff in the review's shape: hunks of ADDED / REMOVED / CONTEXT lines with both line numbers.
+ * @param {string} text
+ * @returns {{ hunks: ReviewHunk[], binary: boolean, threads: [] }}
+ */
 export function parseDiff(text) {
+  /** @type {ReviewHunk[]} */
   const hunks = [];
   let binary = false,
+    /** @type {ReviewHunk | null} */
     cur = null,
     o = 0,
     n = 0;
@@ -120,7 +174,14 @@ export function parseDiff(text) {
   return { hunks, binary, threads: [] };
 }
 
-// With each hunk's own patch (git/git.js), so one hunk can be reverted: a/ b/ prefixes whatever the person's config says.
+/**
+ * One file's diff between two trees. With each hunk's own patch (git/git.js), so one hunk can be reverted: a/ b/ prefixes whatever the person's config says.
+ * @param {string} root
+ * @param {string} from
+ * @param {string} to
+ * @param {{ path: string, from?: string | null }} file
+ * @returns {Promise<import("./lib/clients/git.js").Diff & { threads: [] }>}
+ */
 export async function fileDiff(root, from, to, file, context = 3) {
   const paths = file.from && file.from !== file.path ? [file.from, file.path] : [file.path];
   const text = await out(root, [
@@ -143,22 +204,48 @@ export async function fileDiff(root, from, to, file, context = 3) {
   return { ...withPatches(text), threads: [] };
 }
 
+/**
+ * The whole diff between two trees, as text.
+ * @param {string} root
+ * @param {string} from
+ * @param {string} to
+ */
 export async function wholeDiff(root, from, to) {
   return out(root, ["diff", "--no-color", "--no-ext-diff", "-U3", "-M", from, to], 120000);
 }
 
+/**
+ * A file's text in a tree, null when it isn't there.
+ * @param {string} root
+ * @param {string} tree
+ * @param {string} path
+ * @returns {Promise<string | null>}
+ */
 export async function fileText(root, tree, path) {
   const r = await git(root, ["cat-file", "-p", `${tree}:${path}`]);
   return r.code === 0 ? r.stdout : null;
 }
 
+/**
+ * The lines of `text` within `radius` of `line` (1-based).
+ * @param {string | null | undefined} text
+ * @param {number} line
+ */
 export const around = (text, line, radius = 3) => {
   const lines = (text ?? "").split("\n");
   return lines.slice(Math.max(0, line - 1 - radius), Math.max(0, line + radius)).join("\n");
 };
 
-// Where a line of `from` is in `to`, the way git shifts lines: { line, gone } (gone: its own line was
-// rewritten or removed; line is then where the replacement starts). Null when the file is gone.
+/**
+ * Where a line of `from` is in `to`, the way git shifts lines: { line, gone } (gone: its own line was
+ * rewritten or removed; line is then where the replacement starts). Null when the file is gone.
+ * @param {string} root
+ * @param {string} from
+ * @param {string} to
+ * @param {string} path
+ * @param {number} line
+ * @returns {Promise<Mapped | null>}
+ */
 export async function mapLine(root, from, to, path, line) {
   if (from === to) return { line, gone: false };
   const r = await git(root, ["diff", "--no-color", "--no-ext-diff", "-U0", from, to, "--", path]);
@@ -180,9 +267,15 @@ export async function mapLine(root, from, to, path, line) {
   return { line: line + shift, gone: false };
 }
 
-// Puts a file back as it is in `base` (a commit or tree): a file the scope added is deleted.
+/**
+ * Puts a file back as it is in `base` (a commit or tree): a file the scope added is deleted.
+ * @param {string} root
+ * @param {string} base
+ * @param {{ path: string, from?: string | null, type?: string }} file
+ * @returns {Promise<void>}
+ */
 export async function revertFile(root, base, file) {
-  const drop = async (path) => {
+  const drop = async (/** @type {string} */ path) => {
     await git(root, ["rm", "-q", "-f", "--ignore-unmatch", "--", path]);
     await exec("rm", ["-f", "--", `${root}/${path}`]);
   };
@@ -194,7 +287,13 @@ export async function revertFile(root, base, file) {
   await out(root, ["checkout", base, "--", file.path]);
 }
 
-// An image of a tree as a file the app can show (path under the app home), one per content.
+/**
+ * An image of a tree as a file the app can show (path under the app home), one per content.
+ * @param {string} root
+ * @param {string} tree
+ * @param {string} path
+ * @returns {Promise<string>} the path under the app home
+ */
 export async function imageFile(root, tree, path) {
   const sha = line(await git(root, ["rev-parse", `${tree}:${path}`]));
   if (!sha) throw new Error("not in this revision");

@@ -40,23 +40,34 @@ import {
 import { openMenu } from "./lib/ui/menu.js";
 import { confirm, prompt } from "./lib/ui/dialog.js";
 
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {ReturnType<typeof colors>} Theme */
+/** @typedef {import("./lib/ui/menu.js").MenuItem} MenuItem */
+
 const BRANCHES = ["master", "RR-9481-skeleton-stabilization", "AVIA-13974-meal-select"];
 
+/** Every kit component in every state, live in the current theme. */
 class Gallery extends View {
+  /** @param {unknown} _props @param {Cx} cx */
   init(_props, cx) {
+    /** @type {string} */
     this.mode = "local";
+    /** @type {string} */
     this.tab = "task";
     this.branch = BRANCHES[0];
     this.hideMerged = true;
     this.folded = false;
+    /** @type {Record<"a" | "b" | "c", 0 | 1 | 2>} */
     this.checks = { a: 1, b: 0, c: 2 };
     this.answer = "—";
+    /** @type {string} */
     this.view = "board";
     this.ahead = 2;
     this.message = textareaState({ placeholder: "Commit message…", minRows: 2, maxRows: 6 });
     this.search = InputState.new({ placeholder: "Search tasks…" });
     this.name = InputState.new({ value: "feature/bad name" });
-    this.name.on("change", (_e, c) => c?.notify());
+    this.name.on("change", (/** @type {unknown} */ _e, /** @type {Cx} */ c) => c?.notify());
     cx.notify();
   }
 
@@ -96,6 +107,7 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @param {string} title @param {El} content @returns {El} */
   block(t, title, content) {
     return v_flex()
       .gap(10)
@@ -104,6 +116,7 @@ class Gallery extends View {
   }
 
   buttons() {
+    /** @type {("primary" | "secondary" | "ghost" | "danger")[]} */
     const kinds = ["primary", "secondary", "ghost", "danger"];
     return v_flex()
       .gap(10)
@@ -172,6 +185,7 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   badges(t) {
     return v_flex()
       .gap(12)
@@ -264,6 +278,7 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   fields(t) {
     const name = this.name.value();
     return v_flex()
@@ -280,7 +295,13 @@ class Gallery extends View {
           () =>
             openMenu(
               "gallery-select",
-              BRANCHES.map((b) => ({ label: b, checked: b === this.branch, onSelect: () => (this.branch = b) })),
+              BRANCHES.map((b) => ({
+                label: b,
+                checked: b === this.branch,
+                onSelect: () => {
+                  this.branch = b;
+                },
+              })),
               { placement: "below-start", width: 420 },
             ),
           { popover: "gallery-select" },
@@ -288,11 +309,20 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   menus(t) {
+    /** @type {() => MenuItem[]} */
     const items = () => [
       { label: "Open in browser", icon: "external-link", hint: "⌘O", onSelect: () => {} },
       { label: "Copy link", icon: "copy", onSelect: () => {} },
-      { label: "Hide merged", icon: "filter", checked: this.hideMerged, onSelect: () => (this.hideMerged = !this.hideMerged) },
+      {
+        label: "Hide merged",
+        icon: "filter",
+        checked: this.hideMerged,
+        onSelect: () => {
+          this.hideMerged = !this.hideMerged;
+        },
+      },
       {
         label: "Merge / rebase",
         icon: "git-merge",
@@ -332,11 +362,12 @@ class Gallery extends View {
           .justify_center()
           .text_size(TEXT.body)
           .text_color(t.dim)
-          .on_mouse_down("right", (e) => openMenu("gallery-context", items(), { at: e.position }))
+          .on_mouse_down("right", (/** @type {any} */ e) => openMenu("gallery-context", items(), { at: e.position }))
           .child("Right-click here: a context menu at the pointer"),
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   dialogs(t) {
     return h_flex()
       .gap(10)
@@ -345,8 +376,8 @@ class Gallery extends View {
         button(
           "d-confirm",
           "Discard changes…",
-          (_e, cx) =>
-            cx.spawn(async (cx) => {
+          (/** @type {unknown} */ _e, /** @type {Cx} */ cx) =>
+            cx.spawn(async (/** @type {Cx} */ cx) => {
               const yes = await confirm({
                 title: "Discard changes in 3 files?",
                 text: "The files go back to the last commit. This can't be undone.",
@@ -363,8 +394,8 @@ class Gallery extends View {
         button(
           "d-prompt",
           "Rename…",
-          (_e, cx) =>
-            cx.spawn(async (cx) => {
+          (/** @type {unknown} */ _e, /** @type {Cx} */ cx) =>
+            cx.spawn(async (/** @type {Cx} */ cx) => {
               const name = await prompt({
                 title: "Rename session",
                 value: "Порядок herdr-app",
@@ -380,8 +411,9 @@ class Gallery extends View {
       .child(div().text_size(TEXT.body).text_color(t.muted).child(`answer: ${this.answer}`));
   }
 
+  /** @param {Theme} t @returns {El} */
   checks_(t) {
-    const toggle = (key) => (_e, cx) => {
+    const toggle = (/** @type {"a" | "b" | "c"} */ key) => (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
       this.checks[key] = this.checks[key] === 1 ? 0 : 1;
       cx.notify();
     };
@@ -414,6 +446,7 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   rows(t) {
     return v_flex()
       .gap(2)
@@ -448,6 +481,7 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   rows2(t) {
     return v_flex()
       .gap(12)
@@ -501,6 +535,7 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   texts(t) {
     return v_flex()
       .gap(14)
@@ -540,8 +575,16 @@ class Gallery extends View {
       .child(div().text_size(TEXT.meta).text_color(t.dim).child(`view: ${this.view}`));
   }
 
+  /** @param {Theme} t @returns {El} */
   status(t) {
-    const branchItems = BRANCHES.map((b) => ({ label: b, checked: b === this.branch, onSelect: () => (this.branch = b) }));
+    /** @type {MenuItem[]} */
+    const branchItems = BRANCHES.map((b) => ({
+      label: b,
+      checked: b === this.branch,
+      onSelect: () => {
+        this.branch = b;
+      },
+    }));
     return v_flex()
       .gap(14)
       .child(
@@ -616,7 +659,7 @@ class Gallery extends View {
           .gap(12)
           .items_center()
           .children(
-            ["working", "blocked", "done", "idle", "accent", "warn"].map((name) =>
+            /** @type {import("./lib/ui/tokens.js").Tone[]} */ (["working", "blocked", "done", "idle", "accent", "warn"]).map((name) =>
               h_flex().gap(5).items_center().child(dot(name)).child(div().text_size(TEXT.meta).child(name)),
             ),
           )
@@ -648,8 +691,9 @@ class Gallery extends View {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   states(t) {
-    const cell = (content) => div().flex_1().rounded(8).border_1().border_color(t.border).child(content);
+    const cell = (/** @type {El} */ content) => div().flex_1().rounded(8).border_1().border_color(t.border).child(content);
     return h_flex()
       .gap(10)
       .items_start()
@@ -658,6 +702,7 @@ class Gallery extends View {
       .child(cell(failure("Jira answered 401", { text: "The token was refused", retry: () => {}, retryLabel: "Set token" })));
   }
 
+  /** @param {Theme} t @returns {El} */
   icons(t) {
     return h_flex()
       .flex_wrap()

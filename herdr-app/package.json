@@ -12,7 +12,7 @@
     "test:py": "for d in tests/agent-history tests/workbench tests/tools tests/py; do python3 -m unittest discover -s $d -p 'test_*.py' || exit 1; done",
     "lint": "eslint .",
     "format": "node tools/format.mjs",
-    "typecheck": "node tools/typecheck.mjs"
+    "typecheck": "tsc -p tsconfig.lib.json && tsc -p tsconfig.mods.json"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

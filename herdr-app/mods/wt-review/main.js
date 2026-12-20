@@ -10,6 +10,14 @@ import { button } from "./lib/ui/controls.js";
 import { TEXT, colors } from "./lib/ui/tokens.js";
 import { withKit } from "./lib/ui/popover.js";
 
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {{ review: LocalReview, view: El }} Shown a worktree's review and its mounted view
+ * @typedef {{ view?: string, cwd?: string, on?: string | null, overlay?: string, pane?: { tab?: string }, floating?: boolean }} Props
+ */
+
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
 
 // Review of the local changes of a worktree for the agent working there, and Git for that checkout.
@@ -17,13 +25,38 @@ const KEPT = 6; // worktrees whose review stays as it was left, drafts being wri
 // tab's terminal: the review on top, its git (a GitPanel drawn by the review, git-block.js) at the bottom left;
 // floating: true when it is in a window.
 // { view: "init", cwd, on } — offers to make a repository. Popovers and menus are the kit's (withKit).
+/** The Changes pane (or sidebar panel): the local review of the checkout in use, with its git. */
 class WtReview extends View {
+  /**
+   * @param {unknown} _props
+   * @param {Cx} cx
+   */
   init(_props, cx) {
+    /** @type {Props} */
     const p = props() ?? {};
     if (p.view) return;
+    /** @type {string | null} */
     this.tab = p.pane?.tab ?? null;
+    /** @type {Map<string | null, Shown>} */
     this.reviews = new Map(); // root -> { review, view }, the last used at the end
+    /** @type {Shown | null} */
     this.now = null;
+    /** @type {GitPanel | undefined} */
+    this.git = undefined;
+    /** @type {boolean} */
+    this.fetching = false;
+    /** @type {number | undefined} */
+    this.fetchedAt = undefined;
+    /** @type {boolean} */
+    this.looking = false;
+    /** @type {string | undefined} */
+    this.place = undefined;
+    /** @type {number | undefined} */
+    this.lookedAt = undefined;
+    /** @type {boolean} */
+    this.making = false;
+    /** @type {string | undefined} */
+    this.failed = undefined;
     this.note = "";
     // The pane's git is made now: its state can't be made while drawing. The review shown draws it.
     if (this.tab) {
@@ -32,7 +65,7 @@ class WtReview extends View {
         on: this.remote(),
         source: () => this.source(),
         shown: () => true,
-        onRedraw: (cx) => this.now?.review.redraw(cx),
+        onRedraw: (/** @type {Cx} */ cx) => this.now?.review.redraw(cx),
         diffWidth: () => this.now?.review.gitDiffWidth ?? 600,
       });
       this.git.mount(cx);
@@ -42,7 +75,7 @@ class WtReview extends View {
     cx.spawn(async () => {
       for (;;) if ((await nextCommand()) === "focus") this.now?.review.handle.focus();
     });
-    cx.timer.every(200, (cx) => {
+    cx.timer.every(200, (/** @type {Cx} */ cx) => {
       if (window()?.visible === false || !this.showing()) return;
       // The Git key and a worktree's Git button: this pane with its History open.
       if (this.tab && workView(this.tab) === "git") {
@@ -54,10 +87,11 @@ class WtReview extends View {
       if (!this.tab && this.now && takeFocus("changes", this)) this.now.review.handle.focus();
     });
     this.follow(cx);
-    if (this.tab) cx.timer.every(30000, (cx) => this.fetchNow(cx));
+    if (this.tab) cx.timer.every(30000, (/** @type {Cx} */ cx) => this.fetchNow(cx));
   }
 
   // ↑↓ stay true without a Fetch button: a quiet fetch every five minutes while this pane's tab is shown.
+  /** @param {Cx} cx */
   fetchNow(cx) {
     const g = this.git,
       tab = spaces()
@@ -65,7 +99,7 @@ class WtReview extends View {
         ?.tabs.find((tb) => tb.active)?.id;
     if (!g?.repo || window()?.visible === false || tab !== this.tab || this.fetching || Date.now() - (this.fetchedAt ?? 0) < 300000 || !g.free()) return;
     this.fetching = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         await quietFetch(g.repo);
         g.refresh(cx);
@@ -91,6 +125,7 @@ class WtReview extends View {
     return this.tab ? true : sideShown() === "changes";
   }
 
+  /** @param {Cx} cx */
   follow(cx) {
     const cwd = this.source()?.cwd ?? null,
       remote = Boolean(this.remote()),
@@ -100,7 +135,7 @@ class WtReview extends View {
     this.place = place;
     this.lookedAt = Date.now();
     this.looking = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       let co = null,
         why = !cwd ? "No terminal in this tab" : remote ? "Changes are shown for folders of this computer only" : `${cwd} is not in a git repository`;
       try {
@@ -114,6 +149,11 @@ class WtReview extends View {
     });
   }
 
+  /**
+   * Shows the review of `root` (null: none), making it the first time, and drops the least recently used beyond KEPT.
+   * @param {string | null} root
+   * @param {Cx} cx
+   */
   show(root, cx) {
     let next = this.reviews.get(root) ?? null;
     if (root && !next) {
@@ -141,6 +181,10 @@ class WtReview extends View {
     await Promise.all([...(this.reviews?.values() ?? [])].map(({ review }) => review.close()));
   }
 
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   changesView(t) {
     return div()
       .flex_1()
@@ -152,6 +196,10 @@ class WtReview extends View {
   }
 
   // In a window, presses stay here: only the bar above drags it.
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   paneView(t) {
     return div()
       .id("wr-pane")
@@ -163,12 +211,17 @@ class WtReview extends View {
       .child(this.changesView(t));
   }
 
+  /**
+   * @param {Theme} t
+   * @param {Props} p
+   * @returns {El}
+   */
   initView(t, p) {
-    const make = (cx) => {
+    const make = (/** @type {Cx} */ cx) => {
       if (this.making) return;
       this.making = true;
       cx.notify();
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           await initRepo(p.cwd, p.on);
           openSide("git");
@@ -204,8 +257,9 @@ class WtReview extends View {
       );
   }
 
-  render(cx) {
+  render() {
     const t = colors(),
+      /** @type {Props} */
       p = props() ?? {};
     if (p.view === "init") return this.initView(t, p);
     if (p.view) return div();
@@ -214,4 +268,5 @@ class WtReview extends View {
   }
 }
 
+/** The Changes view wrapped so it can open the kit's popovers and dialogs. */
 export default withKit("wt-review", WtReview);

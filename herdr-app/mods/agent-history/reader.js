@@ -18,28 +18,60 @@ import { button, checkbox, count, empty, failure, iconButton, loading, pill, rad
 // "inbox.drafts" (both places see them) until sent; the toolbar's modes are shared "reader.modes". A plan's earlier
 // version shows as changes. The browser does the rest.
 
+/**
+ * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
+ * @typedef {import("./inbox.js").Item} Item
+ * @typedef {import("./blocks.js").Block} Block
+ * @typedef {import("./note.js").Note} Note
+ * @typedef {import("./note.js").Ask} Ask
+ * @typedef {import("./images.js").Attachment} Attachment
+ * @typedef {import("./images.js").Picture} Picture
+ * @typedef {import("./lib/clients/plannotator.js").ReviewDocument} ReviewDocument
+ * @typedef {{ x: number, y: number }} Point
+ * @typedef {{ kind: "same" | "add" | "del", text: string }} DiffLine
+ * @typedef {{ label: string, description?: string, recommended?: boolean, settled?: boolean }} QuestionChoice settled: already decided, stays on
+ * @typedef {{ key: string, kind: string, prompt: string, line: number, context?: string, choices?: QuestionChoice[] }} Question
+ *   a `:::question` block as Plannotator reads it · kind: "single" | "multi" | "text" · line: 1-based, in the document
+ * @typedef {{ selected: string[], text?: string, note?: string }} Answer
+ * @typedef {{ base: string, text: string, path?: string }} Edit the person's edit: base is the text it was made on; path when saved to that file
+ * @typedef {Picture & { error?: string }} Shown a picture of the document as loaded: { error } alone when it couldn't be
+ * @typedef {{ wide?: boolean, pane?: boolean, onBack?: (cx?: any) => void, onDone?: (cx?: any) => void }} ReaderOptions
+ *   wide: in a window · pane: in a pane of its agent's tab · onBack leaves the reader, onDone after a decision is sent
+ * @typedef {any} El a gpui element
+ */
+
 const MODES = "reader.modes",
   ANSWERS = "inbox.answers",
   EDITS = "inbox.edits",
   VIEW = "reader.view",
   PROSE = "Geist";
+/** @param {unknown} s @param {number} [n] */
 const short = (s, n = 90) => {
   const one = String(s ?? "")
     .replace(/\s+/g, " ")
     .trim();
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 };
-const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+/** Presses stay in the element (a window doesn't drag by them). @param {El} el @returns {El} */
+const stop = (el) => el.on_mouse_down("left", (/** @type {any} */ _e, /** @type {any} */ cx) => cx.stop_propagation());
 
 // Lines of b against a: [{ kind: "same" | "add" | "del", text }].
+/**
+ * The lines of b against a.
+ * @param {string} a
+ * @param {string} b
+ * @returns {DiffLine[]}
+ */
 export function lineDiff(a, b) {
   const x = a.split("\n"),
     y = b.split("\n"),
     n = x.length,
     m = y.length;
-  if (n * m > 4e6) return [...x.map((text) => ({ kind: "del", text })), ...y.map((text) => ({ kind: "add", text }))];
+  if (n * m > 4e6)
+    return [.../** @type {DiffLine[]} */ (x.map((text) => ({ kind: "del", text }))), .../** @type {DiffLine[]} */ (y.map((text) => ({ kind: "add", text })))];
   const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  /** @type {DiffLine[]} */
   const out = [];
   let i = 0,
     j = 0;
@@ -57,40 +89,79 @@ export function lineDiff(a, b) {
 }
 
 // The last line diff asked for, kept: drawing asks for it on every frame.
+const kept = /** @type {{ readerCommands?: Set<number> }} */ (globalThis);
+/** @type {{ a: string, b: string, d: DiffLine[] } | null} */
 let lastDiff = null;
+/** @param {string} a @param {string} b */
 const memoDiff = (a, b) => (lastDiff?.a === a && lastDiff?.b === b ? lastDiff : (lastDiff = { a, b, d: lineDiff(a, b) })).d;
 
+/** A Plannotator review read, annotated and decided in Herdr. */
 export class Reader {
   // opts: { wide, onBack, onDone }: onBack leaves the reader, onDone after a decision is sent.
+  /** @param {Item} item @param {any} cx @param {ReaderOptions} opts */
   constructor(item, cx, opts) {
     this.item = item;
     this.wide = Boolean(opts.wide);
     this.pane = Boolean(opts.pane);
     this.onBack = opts.onBack;
     this.onDone = opts.onDone ?? opts.onBack;
+    /** @type {ReviewDocument | null} */
     this.doc = null;
+    /** @type {Block[]} */
     this.parts = [];
+    /** @type {string | null} */
     this.error = null;
+    /** What is being sent: "approve" | "changes" | "close" @type {string | null} */
     this.busy = null;
     /** What the document shows changes against: off, the previous version, or the person's own edit. @type {false | "version" | "edit"} */
     this.changes = false;
+    /** The tab beside the document: "notes" | "ai", null when hidden, undefined until chosen. @type {string | null | undefined} */
     this.side = opts.wide ? "notes" : undefined;
     this.born = Date.now();
+    /** @type {string | null} */
     this.label = null;
+    /** @type {import("gpui-base").EditorState | null} */
+    this.editing = null;
+    /** @type {import("gpui-base").EditorState[]} */
+    this.spentEditors = [];
+    this.saving = false;
+    /** @type {Question[] | null} */
+    this.questions = null;
+    /** The previous version's text, when there is one. @type {string | null} */
+    this.previous = null;
+    this.revised = false;
+    /** @type {import("gpui-base").TextareaState | null} */
+    this.aiInput = null;
+    /** The answer fields being typed in, by id. @type {Record<string, import("gpui-base").TextareaState>} */
+    this.fields = {};
+    /** @type {import("gpui-base").TextareaState[]} */
+    this.spentFields = [];
+    /** Where the last press was, for the popups it opens. @type {Point | undefined} */
+    this.pointer = undefined;
+    /** @type {number | null} */
+    this.pressed = null;
+    /** The reader's width. @type {number | null} */
+    this.full = null;
+    /** @type {number | null} */
+    this.sideAt = null;
     if (item.port)
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {any} */ cx) => {
         this.label = await provider(item);
         cx.notify();
       });
+    /** @type {Record<string, Shown | null>} */
     this.images = {};
+    /** @type {number | null} */
     this.hovered = null;
     this.scroll = ScrollHandle.new();
     this.load(cx);
   }
 
+  /** @returns {Note[]} */
   get notes() {
     return (shared(DRAFTS) ?? {})[this.item.id] ?? [];
   }
+  /** @param {Note[]} list */
   set notes(list) {
     const all = { ...(shared(DRAFTS) ?? {}) };
     if (list.length) all[this.item.id] = list;
@@ -99,15 +170,18 @@ export class Reader {
   }
 
   // The person's edit of the document: { base, text, path? } (path when it was saved to that file), kept like the notes.
+  /** @returns {Edit | null} */
   get edit() {
     return (shared(EDITS) ?? {})[this.item.id] ?? null;
   }
+  /** @param {Edit | null} value */
   set edit(value) {
     const all = { ...(shared(EDITS) ?? {}) };
     if (value) all[this.item.id] = value;
     else delete all[this.item.id];
     setShared(EDITS, all);
   }
+  /** The file being annotated, when it is Markdown or text: an edit is saved to it. @returns {string | null} */
   get filePath() {
     return this.item.mode === "annotate" && typeof this.item.target === "string" && /\.(md|markdown|mdx|txt)$/i.test(this.item.target)
       ? this.item.target
@@ -121,6 +195,7 @@ export class Reader {
     this.editing.set_soft_wrap(true);
   }
 
+  /** @param {boolean} keep @param {any} cx */
   finishEdit(keep, cx) {
     const state = this.editing;
     if (!state || this.saving) return;
@@ -136,7 +211,7 @@ export class Reader {
       return cx.notify();
     }
     this.saving = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       const path = this.filePath;
       try {
         if (path) await writeTextFile(path, text, was);
@@ -153,14 +228,15 @@ export class Reader {
   }
 
   // The document now reads text: its blocks, questions and pictures again, the notes moved to where their text is.
+  /** @param {string} text @param {any} cx */
   apply(text, cx) {
     this.doc.text = text;
     this.parts = blocks(text);
     this.pictures(cx);
     const lost = this.reanchor();
     if (lost) this.error = `${lost} note${lost > 1 ? "s" : ""} no longer matched the edited text and ${lost > 1 ? "were" : "was"} dropped.`;
-    cx.spawn(async (cx) => {
-      const qs = await questions(text).catch(() => []);
+    cx.spawn(async (/** @type {any} */ cx) => {
+      const qs = /** @type {Question[]} */ (await questions(text).catch(() => /** @type {Question[]} */ ([])));
       if (this.doc?.text === text) {
         this.questions = qs;
         cx.notify();
@@ -169,17 +245,21 @@ export class Reader {
     cx.notify();
   }
 
+  /** Wide, Focus: shared by every reader. @returns {{ wide: boolean, focus: boolean }} */
   get view() {
     return { wide: false, focus: false, ...(shared(VIEW) ?? {}) };
   }
+  /** @param {"wide" | "focus"} key */
   setView(key) {
     setShared(VIEW, { ...this.view, [key]: !this.view[key] });
   }
 
   // Answers to the document's `:::question` blocks: { [key]: { selected: [], text?, note? } }, kept like the notes.
+  /** @returns {Record<string, Answer>} */
   get answers() {
     return (shared(ANSWERS) ?? {})[this.item.id] ?? {};
   }
+  /** @param {string} key @param {Partial<Answer>} change */
   setAnswer(key, change) {
     const all = { ...(shared(ANSWERS) ?? {}) },
       mine = { ...(all[this.item.id] ?? {}) };
@@ -192,16 +272,19 @@ export class Reader {
     delete all[this.item.id];
     setShared(ANSWERS, all);
   }
+  /** @param {Question} q */
   answered(q) {
     const a = this.answers[q.key];
     return Boolean(a && (a.selected?.length || a.text?.trim()));
   }
 
   // The answers in Plannotator's shape, for the feedback.
+  /** @returns {{ line: number, answer: any }[]} */
   answerList() {
     return (this.questions ?? [])
       .filter((q) => this.answered(q) || this.answers[q.key]?.note?.trim())
       .map((q) => {
+        /** @type {Partial<Answer>} */
         const a = this.answers[q.key] ?? {};
         return {
           line: q.line,
@@ -220,9 +303,11 @@ export class Reader {
   }
 
   // Pictures attached to the whole review: [{ path, name }], kept like the notes until sent.
+  /** @returns {Attachment[]} */
   get attached() {
     return (shared(ATTACHED) ?? {})[this.item.id] ?? [];
   }
+  /** @param {Attachment[]} list */
   set attached(list) {
     const all = { ...(shared(ATTACHED) ?? {}) };
     if (list.length) all[this.item.id] = list;
@@ -234,21 +319,24 @@ export class Reader {
     if (!this.doc) return;
     exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", this.doc.text]).then(
       () => notify({ title: "Copied", body: this.item.title, level: "success", timeout: 1500 }),
-      () => null,
+      () => /** @type {null} */ (null),
     );
   }
 
   // Text you are typing that switching away would lose.
   // Something unsent here that switching away would hide: notes, answers, pictures, an edit, the editor.
+  /** @returns {boolean} */
   get writing() {
     return Boolean(this.editing || this.notes.length || this.attached.length || this.edit || Object.keys(this.answers).length);
   }
 
   // Gone from the Inbox: decided elsewhere, or the agent stopped waiting.
+  /** @returns {boolean} */
   get closed() {
     return !this.busy && !(shared("inbox.items") ?? []).some((x) => x.id === this.item.id);
   }
 
+  /** Frees the text fields and editors. */
   release() {
     this.aiInput?.release();
     this.editing?.release();
@@ -261,8 +349,10 @@ export class Reader {
 
   // A new version came: each note moves to the copy of its source text nearest where it was; notes whose text is
   // gone are dropped.
+  /** @returns {number} how many notes were dropped */
   reanchor() {
     const text = this.doc?.text ?? "",
+      /** @type {Note[]} */
       kept = [];
     for (const n of this.notes) {
       if (n.type === "GLOBAL_COMMENT") {
@@ -280,18 +370,21 @@ export class Reader {
     return lost;
   }
 
+  /** @param {any} cx */
   load(cx) {
     this.error = null;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         this.doc = await document(this.item);
         this.doc.original = this.doc.text;
         if (this.edit?.base === this.doc.text) this.doc.text = this.edit.text;
         else if (this.edit) this.edit = null;
         this.parts = blocks(this.doc.text);
-        this.questions = await questions(this.doc.text).catch(() => []);
+        this.questions = /** @type {Question[]} */ (await questions(this.doc.text).catch(() => /** @type {Question[]} */ ([])));
         this.pictures(cx);
-        this.previous = this.doc.previous ?? (this.item.mode === "annotate" ? await previousVersion(this.item, this.doc.original).catch(() => null) : null);
+        this.previous =
+          this.doc.previous ??
+          (this.item.mode === "annotate" ? await previousVersion(this.item, this.doc.original).catch(() => /** @type {string | null} */ (null)) : null);
         if (this.revised) {
           const lost = this.reanchor();
           this.error = `A new version came: read it, then decide.${lost ? ` ${lost} note${lost > 1 ? "s" : ""} no longer matched and ${lost > 1 ? "were" : "was"} dropped.` : ""}`;
@@ -305,28 +398,31 @@ export class Reader {
   }
 
   // Pictures load after the text: each shows "Loading picture…" until its file is copied in.
+  /** @param {any} cx */
   pictures(cx) {
     const base = typeof this.item.target === "string" && this.item.target.includes("/") ? this.item.target.replace(/\/[^/]*$/, "") : null;
     for (const b of this.parts.filter((x) => x.kind === "image" && !(x.image.src in this.images))) {
       this.images[b.image.src] = null;
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {any} */ cx) => {
         try {
           this.images[b.image.src] = await fetchImage(b.image.src, base);
         } catch (e) {
-          this.images[b.image.src] = { error: String(e instanceof Error ? e.message : e) };
+          this.images[b.image.src] = /** @type {Shown} */ ({ error: String(e instanceof Error ? e.message : e) });
         }
         cx.notify();
       });
     }
   }
 
+  /** Opens the review in the browser. */
   browser() {
     if (this.item.url)
-      exec("open", [this.item.url]).catch((e) =>
+      exec("open", [this.item.url]).catch((/** @type {unknown} */ e) =>
         notify({ title: "Couldn't open the review", body: String(e instanceof Error ? e.message : e), level: "error" }),
       );
   }
 
+  /** Opens the review in a window. */
   expand() {
     openOverlay({
       kind: "window",
@@ -339,6 +435,7 @@ export class Reader {
   }
 
   // Pinpoint: a click on a whole block. Its text as read, without Markdown's marks, like a selection's.
+  /** @param {Block} b @param {Point} at @param {any} cx */
   pin(b, at, cx) {
     const mark = b.kind === "image" ? 0 : (b.text.match(/^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+/)?.[0].length ?? 0);
     const text =
@@ -359,12 +456,14 @@ export class Reader {
   }
 
   // A selection settled (drag, double or triple click): Redline marks it at once, the other modes open the popup there.
+  /** @param {{ text: string, range?: { start: number, end: number }, position?: Point } | null} sel @param {Block} b @param {any} cx */
   select(sel, b, cx) {
     if (!sel?.range || !sel.text.trim()) return;
     const range = { start: b.start + sel.range.start, end: b.start + sel.range.end },
-      line = (o) => this.doc.text.slice(0, o).split("\n").length;
+      line = (/** @type {number} */ o) => this.doc.text.slice(0, o).split("\n").length;
     const [l0, l1] = [line(range.start), line(range.end)],
       where = [this.item.target, l0 === l1 ? `line ${l0}` : `lines ${l0}-${l1}`].filter(Boolean).join(", ");
+    /** @type {Ask} */
     const ask = {
       review: this.item.id,
       text: sel.text,
@@ -384,6 +483,7 @@ export class Reader {
     openNote(ask, mode, sel.position ? { point: sel.position } : { at: this.pointer });
   }
 
+  /** @param {string} decision "approve" | "changes" | "approve-discard" @param {any} cx */
   send(decision, cx) {
     if (this.busy || !this.doc || this.closed) return;
     const discard = decision === "approve-discard",
@@ -400,10 +500,10 @@ export class Reader {
     this.busy = decision;
     this.error = null;
     cx.notify();
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         const out = await exportFeedback(this.item, this.doc, "", notes, images, answers, edit);
-        const result = await decide(this.item, this.doc, decision, out);
+        const result = await decide(this.item, this.doc, /** @type {"approve" | "changes"} */ (decision), out);
         this.busy = null;
         if (result === "stale") {
           this.revised = true;
@@ -433,6 +533,7 @@ export class Reader {
 
   // The copy's timer (never while drawing): commands from popups, questions to run, the edit another copy made,
   // answer fields left.
+  /** @param {any} cx */
   tick(cx) {
     if (!this.doc || this.closed) return;
     this.follow(cx);
@@ -445,6 +546,7 @@ export class Reader {
 
   // Close: a document review is closed without an answer (asked first when notes would be lost); a plan has no such
   // way, so its pane just goes and the plan keeps waiting.
+  /** @param {any} cx */
   close(cx) {
     if (this.item.mode === "plan" || !this.doc || this.closed) return this.onBack?.(cx);
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit && !this.edit.path ? 1 : 0);
@@ -460,11 +562,12 @@ export class Reader {
     this.dismiss(cx);
   }
 
+  /** Closes the review without an answer. @param {any} cx */
   dismiss(cx) {
     if (this.busy) return;
     this.busy = "close";
     cx.notify();
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         await dismiss(this.item, this.doc);
         this.notes = [];
@@ -483,11 +586,12 @@ export class Reader {
   }
 
   // What another place asked of this review (a popup's menu, the comment's Ask AI): done once, by one reader.
+  /** @param {any} cx */
   follow(cx) {
     const c = shared(CMD),
-      side = shared(SIDE),
+      side = /** @type {{ review: string, tab: string, at: number } | undefined} */ (shared(SIDE)),
       id = this.item.id,
-      done = (globalThis.readerCommands ??= new Set());
+      done = (kept.readerCommands ??= new Set());
     if (side?.review === id && side.at > this.born && side.at !== this.sideAt) {
       this.sideAt = side.at;
       this.side = side.tab;
@@ -505,10 +609,11 @@ export class Reader {
         { at: this.pointer },
       );
     if (c.action === "dismiss") return this.dismiss(cx);
-    this.send({ send: "changes", "approve-discard-yes": "approve-discard" }[c.action] ?? c.action, cx);
+    this.send(/** @type {Record<string, string>} */ ({ send: "changes", "approve-discard-yes": "approve-discard" })[c.action] ?? c.action, cx);
   }
 
   // The document column's width, from the reader's own (on its root): less the outline and the tabs beside it.
+  /** @returns {number} */
   get docWidth() {
     const full = this.full || 480,
       focus = this.view.focus,
@@ -517,11 +622,13 @@ export class Reader {
   }
 
   // Room for the tabs beside the document: the window, or a panel at least 760 px wide.
+  /** @returns {boolean} */
   get split() {
     return this.wide || (this.full ?? 0) >= 760;
   }
 
   // The decision button: Approve ▾ with nothing to say, Send Feedback ▾ once there are notes; its menu as Plannotator's.
+  /** @returns {El} */
   decision() {
     const n = this.notes.length + this.attached.length + this.answerList().length + (this.edit ? 1 : 0),
       approvable = this.doc?.gate !== false,
@@ -574,18 +681,22 @@ export class Reader {
 
   // ---- drawing
 
+  /** The toolbar's choices, shared by every reader: input "select" | "pinpoint", mode "markup" | "comment" | "redline" | "label". @returns {{ input: string, mode: string }} */
   get modes() {
     return { input: "select", mode: "markup", ...(shared(MODES) ?? {}) };
   }
+  /** @param {"input" | "mode"} key @param {string} value */
   setMode(key, value) {
     setShared(MODES, { ...this.modes, [key]: value });
   }
 
   // Plannotator's toolbar: icons, the chosen one with its word too. One line at any width.
+  /** @param {Theme} t @returns {El} */
   toolbar(t) {
     const words = this.docWidth >= 380,
       group = () => h_flex().flex_none().gap(2).p(2).rounded(RADIUS.menu).border_1().border_color(t.border).bg(t.surface);
     // The chosen tool shows its word too (when there is room): a kit button in the pressed look, else an icon button.
+    /** @type {(id: string, name: import("./lib/ui/icons.js").IconName, tip: string, key: "input" | "mode", value: string, word: string) => El} */
     const pick = (id, name, tip, key, value, word) => {
       const on = this.modes[key] === value,
         act = () => this.setMode(key, value);
@@ -601,7 +712,7 @@ export class Reader {
       .gap(8)
       .items_center()
       .overflow_hidden()
-      .on_mouse_down("left", (e) => {
+      .on_mouse_down("left", (/** @type {any} */ e) => {
         this.pointer = e.position;
       })
       .child(
@@ -638,6 +749,7 @@ export class Reader {
       );
   }
 
+  /** @param {Theme} t @param {Block} b @param {number} k its place @returns {El} */
   picture(t, b, k) {
     const got = this.images[b.image.src],
       max = Math.max(120, Math.min(this.wide ? 820 : 9999, this.docWidth - (this.wide ? 80 : 40)));
@@ -688,20 +800,21 @@ export class Reader {
       .when(Boolean(b.image.alt), (el) => el.child(div().text_size(TEXT.body).text_color(t.dim).child(b.image.alt)));
   }
 
+  /** @param {Theme} t @param {Block} b @param {number} k its place @returns {El} */
   block(t, b, k) {
     const prev = this.parts[k - 1];
     const top = !k ? 4 : b.kind === "heading" ? (b.level <= 2 ? 22 : 16) : b.kind === "item" && prev?.kind === "item" ? 2 : prev?.kind === "heading" ? 6 : 12;
     const pinning = this.modes.input === "pinpoint",
       hot = pinning && this.hovered === k;
     const z = () => Number(settings().zoom) || 1;
-    const wrap = (el) =>
+    const wrap = (/** @type {El} */ el) =>
       div()
         .id(`rd-b-${k}`)
         .flex_shrink_0()
         .px(this.wide ? 40 : 20)
         .pt(pinning ? Math.max(top, 4) + 16 : top)
         .when(this.wide && !this.view.wide, (x) => x.max_w(872))
-        .on_mouse_up("left", (e) => {
+        .on_mouse_up("left", (/** @type {any} */ e) => {
           this.pointer = { x: e.position.x / z(), y: e.position.y / z() };
         })
         .child(
@@ -749,6 +862,7 @@ export class Reader {
     let view = TextView.markdown(`rd-md-${this.item.id}-${k}`, b.text)
       .selectable(!pinning)
       .on_selection_change((sel, cx) => this.select(sel, b, cx));
+    /** @type {(a: number, z: number, color: import("./lib/ui/tokens.js").Color) => void} */
     const mark = (a, z, color) => {
       if (z > b.start && a < end) view = view.highlight_range(Math.max(a, b.start) - b.start, Math.min(z, end) - b.start, color);
     };
@@ -757,10 +871,13 @@ export class Reader {
   }
 
   // A `:::question` block as a form, as Plannotator draws it: the choices to pick, or a field; a note under it.
+  /** @param {Theme} t @param {Question} q @returns {El} */
   form(t, q) {
+    /** @type {Partial<Answer>} */
     const a = this.answers[q.key] ?? {},
       multi = q.kind === "multi",
       picked = new Set(a.selected ?? []);
+    /** @type {(id: string, value: string | undefined, placeholder: string, onMake: () => void) => El} */
     const field = (id, value, placeholder, onMake) =>
       stop(
         div()
@@ -784,6 +901,7 @@ export class Reader {
               .child(value || placeholder),
           ),
       );
+    /** @type {(id: string, value: string | undefined, placeholder: string, save: (value: string) => void) => () => void} */
     const make = (id, value, placeholder, save) => () => {
       this.fields ??= {};
       if (this.fields[id]) return this.fields[id].focus();
@@ -839,8 +957,10 @@ export class Reader {
   }
 
   // A question's choices: radios for one answer, checkboxes for several. A decided one stays on and can't change.
+  /** @param {Theme} t @param {Question} q @param {boolean} multi @param {Set<string>} picked @returns {El} */
   choices(t, q, multi, picked) {
-    const hint = (c) => [c.recommended && "Recommended", c.settled && "Decided", c.description].filter(Boolean).join(" · ") || undefined;
+    const hint = (/** @type {QuestionChoice} */ c) =>
+      [c.recommended && "Recommended", c.settled && "Decided", c.description].filter(Boolean).join(" · ") || undefined;
     if (!multi)
       return radio(
         `rd-qo-${q.key}`,
@@ -856,7 +976,7 @@ export class Reader {
       .children(
         q.choices.map((c, i) => {
           const on = picked.has(c.label) || Boolean(c.settled);
-          const flip = (_e, cx) => {
+          const flip = (/** @type {any} */ _e, /** @type {any} */ cx) => {
             this.setAnswer(q.key, { selected: on ? [...picked].filter((l) => l !== c.label) : [...picked, c.label] });
             cx.notify();
           };
@@ -887,6 +1007,7 @@ export class Reader {
   }
 
   // "+18 / −4 since last review", in the toolbar when there is an earlier version; a click shows the changes.
+  /** @param {Theme} _t @returns {El} */
   sinceLast(_t) {
     const d = memoDiff(this.previous, this.doc.original),
       add = d.filter((x) => x.kind === "add").length,
@@ -904,6 +1025,7 @@ export class Reader {
   }
 
   // "2/3 answered", in the toolbar of a document with questions.
+  /** @param {Theme} t @returns {El} */
   progress(t) {
     const qs = this.questions ?? [],
       done = qs.filter((q) => this.answered(q)).length,
@@ -935,6 +1057,7 @@ export class Reader {
   }
 
   // Changes shown in place of the document: since the last version (±), or the person's edit (its card's Diff).
+  /** @returns {DiffLine[] | null} */
   get diff() {
     const pair =
       this.changes === "edit" && this.edit
@@ -945,7 +1068,9 @@ export class Reader {
     return pair && memoDiff(pair[0], pair[1]);
   }
 
+  /** @param {Theme} t @returns {El} */
   diffView(t) {
+    /** @type {Record<string, import("./lib/ui/tokens.js").Color>} */
     const color = { add: tint(t.done, 0.15), del: tint(t.blocked, 0.15) },
       sign = { add: "+", del: "−", same: " " };
     return v_flex()
@@ -987,6 +1112,7 @@ export class Reader {
   }
 
   // The scrolled area's children: the blocks themselves, so the outline can scroll to one.
+  /** @param {Theme} t @returns {El[]} */
   document(t) {
     if (this.closed)
       return [
@@ -1006,7 +1132,9 @@ export class Reader {
 
   // ---- the Annotations and AI tabs
 
+  /** @param {Theme} t @param {Note} n @param {number} i @returns {El} */
   card(t, n, i) {
+    /** @type {[string, import("./lib/ui/tokens.js").Color]} */
     const kind =
       n.type === "GLOBAL_COMMENT"
         ? ["Global", t.ansi5 ?? t.accent]
@@ -1081,6 +1209,7 @@ export class Reader {
   }
 
   // The person's edit as Plannotator shows it: where, +added / −removed, Diff, and what happens with it.
+  /** @param {Theme} t @returns {El} */
   editCard(t) {
     const e = this.edit,
       d = memoDiff(e.base, e.text),
@@ -1129,7 +1258,7 @@ export class Reader {
                 cx.notify();
               },
               { kind: "ghost", size: "sm" },
-            ).when(this.changes === "edit", (x) => x.bg(t.selected).text_color(t.foreground)),
+            ).when(this.changes === "edit", (/** @type {El} */ x) => x.bg(t.selected).text_color(t.foreground)),
           )
           .child(
             iconButton(
@@ -1153,6 +1282,7 @@ export class Reader {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   notesTab(t) {
     const notes = this.notes;
     if (!notes.length && !this.edit && !this.attached.length && !(this.questions ?? []).some((q) => this.answered(q)))
@@ -1243,6 +1373,7 @@ export class Reader {
   }
 
   // Questions and answers; the field at the bottom asks about the whole document.
+  /** @param {Theme} t @param {any} cx @returns {El} */
   aiTab(t, cx) {
     const list = thread(this.item.id);
     const field = stop(
@@ -1343,6 +1474,7 @@ export class Reader {
       );
   }
 
+  /** Puts the AI tab's question field up (focused). */
   askField() {
     if (this.aiInput) return this.aiInput.focus();
     this.aiInput = TextareaState.new({ placeholder: "Ask about this document…  ⌘↵ asks" });
@@ -1357,6 +1489,7 @@ export class Reader {
     this.aiInput.focus();
   }
 
+  /** @param {Theme} t @param {any} cx @returns {El} */
   sidePanel(t, cx) {
     const notes = this.notes.length + (this.questions ?? []).filter((q) => this.answered(q)).length,
       asked = thread(this.item.id).length;
@@ -1401,6 +1534,7 @@ export class Reader {
 
   // ---- frame
 
+  /** @param {Theme} t @returns {El} */
   outline(t) {
     return v_flex()
       .id("rd-outline")
@@ -1416,7 +1550,7 @@ export class Reader {
       .child(div().px(8).pb(6).text_size(TEXT.meta).font_medium().text_color(t.dim).child("OUTLINE"))
       .children(
         this.parts
-          .map((b, k) => [b, k])
+          .map((b, k) => /** @type {[Block, number]} */ ([b, k]))
           .filter(([b]) => b.kind === "heading")
           .map(([b, k]) =>
             stop(
@@ -1444,6 +1578,7 @@ export class Reader {
   }
 
   // Wide, Focus, Edit and the changes since the last version, as icons; while editing, Cancel and Done.
+  /** @param {Theme} t @returns {El} */
   viewButtons(t) {
     const v = this.view;
     if (this.editing)
@@ -1496,9 +1631,10 @@ export class Reader {
       );
   }
 
+  /** @param {Theme} t @returns {El} */
   sideButtons(t) {
     const n = this.notes.length,
-      toggle = (id) => (_e, cx) => {
+      toggle = (/** @type {string} */ id) => (/** @type {any} */ _e, /** @type {any} */ cx) => {
         this.side = this.side === id ? null : id;
         cx.notify();
       };
@@ -1514,6 +1650,7 @@ export class Reader {
       .child(iconButton("rd-show-ai", "sparkles", "AI", toggle("ai"), { on: this.side === "ai" }));
   }
 
+  /** @param {Theme} t @param {boolean} ready @returns {El} */
   head(t, ready) {
     const it = this.item;
     return v_flex()
@@ -1521,7 +1658,7 @@ export class Reader {
       .flex_none()
       .border_b(1)
       .border_color(t.border)
-      .on_mouse_down("left", (e) => {
+      .on_mouse_down("left", (/** @type {any} */ e) => {
         this.pointer = e.position;
       })
       .child(
@@ -1563,6 +1700,7 @@ export class Reader {
   }
 
   // The narrow panel's bottom row: how many notes, Close and the decision.
+  /** @param {Theme} t @returns {El} */
   footer(t) {
     const n = this.notes.length;
     return v_flex()
@@ -1596,6 +1734,7 @@ export class Reader {
       );
   }
 
+  /** @param {Theme} t @param {any} cx @returns {El} */
   render(t, cx) {
     if (this.split && this.side === undefined) this.side = "notes";
     const ready = Boolean(this.doc) && !this.closed;
@@ -1613,8 +1752,8 @@ export class Reader {
             : v_flex().id("rd-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).pb(24).children(this.document(t)),
         ),
     );
-    const measure = (el) =>
-      el.on_size_change((size, cx) => {
+    const measure = (/** @type {El} */ el) =>
+      el.on_size_change((/** @type {{ width: number, height: number }} */ size, /** @type {any} */ cx) => {
         const w = size.width / (Number(settings().zoom) || 1);
         if (Math.abs(w - this.full) > 4 || !this.full) {
           this.full = w;
@@ -1625,7 +1764,7 @@ export class Reader {
       return measure(v_flex().id("reader").size_full().min_h(0))
         .child(this.head(t, ready))
         .child(ready && this.side && !this.view.focus ? div().flex_1().min_h(0).child(this.sidePanel(t, cx)) : page)
-        .when(ready, (el) => el.child(this.footer(t)));
+        .when(ready, (/** @type {El} */ el) => el.child(this.footer(t)));
     if (!this.wide)
       return measure(v_flex().id("reader").size_full().min_h(0))
         .child(this.head(t, ready))
@@ -1638,10 +1777,10 @@ export class Reader {
               el.child(div().w(320).flex_none().h_full().border_l(1).border_color(t.border).child(this.sidePanel(t, cx))),
             ),
         )
-        .when(ready, (el) => el.child(this.footer(t)));
+        .when(ready, (/** @type {El} */ el) => el.child(this.footer(t)));
     return measure(v_flex().id("reader").size_full().min_h(0).bg(t.background).text_color(t.foreground))
       .child(this.head(t, ready))
-      .when(Boolean(this.error) && ready, (el) =>
+      .when(Boolean(this.error) && ready, (/** @type {El} */ el) =>
         el.child(div().px(16).py(6).whitespace_normal().text_size(TEXT.body).text_color(t.blocked).border_b(1).border_color(t.border).child(this.error)),
       )
       .child(

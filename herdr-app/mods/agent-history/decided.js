@@ -11,8 +11,18 @@ import { button, iconButton, loading, pill, segments } from "./lib/ui/controls.j
 // row), folded to a line until opened. "Older" reads the whole archive. A round opens the decision: the feedback the
 // agent got and the document it was about.
 
+/**
+ * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
+ * @typedef {import("./lib/clients/plannotator.js").HistoryEntry} Entry one round: what was answered, once
+ * @typedef {{ key: string, title: string, project: string, surface: string, rounds: Entry[] }} Group the rounds of one document, newest first
+ * @typedef {{ entry: Entry, n: number, total: number, part: string, text: string | null, doc: string | null }} Open
+ *   the decision shown: round n of total · part: "feedback" | "document" · text: the feedback, doc: the document (null: loading or none)
+ * @typedef {any} El a gpui element
+ */
+
 const WEEK = 7 * 86400000,
   FRESH = 60000;
+/** @type {Record<string, string>} */
 const WORD = {
   approved: "Approved",
   "approved-with-notes": "Approved",
@@ -22,16 +32,21 @@ const WORD = {
   annotated: "Feedback",
   dismissed: "Closed",
 };
+/** @type {Record<string, string>} */
 const SURFACE = { plan: "plan", review: "diff", "annotate-last": "msg", "annotate-folder": "folder", "annotate-bundle": "files" };
 
+/** @param {number} at */
 const age = (at) => {
   const m = Math.floor((Date.now() - at) / 60000);
   return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
 };
+/** @param {number} n @param {string} word */
 const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
 
 // Rounds of one document together, the newest document first; each group's rounds newest first.
+/** @param {Entry[]} list newest first @returns {Group[]} */
 export function groupDecisions(list) {
+  /** @type {Map<string, Group>} */
   const by = new Map();
   for (const d of list) {
     const g = by.get(d.key) ?? { key: d.key, title: d.title, project: d.project, surface: d.surface, rounds: [] };
@@ -41,18 +56,26 @@ export function groupDecisions(list) {
   return [...by.values()].sort((a, b) => b.rounds[0].at - a.rounds[0].at);
 }
 
+/** The Decided section under the Inbox, and one decision opened in place of the list. */
 export class Decided {
   constructor() {
+    /** @type {Group[] | null} */
     this.groups = null;
     this.loadedAt = 0;
+    /** @type {string | null} */
     this.key = null;
+    /** @type {Open | null} */
     this.open = null;
     this.folded = localStorage.getItem("decided.folded") !== "false";
     this.older = false;
+    /** @type {Set<string>} */
     this.expanded = new Set();
+    this.loading = false;
+    this.again = false;
   }
 
   // Read again when the waiting list changed (a decision was just made) or a minute went by.
+  /** @param {any} cx @param {string} key the waiting reviews: a change reads again @param {boolean} [force] */
   refresh(cx, key, force = false) {
     if (this.loading) {
       if (force) this.again = true;
@@ -61,7 +84,7 @@ export class Decided {
     if (!force && key === this.key && Date.now() - this.loadedAt < FRESH) return;
     this.loading = true;
     this.key = key;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       do {
         this.again = false;
         try {
@@ -76,22 +99,26 @@ export class Decided {
     });
   }
 
+  /** @param {Entry} entry @param {number} n @param {number} total @param {any} cx */
   show(entry, n, total, cx) {
+    /** @type {Open} */
     const o = (this.open = { entry, n, total, part: "feedback", text: null, doc: null });
-    cx.spawn(async (cx) => {
-      const record = entry.record ? await fs.readFile(entry.record, "utf8").catch(() => null) : null;
-      const doc = entry.document ? await fs.readFile(entry.document, "utf8").catch(() => null) : null;
+    cx.spawn(async (/** @type {any} */ cx) => {
+      const record = entry.record ? await fs.readFile(entry.record, "utf8").catch(() => /** @type {string | null} */ (null)) : null;
+      const doc = entry.document ? await fs.readFile(entry.document, "utf8").catch(() => /** @type {string | null} */ (null)) : null;
       o.text = record ?? entry.feedback ?? (entry.decision === "dismissed" ? "Closed without an answer." : "Approved without notes.");
       o.doc = doc;
       if (this.open === o) cx.notify();
     });
   }
 
+  /** @param {Entry} d @returns {El} */
   pill(d) {
     const word = WORD[d.decision] ?? d.decision;
     return pill(word, word === "Approved" ? "done" : word === "Closed" ? "idle" : "blocked");
   }
 
+  /** @param {Theme} t @param {Group} g @returns {El} */
   row(t, g) {
     const last = g.rounds[0],
       n = g.rounds.length,
@@ -135,6 +162,7 @@ export class Decided {
       );
   }
 
+  /** @param {Theme} t @param {Group} g @param {Entry} d @param {number} i its place, newest first @returns {El} */
   round(t, g, d, i) {
     const n = g.rounds.length - i;
     return h_flex()
@@ -167,6 +195,7 @@ export class Decided {
   }
 
   // The section under the waiting items: one line until unfolded.
+  /** @param {Theme} t @returns {El[]} */
   section(t) {
     if (!this.groups) return [];
     const head = h_flex()
@@ -217,6 +246,7 @@ export class Decided {
   }
 
   // One decision, in place of the list.
+  /** @param {Theme} t @returns {El} */
   view(t) {
     const o = this.open,
       d = o.entry;

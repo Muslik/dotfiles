@@ -7,7 +7,14 @@ import { field, iconButton, segments } from "./lib/ui/controls.js";
 
 // Workbench > Panels: the buttons at the right of the tab row.
 
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {Record<string, import("./lib/ui/tokens.js").Color>} Theme */
+/** @typedef {import("./keys-view.js").KeysView} KeysView */
+
+/** Workbench › Panels: the panels' order, names and visibility, edited as a draft until saved. */
 export class PanelsView {
+  /** @param {Partial<import("./lib/config/workbench.js").WorkbenchConfig>} bench workbench.json as saved */
   constructor(bench) {
     this.rows = panelList(bench.panels ?? []).map((p) => ({
       ...p,
@@ -15,7 +22,10 @@ export class PanelsView {
     }));
   }
 
-  // As kept in workbench.json: only what differs from the usual.
+  /**
+   * As kept in workbench.json: only what differs from the usual.
+   * @returns {{ id: string, name?: string, hidden?: boolean }[]}
+   */
   value() {
     return this.rows.map((p) => {
       const usual = PANELS.find((x) => x.id === p.id).name,
@@ -24,11 +34,18 @@ export class PanelsView {
     });
   }
 
+  /** @param {number} i @param {number} by */
   move(i, by) {
     const [row] = this.rows.splice(i, 1);
     this.rows.splice(i + by, 0, row);
   }
 
+  /**
+   * @param {Theme} t
+   * @param {KeysView} keys the Keys section: its draft, conflicts and key caps
+   * @param {(title: string, text: string) => El} heading
+   * @returns {El}
+   */
   render(t, keys, heading) {
     const all = actions(keys.draft(this.value()));
     const rows = this.rows.map((p, i) =>

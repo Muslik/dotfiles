@@ -16,6 +16,17 @@ import { keyOf } from "./lib/worktrees/worktrees-git.js";
 import { services } from "./lib/config/workbench.js";
 import { git } from "./lib/clients/git.js";
 
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {Record<string, import("./lib/ui/tokens.js").Color>} Theme */
+/** @typedef {import("herdr").SpaceInfo} SpaceInfo */
+/** @typedef {import("herdr").ExecResult} ExecResult */
+/** @typedef {import("./lib/config/workbench-config.js").SavedMethods} SavedMethods */
+/** @typedef {Awaited<ReturnType<ReturnType<typeof jira>["search"]>>[number]} Task a Jira task as a card */
+/** @typedef {{ space: SpaceInfo, main: string, repo: string }} RepoSpace a space in a git repository, with its main checkout */
+/** @typedef {{ id: string, label: string, mono?: boolean, hint?: string, icon?: El }} Suggestion */
+
+/** @param {Theme} t @param {string} text @param {El} [aside] */
 const caption = (t, text, aside) =>
   h_flex()
     .mb(6)
@@ -23,10 +34,11 @@ const caption = (t, text, aside) =>
     .child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child(text))
     .when(Boolean(aside), (el) => el.child(aside));
 
+/** @param {Theme} t @param {string} id @param {Suggestion[]} items @param {(it: Suggestion, cx: Cx) => void} onPick */
 const suggestions = (t, id, items, onPick) =>
   v_flex()
     .id(`${id}-wheel`)
-    .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+    .on_scroll_wheel((/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation())
     .child(
       v_flex()
         .id(id)
@@ -45,16 +57,17 @@ const suggestions = (t, id, items, onPick) =>
                   icon: it.icon,
                   title: it.mono ? div().font_family(mono()).child(it.label) : it.label,
                   meta: it.hint,
-                  onClick: (_e, cx) => onPick(it, cx),
+                  onClick: (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => onPick(it, cx),
                 }).flex_shrink_0(),
               )
             : [div().px(8).py(6).text_size(TEXT.body).text_color(t.dim).child("Nothing matches")],
         ),
     );
 
-const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
+const inside = (/** @type {string | undefined} */ path, /** @type {string} */ root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 
 // Spaces whose terminals are in a git repository, with that repository's main checkout.
+/** @returns {RepoSpace[]} */
 function spaceRepos() {
   const index = shared("worktrees.index") ?? {};
   return spaces()
@@ -68,33 +81,46 @@ function spaceRepos() {
 
 // Add worktree: where (space), how (method), from what (a Jira task, an existing branch, a new name),
 // on which base (only a branch that exists), and what runs in the new tab.
+/** The Add worktree dialog (or, with props.movePane, Move to a new worktree): its form state and view. */
 export class AddWorktree {
+  /** @param {Cx} cx the dialog view's */
   constructor(cx) {
     const p = props() ?? {};
     this.movePane = p.movePane ?? null;
     this.repos = spaceRepos();
     this.target = this.repos.find((r) => r.space.id === p.space) ?? this.repos.find((r) => r.main === p.main) ?? this.repos[0] ?? null;
+    /** @type {string} */
     this.source = "jira";
+    /** @type {"base" | "branch" | null} */
     this.opened = null; // which suggestion list is open: base | branch
+    /** @type {SavedMethods} */
     this.saved = {};
+    /** @type {string} */
     this.method = "git";
+    /** @type {string[] | null} */
     this.refs = null; // base candidates: local and origin/* branches
+    /** @type {string | null} */
     this.base = null; // picked base (must come from refs)
+    /** @type {string | null} */
     this.existing = null; // picked existing branch
+    /** @type {Task[] | null} */
     this.tasks = null;
+    /** @type {string | null} */
     this.taskError = null;
+    /** @type {string | null} */
     this.error = null;
     this.creating = false;
+    this.pendingReload = false;
     this.baseInput = InputState.new({ placeholder: "Search branches" });
     this.branchSearch = InputState.new({ placeholder: "Search branches" });
     this.taskSearch = InputState.new({ placeholder: "Search my Jira tasks" });
     this.nameInput = InputState.new({ placeholder: "branch name" });
-    for (const [state, which] of [
+    for (const [state, which] of /** @type {[InputState, "base" | "branch" | "task" | null][]} */ ([
       [this.baseInput, "base"],
       [this.branchSearch, "branch"],
       [this.taskSearch, "task"],
       [this.nameInput, null],
-    ]) {
+    ])) {
       state.on("change", (_e, cx) => {
         if (which === "base" && this.baseInput.value() !== this.base) this.base = null;
         if (which === "branch" && this.branchSearch.value() !== this.existing) this.existing = null;
@@ -108,8 +134,8 @@ export class AddWorktree {
         });
     }
     this.picker = this.movePane ? null : new AgentPicker(cx);
-    cx.spawn(async (cx) => {
-      this.saved = (await readJson("worktrees.json")).data;
+    cx.spawn(async (/** @type {Cx} */ cx) => {
+      this.saved = /** @type {SavedMethods} */ ((await readJson("worktrees.json")).data);
       this.method = this.saved.repos?.[this.target?.main]?.method ?? defaultMethodId(this.saved);
       await this.loadRefs();
       cx.notify();
@@ -118,13 +144,14 @@ export class AddWorktree {
     });
   }
 
+  /** Base candidates of the target's repository, and the base picked from them. */
   async loadRefs() {
     if (!this.target) return;
     const main = this.target.main;
     const [refs, head] = await Promise.all([
       git(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin"], { cwd: main }),
       git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], { cwd: main }),
-    ]).catch(() => [null, null]);
+    ]).catch(() => /** @type {(ExecResult | null)[]} */ ([null, null]));
     this.refs = (refs?.stdout ?? "")
       .split("\n")
       .map((s) => s.trim())
@@ -134,11 +161,13 @@ export class AddWorktree {
     this.setBase([remembered, fallback, `origin/${fallback}`].find((b) => b && this.refs.includes(b)) ?? null);
   }
 
+  /** @param {string | null} ref */
   setBase(ref) {
     this.base = ref;
     this.baseInput.set_value(ref ?? "");
   }
 
+  /** The person's open Jira tasks, or why they can't be read. */
   async loadTasks() {
     try {
       const server = services().jira;
@@ -152,7 +181,7 @@ export class AddWorktree {
         100,
       );
     } catch (e) {
-      this.taskError = String(e?.message ?? e);
+      this.taskError = String(/** @type {Error} */ (e)?.message ?? e);
     }
   }
 
@@ -160,6 +189,7 @@ export class AddWorktree {
     closeOverlay(props()?.overlay);
   }
 
+  /** @param {Theme} t @param {Cx} cx @returns {El} */
   render(t, cx) {
     const c = colors();
     if (this.pendingReload) {
@@ -170,11 +200,11 @@ export class AddWorktree {
       methods = methodsOf(this.saved),
       star = defaultMethodId(this.saved);
     const taken = new Set((shared("worktrees.index")?.[this.target?.main] ?? []).map((w) => w.branch));
-    const filter = (q, names) => names.filter((n) => !q || n.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
+    const filter = (/** @type {string} */ q, /** @type {string[]} */ names) => names.filter((n) => !q || n.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
     const branchIcon = () => icon("git-branch", { color: t.dim });
     const name = this.nameInput.value().trim();
     const nameBad = this.source !== "branch" && name ? nameError(m, name) : null;
-    const input = (state) => Input.new(state).w_full().text_color(t.foreground);
+    const input = (/** @type {InputState} */ state) => Input.new(state).w_full().text_color(t.foreground);
 
     const sourceBody =
       this.source === "branch"
@@ -208,11 +238,11 @@ export class AddWorktree {
                 this.taskError
                   ? failure(this.taskError, {
                       retryLabel: "Retry",
-                      retry: (_e, cx) => {
+                      retry: (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
                         this.taskError = null;
                         this.tasks = null;
                         cx.notify();
-                        cx.spawn(async (cx) => {
+                        cx.spawn(async (/** @type {Cx} */ cx) => {
                           await this.loadTasks();
                           cx.notify();
                         });
@@ -277,7 +307,7 @@ export class AddWorktree {
       .size_full()
       .p(18)
       .gap(14)
-      .on_key_down((e, cx) => {
+      .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
         if (e.keystroke === "cmd-enter") {
           cx.stop_propagation();
           this.create(cx);
@@ -403,16 +433,18 @@ export class AddWorktree {
     openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "worktrees" } });
   }
 
+  /** @param {Cx} cx */
   reload(cx) {
     this.base = null;
     this.existing = null;
     this.branchSearch.set_value("");
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       await this.loadRefs();
       cx.notify();
     });
   }
 
+  /** Creates the worktree (and moves the pane, or opens its tab), then closes the dialog. @param {Cx} cx */
   create(cx) {
     if (this.creating) return;
     const m = methodOf(this.saved, this.method),
@@ -422,7 +454,7 @@ export class AddWorktree {
       cx.notify();
       return;
     }
-    const fail = (text) => {
+    const fail = (/** @type {string} */ text) => {
       this.error = text;
       cx.notify();
     };
@@ -437,7 +469,7 @@ export class AddWorktree {
     }
     const base = existing ? "" : this.base;
     const argv = this.movePane ? null : this.picker.argv();
-    if (argv?.error) return fail(argv.error);
+    if (argv && "error" in argv && argv.error) return fail(argv.error);
     // Saved first: Claude's WorktreeCreate hook reads this repository's method and base from it.
     const remember = updateJson("worktrees.json", (d) => ({
       ...d,
@@ -448,15 +480,25 @@ export class AddWorktree {
     this.error = null;
     cx.notify();
     // Closing the dialog cancels its tasks, so it closes last.
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         await remember;
         if (pane) await move({ pane, target: { create: !existing, attach: existing, branch, base, mainPath: target.main, method: m.id } });
-        else worktreeTab({ tool: m, space: target.space.id, main: target.main, branch, create: !existing, base, name: keyOf(branch) || branch, argv });
+        else
+          worktreeTab({
+            tool: m,
+            space: target.space.id,
+            main: target.main,
+            branch,
+            create: !existing,
+            base,
+            name: keyOf(branch) || branch,
+            argv: /** @type {string[] | null} */ (argv),
+          });
         this.close();
       } catch (e) {
         this.creating = false;
-        this.error = String(e?.message ?? e);
+        this.error = String(/** @type {Error} */ (e)?.message ?? e);
         cx.notify();
       }
     });

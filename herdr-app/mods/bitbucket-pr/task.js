@@ -19,20 +19,56 @@ import { openSide } from "./lib/panels/panels.js";
 // The Jira task of the PR on screen: its status (a button), the fields chosen in the panel's settings, and what
 // holds it. In the code only what every Jira has; everything else is chosen there.
 
-export const OPEN_TASK = "bitbucket-pr.open-task"; // { key, pr, at }: the board shows this task, opened from that PR
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {import("./lib/ui/tokens.js").Color} Color
+ * @typedef {ReturnType<typeof import("./lib/ui/tokens.js").colors>} Theme
+ * @typedef {{ ok: Color, bad: Color, warn: Color }} Tones the colors of a passed, a failed and a waiting thing
+ * @typedef {import("./lib/config/workbench.js").Services} Services
+ * @typedef {Services["taskFields"][number]} TaskField a field chosen in the settings
+ * @typedef {ReturnType<typeof jira>} JiraApi
+ * @typedef {Awaited<ReturnType<JiraApi["task"]>>} TaskData a task as the PR panel shows it
+ * @typedef {Awaited<ReturnType<JiraApi["ancestor"]>>} Ancestor a task above it
+ * @typedef {Awaited<ReturnType<JiraApi["transitions"]>>[number]} Move a status the task can move to
+ * @typedef {Awaited<ReturnType<JiraApi["fieldList"]>>[number]} JiraFieldInfo a field of this Jira, to choose from
+ * @typedef {Ancestor & { rel: "epic" | "parent" }} ChainLink
+ * @typedef {import("./links.js").FoundLink} FoundLink
+ * @typedef {import("./links.js").PageInfo} PageInfo
+ * @typedef {{ links?: string[], [more: string]: any }} TaskNote a task in tasks.json (loop-watch.js keeps more there)
+ * @typedef {{
+ *   key: string, data: TaskData | null, error?: string | null, at: number, loading?: boolean,
+ *   returned?: import("./lib/clients/jira-data.js").Returned | null, askedWhy?: string, moveError?: { to: string, text: string } | null,
+ *   open: Set<string>, busy?: boolean, root?: string | null, branch?: string | null, chain?: ChainLink[], links?: FoundLink[],
+ * }} TaskEntry a task as the block keeps it: its data, why it was sent back, a failed move, the long fields unfolded, its checkout
+ * @typedef {{
+ *   config: () => Services, save: (next: Partial<Services>) => unknown, current: () => string | null, pr: () => number | undefined,
+ *   editing: () => boolean, why: (key: string) => Promise<string | null>, ago: (at: number) => string, changed: (cx: Cx) => void,
+ *   place: () => { cwd?: string | null, on?: string | null, branch?: string | null } | null,
+ * }} TaskHooks
+ */
+
+/** Shared key: a task to show on the board ({ key, pr, at }), opened from that PR. */
+export const OPEN_TASK = "bitbucket-pr.open-task";
 const SHOWN = ["summary", "status", "issuetype", "assignee", "issuelinks"]; // in the block already
 const TASKS = "tasks.json"; // { tasks: { <key>: { links: [url] } } }: what Jira doesn't know about a task
+/** @type {Map<string, PageInfo | null>} */
 const pages = new Map(); // confluence page id -> { title, ancestors } (null: unknown), once asked
+/** @type {Map<string, { data: Ancestor | null, at: number }>} */
 const above = new Map(); // key -> { data, at }: the parents and epics, asked again after ten minutes
 
 // A menu's onSelect runs in the popup's copy, without this copy's cx: chooser(cx)(run) makes an onSelect that runs
 // run(cx) in a task of this copy.
+/**
+ * @param {Cx} cx this copy's
+ * @returns {(run: (cx: Cx) => unknown) => () => void} makes an onSelect that runs `run` with this copy's cx
+ */
 export function chooser(cx) {
-  /** @type {(run: (cx: any) => void) => void} */
+  /** @type {(run: (cx: Cx) => unknown) => void} */
   let wake = () => {};
   cx.spawn(async (cx) => {
     for (;;) {
-      (await new Promise((r) => (wake = r)))(cx);
+      (await new Promise((/** @type {(run: (cx: Cx) => unknown) => void} */ r) => (wake = r)))(cx);
       cx.notify();
     }
   });
@@ -40,13 +76,26 @@ export function chooser(cx) {
 }
 
 // The status menus open once Jira has answered: a press that has just closed one (as a click outside) only closes it.
+/** @type {Map<string, number>} */
 const movesClosedAt = new Map();
+/**
+ * Whether a press on status button `key` only closed its menu (so nothing should open).
+ * @param {string} key
+ * @returns {boolean}
+ */
 export const movesToggled = (key) => {
   if (popoverOpen(key)) return !togglePopover(key, () => null, { width: 0, height: 0 });
   return Date.now() - (movesClosedAt.get(key) ?? 0) < 400;
 };
 
-// The transitions of a task as a menu hanging from status button `key`; pick(transition) is the item's onSelect.
+/**
+ * The transitions of a task as a menu hanging from status button `key`.
+ * @template {{ name: string, to?: string, required: unknown[] }} T
+ * @param {string} key
+ * @param {string} title
+ * @param {T[]} list
+ * @param {(tr: T) => () => void} pick makes the item's onSelect
+ */
 export function openMoves(key, title, list, pick) {
   const items = list.map((tr) => ({
     label: tr.to || tr.name,
@@ -61,10 +110,12 @@ export function openMoves(key, title, list, pick) {
   });
 }
 
+/** The Jira task of the PR on screen: the Task tab's head, chain, docs and fields, and the settings' field list. */
 export class TaskBlock {
   // config()/save(): the panel's settings; current(): the task's key on screen or null; pr(): the PR's number; editing(): the settings are open;
   // why(key): the text saying why it was sent back, null when there is no script for it.
   // place(): { cwd, on, branch } of the terminal the panel is about.
+  /** @param {Cx} cx @param {TaskHooks} hooks */
   constructor(cx, { config, save, current, pr, editing, why, ago, changed, place }) {
     this.config = config;
     this.save = save;
@@ -77,17 +128,32 @@ export class TaskBlock {
     this.place = place;
     this.linkInput = InputState.new({ placeholder: "Paste a Confluence, Figma or Loop link" });
     this.linkInput.on("submit", (_e, cx) => this.addLink(cx));
-    this.entries = new Map(); // key -> { key, data, error, at, loading, returned, askedWhy, moveError, open, moves, busy }
+    /** @type {Map<string, TaskEntry>} */
+    this.entries = new Map(); // key -> its entry
+    /** @type {Set<string>} */
     this.openDocs = new Set(); // the Figma files whose frames are unfolded
+    /** @type {JiraFieldInfo[] | null} */
     this.all = null; // every field of this Jira, for the settings
+    /** @type {string | null} */
+    this.allError = null;
+    /** @type {boolean} */
+    this.loadingAll = false;
+    /** @type {string | undefined} */
+    this.server = undefined;
+    /** @type {string | null} */
+    this.adding = null; // the task a link is being added to
+    /** @type {string | null} */
+    this.linkError = null;
     this.choose = chooser(cx);
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
 
+  /** The fields chosen in the settings. @returns {TaskField[]} */
   fields() {
     return this.config().taskFields ?? [];
   }
 
+  /** A client of the configured Jira; rejects without a token. @returns {Promise<JiraApi>} */
   async api() {
     const server = this.config().jira;
     if (server !== this.server) {
@@ -99,14 +165,17 @@ export class TaskBlock {
     return jira(server, token);
   }
 
+  /** An error as text. @param {any} e @returns {string} */
   describe(e) {
     return e?.detail ?? String(e?.message ?? e);
   }
 
+  /** Reads every task again on the next tick. */
   stale() {
     for (const e of this.entries.values()) e.at = 0;
   }
 
+  /** Reads the task on screen when due, and this Jira's fields while the settings are open. @param {Cx} cx */
   tick(cx) {
     if (window()?.visible === false) return;
     if (this.editing() && !this.all && !this.loadingAll) this.loadFields(cx);
@@ -117,6 +186,7 @@ export class TaskBlock {
     if (!e.loading && Date.now() - e.at >= this.config().interval * 1000) this.load(e, cx);
   }
 
+  /** Reads a task, then its links and why it was sent back. @param {TaskEntry} e @param {Cx} cx */
   load(e, cx) {
     e.loading = true;
     cx.spawn(async (cx) => {
@@ -130,7 +200,7 @@ export class TaskBlock {
         e.error = null;
         // The title shows now; the links (epic, parent, notes, documents) follow in their own task.
         cx.spawn(async (cx) => {
-          await this.loadLinks(e, cx).catch(() => null);
+          await this.loadLinks(e, cx).catch(() => {});
           this.changed(cx);
         });
       } catch (err) {
@@ -151,6 +221,7 @@ export class TaskBlock {
     });
   }
 
+  /** Reads every field of this Jira, for the settings. @param {Cx} cx */
   loadFields(cx) {
     this.loadingAll = true;
     cx.spawn(async (cx) => {
@@ -166,7 +237,7 @@ export class TaskBlock {
     });
   }
 
-  // The status button's menu of moves.
+  /** The status button's menu of moves. @param {TaskEntry} e @param {Cx} cx */
   openMoves(e, cx) {
     if (e.busy || movesToggled("pt-status")) return;
     e.busy = true;
@@ -184,6 +255,7 @@ export class TaskBlock {
     });
   }
 
+  /** Moves the task; a move that asks for fields opens Jira instead. @param {string} key @param {Move} tr @param {Cx} cx */
   move(key, tr, cx) {
     const e = this.entries.get(key);
     if (!e || e.busy) return;
@@ -203,18 +275,22 @@ export class TaskBlock {
     });
   }
 
-  // Links from the task's Jira text, the checkout's notes (.ai/workspace/<KEY>/*.md) and those added by hand.
+  /**
+   * Links from the task's Jira text, the checkout's notes (.ai/workspace/<KEY>/*.md) and those added by hand.
+   * @param {TaskEntry} e
+   * @param {Cx} cx
+   */
   async loadLinks(e, cx) {
     const where = this.place(),
       data = e.data;
     const [out, api, hand] = await Promise.all([
-      where?.on ? null : checkoutOf(where?.cwd ?? "").catch(() => null),
+      where?.on ? null : checkoutOf(where?.cwd ?? "").catch(() => /** @type {Awaited<ReturnType<typeof checkoutOf>> | null} */ (null)),
       this.api(),
-      readJson(TASKS).then((j) => j.data.tasks?.[e.key]?.links ?? []),
+      readJson(TASKS).then((j) => /** @type {string[]} */ (j.data.tasks?.[e.key]?.links ?? [])),
     ]);
     e.root = out?.root ?? null;
     e.branch = out?.branch ?? where?.branch ?? null;
-    const parentOf = data.parent ? this.ancestor(api, data.parent) : Promise.resolve(null);
+    const parentOf = data.parent ? this.ancestor(api, data.parent) : Promise.resolve(/** @type {Ancestor | null} */ (null));
     const [notes, remote, parent, epic] = await Promise.all([
       e.root
         ? exec("sh", ["-c", 'cat .ai/workspace/"$1"/*.md 2>/dev/null; true', "sh", e.key], { cwd: e.root })
@@ -227,10 +303,10 @@ export class TaskBlock {
     ]);
     e.chain = chainOf(data, parent, epic);
     e.links = findLinks([
-      ...[...data.texts, ...remote].map((text) => ({ text, from: "jira", of: e.key })),
+      ...[...data.texts, ...remote].map((text) => ({ text, from: /** @type {const} */ ("jira"), of: e.key })),
       { text: notes, from: "notes" },
       { text: hand.join(" "), from: "hand" },
-      ...e.chain.flatMap((a) => a.texts.map((text) => ({ text, from: "jira", of: a.key }))),
+      ...e.chain.flatMap((a) => a.texts.map((text) => ({ text, from: /** @type {const} */ ("jira"), of: a.key }))),
     ]);
     const loops = e.links.filter((l) => l.kind === "loop" && l.of === e.key).map((l) => l.id),
       known = shared(LOOP_LINKS) ?? {};
@@ -239,11 +315,12 @@ export class TaskBlock {
     if (ask.length)
       cx.spawn(async (cx) => {
         for (const l of ask) {
-          const r = await exec("confluence", ["get", "--json", l.id], { timeout: 20000 }).catch(() => null);
+          const r = await exec("confluence", ["get", "--json", l.id], { timeout: 20000 }).catch(() => /** @type {import("herdr").ExecResult | null} */ (null));
+          /** @type {PageInfo | null} */
           let page;
           try {
             const j = r?.code === 0 ? JSON.parse(r.stdout) : null;
-            page = j ? { title: j.title ?? null, ancestors: (j.ancestors ?? []).map((a) => a.title ?? "") } : null;
+            page = j ? { title: j.title ?? null, ancestors: (j.ancestors ?? []).map((/** @type {{ title?: string }} */ a) => a.title ?? "") } : null;
           } catch {
             page = null;
           }
@@ -253,6 +330,12 @@ export class TaskBlock {
       });
   }
 
+  /**
+   * A task above, kept for ten minutes; the kept one when Jira fails.
+   * @param {JiraApi} api
+   * @param {string} key
+   * @returns {Promise<Ancestor | null>}
+   */
   async ancestor(api, key) {
     const known = above.get(key);
     if (known && Date.now() - known.at < 600_000) return known.data;
@@ -265,11 +348,12 @@ export class TaskBlock {
     }
   }
 
+  /** The links Docs shows. @param {TaskEntry} e @returns {FoundLink[]} */
   docs(e) {
     return docsOf(e.links ?? [], e.key, pages);
   }
 
-  // CHAIN: the epic and the parent, each with its status; a click shows it on the board, ↗ in Jira.
+  /** CHAIN: the epic and the parent, each with its status; a click shows it on the board, ↗ in Jira. @param {Theme} t @param {string} key @returns {El[]} */
   chainRows(t, key) {
     const e = this.entries.get(key);
     return (e?.chain ?? []).map((a, i) =>
@@ -293,6 +377,7 @@ export class TaskBlock {
     );
   }
 
+  /** Keeps the pasted link in tasks.json. @param {Cx} cx */
   addLink(cx) {
     const key = this.adding,
       text = this.linkInput.value().trim();
@@ -308,7 +393,7 @@ export class TaskBlock {
     }
     cx.spawn(async (cx) => {
       try {
-        await updateJson(TASKS, (d) => {
+        await updateJson(TASKS, (/** @type {{ tasks?: Record<string, TaskNote> }} */ d) => {
           const t = ((d.tasks ??= {})[key] ??= {});
           t.links = [...new Set([...(t.links ?? []), text])];
           return d;
@@ -325,7 +410,11 @@ export class TaskBlock {
     });
   }
 
-  // The whole task in one message to the agent working in its checkout; without one it goes to the clipboard.
+  /**
+   * The whole task in one message to the agent working in its checkout; without one it goes to the clipboard.
+   * @param {TaskEntry} e
+   * @param {Cx} cx
+   */
   giveContext(e, cx) {
     const d = e.data,
       docs = this.docs(e);
@@ -349,16 +438,19 @@ export class TaskBlock {
     });
   }
 
-  // DOCS: the task's pages, a row each; frames of one Figma file folded into one row.
+  /** DOCS: the task's pages, a row each; frames of one Figma file folded into one row. @param {Theme} t @param {string} key @returns {El[]} */
   docsRows(t, key) {
     const e = this.entries.get(key);
     if (!e?.data) return [];
     const rel = new Map((e.chain ?? []).map((a) => [a.key, a.rel]));
-    const from = (l) => (l.from === "jira" ? `from ${rel.get(l.of) === "epic" ? "epic " : ""}${l.of}` : l.from === "notes" ? "from notes" : "added");
+    const from = (/** @type {FoundLink} */ l) =>
+      l.from === "jira" ? `from ${rel.get(l.of) === "epic" ? "epic " : ""}${l.of}` : l.from === "notes" ? "from notes" : "added";
     const docs = this.docs(e);
+    /** @type {Record<import("./links.js").LinkKind, string>} */
     const kind = { confluence: "Confluence", figma: "Figma", loop: "Loop" };
-    const glyph = (kind) => (kind === "figma" ? brand("figma") : icon(kind === "loop" ? "message-square" : "file-text", { color: t.muted }));
-    /** @param {string} id @param {any} l @param {any} title @param {string | null} sub @param {{ indent?: boolean, onClick?: (ev: any, cx: any) => void }} [options] */
+    const glyph = (/** @type {string} */ kind) =>
+      kind === "figma" ? brand("figma") : icon(kind === "loop" ? "message-square" : "file-text", { color: t.muted });
+    /** @param {string} id @param {FoundLink} l @param {string | El} title @param {string | null} sub @param {{ indent?: boolean, onClick?: (ev: any, cx: any) => void }} [options] */
     const row = (id, l, title, sub, { indent = false, onClick } = {}) =>
       row2(id, {
         lead: indent ? div().w(ICON.md) : glyph(l.kind),
@@ -367,13 +459,16 @@ export class TaskBlock {
         onClick: onClick ?? ((ev, cx) => (ev?.modifiers?.platform ? cx.write_to_clipboard(l.url) : cx.open_url(l.url))),
         trailing: l?.url && !onClick ? copyButton(`${id}-copy`, l.url, { tip: "Copy link" }) : null,
       }).mx(-8);
+    /** @type {El[]} */
     const rows = [],
+      /** @type {Map<string, FoundLink[]>} */
       files = new Map();
     for (const l of docs) {
       if (l.kind !== "figma") continue;
       const file = l.id.split("#")[0];
       files.set(file, [...(files.get(file) ?? []), l]);
     }
+    /** @type {Set<string>} */
     const done = new Set();
     for (const l of docs) {
       if (l.kind !== "figma") {
@@ -416,9 +511,16 @@ export class TaskBlock {
     return rows;
   }
 
-  // "+ Add a link", then the field to paste it in (Confluence, Figma or a Loop thread).
+  /**
+   * "+ Add a link", then the field to paste it in (Confluence, Figma or a Loop thread).
+   * @param {Theme} t
+   * @param {string} key the task
+   * @param {string} label
+   * @returns {El[]}
+   */
   addLinkRows(t, key, label) {
-    const stop = (_e, cx) => cx.stop_propagation(),
+    const stop = (/** @type {any} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation(),
+      /** @type {El[]} */
       rows = [];
     if (this.adding === key) {
       rows.push(
@@ -465,10 +567,12 @@ export class TaskBlock {
     return rows;
   }
 
+  /** The task's page in Jira. @param {string} key @returns {string} */
   url(key) {
     return `${this.config().jira.replace(/\/+$/, "")}/browse/${key}`;
   }
 
+  /** Shows the task on the board. @param {string} key */
   openCard(key) {
     setShared(OPEN_TASK, { key, pr: this.pr(), at: Date.now() });
     openSide("tasks");
@@ -477,9 +581,16 @@ export class TaskBlock {
   // ---- the block
 
   // link: what stands for the task when Jira can't be asked. Until it answers the block is there at its size, so nothing jumps.
-  // The top of the Task tab, always in view: key, type, status with its moves, context for the agent, Jira; the summary.
+  /**
+   * The top of the Task tab, always in view: key, type, status with its moves, context for the agent, Jira; the summary.
+   * @param {Theme} t
+   * @param {Tones} tones
+   * @param {string} key
+   * @returns {El}
+   */
   head(t, tones, key) {
-    const e = this.entries.get(key) ?? { key, open: new Set() },
+    /** @type {TaskEntry} */
+    const e = this.entries.get(key) ?? { key, data: null, at: 0, open: new Set() },
       d = e.data;
     const top = h_flex().gap(8).items_center().child(div().flex_none().font_semibold().text_color(t.accent).child(key));
     if (!d)
@@ -501,7 +612,7 @@ export class TaskBlock {
         );
     const status = button("pt-status", d.status, (_e, cx) => this.openMoves(e, cx), { size: "sm", popover: "pt-status", busy: e.busy })
       .child(icon("chevron-down", { size: ICON.sm }))
-      .when(Boolean(e.returned), (el) => el.text_color(tones.bad));
+      .when(Boolean(e.returned), (/** @type {El} */ el) => el.text_color(tones.bad));
     return v_flex()
       .gap(3)
       .child(
@@ -515,12 +626,20 @@ export class TaskBlock {
       .child(div().id("pt-summary").truncate().text_color(t.muted).tooltip(d.summary).child(d.summary));
   }
 
-  // The Task tab's own part: why it was sent back, what blocks it, its fields.
+  /**
+   * The Task tab's own part: why it was sent back, what blocks it, its fields.
+   * @param {Theme} t
+   * @param {Tones} tones
+   * @param {string} key
+   * @returns {El[]}
+   */
   fieldRows(t, tones, key) {
-    const e = this.entries.get(key) ?? { key, open: new Set() },
+    /** @type {TaskEntry} */
+    const e = this.entries.get(key) ?? { key, data: null, at: 0, open: new Set() },
       d = e.data,
-      stop = (_e, cx) => cx.stop_propagation();
+      stop = (/** @type {any} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation();
     // A field's value may run over lines: its row grows with it.
+    /** @param {string} label @param {string | El} value @param {string} [id] */
     const fact = (label, value, id = label) => factRow(`pt-fact-${id}`, label, value, { labelWidth: 132 }).h_auto().min_h(HEIGHT.md);
     if (!d) return e.error ? [] : ["Assignee", ...this.fields().map((f) => f.name)].map((name) => fact(name, skeleton({ width: "50%" })));
     const back = e.returned;
@@ -615,16 +734,18 @@ export class TaskBlock {
 
   // ---- the settings: which fields, in what order, and which of them must not stay empty
 
+  /** The settings' list of fields, and Add a field. @param {Theme} t @returns {El[]} */
   settingsRows(t) {
     const fields = this.fields(),
-      put = (next, cx) => {
+      put = (/** @type {TaskField[]} */ next, /** @type {Cx} */ cx) => {
         this.save({ taskFields: next });
         this.stale();
         this.changed(cx);
       };
+    /** @param {string} id @param {import("./lib/ui/icons.js").IconName} name @param {string} label @param {boolean} on @param {(cx: Cx) => void} act */
     const small = (id, name, label, on, act) => iconButton(id, name, label, (_e, cx) => act(cx), { size: "sm", disabled: !on });
-    const swap = (i, j) => fields.map((f, n) => (n === i ? fields[j] : n === j ? fields[i] : f));
-    const warn = (f, cx) =>
+    const swap = (/** @type {number} */ i, /** @type {number} */ j) => fields.map((f, n) => (n === i ? fields[j] : n === j ? fields[i] : f));
+    const warn = (/** @type {TaskField} */ f, /** @type {Cx} */ cx) =>
       put(
         fields.map((x) => (x.id === f.id ? { ...x, warn: !x.warn } : x)),
         cx,
@@ -667,7 +788,7 @@ export class TaskBlock {
         ),
     );
     const used = new Set(fields.map((f) => f.id));
-    const say = (text) => div().px(10).py(6).whitespace_normal().text_color(t.dim).child(text);
+    const say = (/** @type {string} */ text) => div().px(10).py(6).whitespace_normal().text_color(t.dim).child(text);
     const add = () =>
       openMenu(
         "pf-add",

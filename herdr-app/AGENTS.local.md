@@ -31,8 +31,8 @@ See docs/README.md (map, data flow, how to add things) and the live gallery (pal
 
 ## Checks
 
-- `npm run check` — everything: sync, no hand copies, eslint, prettier, typecheck (a ratchet: no file may gain
-  type errors; `npm run typecheck -- --update` after fixing some), vitest, Python tests, `herdr-app check` of
+- `npm run check` — everything: sync, no hand copies, eslint, prettier, strict typecheck of lib/ and mods (zero errors; type data with JSDoc,
+  `any` only for gpui elements, cx and events), vitest, Python tests, `herdr-app check` of
   every own mod and clone, `herdr-app status`.
 - The dotfiles pre-commit hook runs the fast part when a commit touches `herdr-app/`.
 - Tests: `tests/**/*.test.js` (vitest; Herdr's modules are stand-ins in `tests/stubs/`), `tests/**/test_*.py`.

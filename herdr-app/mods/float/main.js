@@ -7,7 +7,7 @@ import { icon } from "./lib/ui/icons.js";
 import { iconButton } from "./lib/ui/controls.js";
 import { FLOATS, dockFloat, forgetFloat } from "./lib/panels/panels.js";
 
-// The bar of a floated pane's window: drag the window by it, put the pane back into its tab, or close it.
+/** The bar of a floated pane's window: drag the window by it, put the pane back into its tab, or close it. */
 export default class FloatBar extends View {
   render() {
     const t = colors(),

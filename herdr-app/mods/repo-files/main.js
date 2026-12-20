@@ -11,10 +11,38 @@ import { HEIGHT, ICON, RADIUS, TEXT, colors, mono, tone } from "./lib/ui/tokens.
 import { icon } from "./lib/ui/icons.js";
 import { git, parseStatus } from "./lib/clients/git.js";
 
-const OPTIONS = "repo-files.options";
-const options = () => ({ hidden: true, changed: false, collapseAt: 0, ...(shared(OPTIONS) ?? {}) });
-const setOption = (patch) => setShared(OPTIONS, { ...options(), ...patch });
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {import("./lib/ui/tokens.js").Color} Color
+ * @typedef {{ hidden: boolean, changed: boolean, collapseAt: number }} Options the view options; collapseAt: when Collapse all was chosen
+ * @typedef {{ cwd: string | null | undefined, on: string | null, space: string | undefined }} Place the folder shown, its machine and space
+ * @typedef {{ name: string, dir: boolean, mtime?: number, deleted?: boolean }} Entry a name in a folder; deleted: gone from disk, known from git
+ * @typedef {"U" | "M" | "D" | "C"} St a change: new, modified, deleted, conflicted
+ * @typedef {{ st: St, add: number | null, del: number | null }} FileState
+ * @typedef {{ root: string, sub: string, name: string, branch: string | null, oid: string | null, upstream: string | null, ahead: number,
+ *   behind: number, files: Map<string, FileState>, folders: Map<string, St>, count?: Record<"M" | "U" | "D", number>, add?: number,
+ *   del?: number, gone?: Map<string, Map<string, boolean>> }} Repo
+ *   the repository around the folder: files and folders by absolute path; gone: folder → (name → is a folder) of deleted files
+ * @typedef {{ root: string, pending?: import("herdr").FolderWatch }} Watch
+ * @typedef {{ key: string, cwd: string | null | undefined, on: string | null, space: string | undefined, dirtyAt: number, watchAt?: number,
+ *   pollAt?: number, catchUp?: boolean, watch?: Watch | null }} Context the folder shown and when to look at it again
+ * @typedef {{ path: string, slash: number, at: number, rank: number }} Hit a search result: where its name starts and the match is
+ * @typedef {{ q: string, list: string[] | null, hidden: boolean, total: number, hits: Hit[] }} Found
+ */
 
+const OPTIONS = "repo-files.options";
+/** The view options; the shared key is typed Record<string, boolean> in state.js, but collapseAt is a number. @returns {Options} */
+const options = () => ({ hidden: true, changed: false, collapseAt: 0, .../** @type {Partial<Options>} */ (shared(OPTIONS) ?? {}) });
+/** @param {Partial<Options>} patch */
+const setOption = (patch) => setShared(OPTIONS, /** @type {any} */ ({ ...options(), ...patch }));
+
+/**
+ * The folder to show: the focused pane's; a mod pane keeps the last one of its space.
+ * @param {Place | null} last
+ * @returns {Place}
+ */
 function location(last) {
   const space = spaces().find((s) => s.active),
     f = focused();
@@ -23,42 +51,54 @@ function location(last) {
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : (space?.machine ?? null);
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
+/** @param {string} root @param {string} path */
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
+/** @param {string} path */
 const base = (path) =>
   path
     .replace(/[\\/]+$/, "")
     .split(/[\\/]/)
     .pop();
+/** @type {Record<string, string>} */
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500,
   TOTAL = 5000,
   RESULTS = 200,
   DATED_RESULTS = 60;
+/** @type {Record<string, number>} */
 const RANK = { U: 1, M: 2, D: 3, C: 4 };
 /** @type {Record<string, import("./lib/ui/tokens.js").Tone>} */
 const TONES = { M: "working", U: "done", D: "blocked", C: "blocked", add: "done", del: "blocked" };
 const BINARY = "Binary file";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** @param {number | undefined} ms */
 function when(ms) {
   if (!ms) return "";
   const d = new Date(ms),
     now = new Date(),
-    two = (n) => String(n).padStart(2, "0");
+    two = (/** @type {number} */ n) => String(n).padStart(2, "0");
   if (d.toDateString() === now.toDateString()) return `${two(d.getHours())}:${two(d.getMinutes())}`;
   if (d.getFullYear() === now.getFullYear()) return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
   return String(d.getFullYear());
 }
 
+/** @param {string | null} on */
 const localWindows = (on) => !on && window()?.platform === "windows" && !settings()?.wsl;
 
 // Modification times (ms) of names in a folder, in one call.
+/**
+ * @param {string} dir
+ * @param {string[]} names
+ * @param {string | null} on
+ */
 async function mtimes(dir, names, on) {
+  /** @type {Map<string, number>} */
   const out = new Map();
   if (!names.length || localWindows(on)) return out;
   const script =
     'cd "$1" || exit 1; shift; if stat -f %m . >/dev/null 2>&1; then stat -f "%m %N" -- "$@"; else stat -c "%Y %n" -- "$@"; fi 2>/dev/null; exit 0';
-  const r = await exec("sh", ["-c", script, "files", dir, ...names], { on }).catch(() => null);
+  const r = await exec("sh", ["-c", script, "files", dir, ...names], { on }).catch(/** @returns {null} */ () => null);
   for (const line of r?.stdout.split("\n") ?? []) {
     const space = line.indexOf(" ");
     if (space > 0) out.set(line.slice(space + 1), Number(line.slice(0, space)) * 1000);
@@ -66,7 +106,14 @@ async function mtimes(dir, names, on) {
   return out;
 }
 
+/**
+ * A folder's entries (at most 501, .git left out), with their modification times.
+ * @param {string} path
+ * @param {string | null} on
+ * @returns {Promise<Entry[]>}
+ */
 async function directory(path, on) {
+  /** @returns {Promise<Entry[]>} */
   const windowsDirectory = async () => {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
     // Links keep directory attributes even when dangling; check their target.
@@ -99,6 +146,7 @@ async function directory(path, on) {
   }
   if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
   const fields = r.stdout.split("\0"),
+    /** @type {Entry[]} */
     out = [];
   for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d", mtime: 0 });
   const times = await mtimes(
@@ -112,14 +160,20 @@ async function directory(path, on) {
 
 // The repository around cwd: branch, ahead/behind, each changed file (absolute path → { st, add, del }) and
 // the strongest change under each folder. null outside git.
+/**
+ * @param {string} cwd
+ * @param {string | null} on
+ * @returns {Promise<Repo | null>}
+ */
 async function gitScan(cwd, on) {
-  const top = await git(["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(() => null);
+  const top = await git(["rev-parse", "--show-toplevel", "--show-prefix"], { cwd, on }).catch(/** @returns {null} */ () => null);
   if (top?.code !== 0) return null;
   const [root, prefix = ""] = top.stdout.split("\n");
   // Paths are kept as cwd spells them: git's root may be the real path behind a link, or use other separators.
-  const local = (rel) => (rel.startsWith(prefix) ? under(cwd, rel.slice(prefix.length)) : null);
+  const local = (/** @type {string} */ rel) => (rel.startsWith(prefix) ? under(cwd, rel.slice(prefix.length)) : null);
   const status = await git(["status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"], { cwd: root, on });
   if (status.code !== 0) throw new Error(status.stderr || "git status failed");
+  /** @type {Repo} */
   const repo = {
     root,
     sub: prefix.replace(/\/$/, ""),
@@ -132,9 +186,13 @@ async function gitScan(cwd, on) {
     files: new Map(),
     folders: new Map(),
   };
+  /** @type {string[]} */
   const untracked = [];
+  /** @type {Map<string, FileState>} */
   const all = new Map(); // relative to the repo root → state; the ones under cwd also go in repo.files
+  /** @type {(rel: string, st: St) => void} */
   const mark = (rel, st) => {
+    /** @type {FileState} */
     const state = { st, add: null, del: null };
     all.set(rel, state);
     const path = local(rel);
@@ -148,8 +206,8 @@ async function gitScan(cwd, on) {
   }
   if (repo.files.size) {
     const [numstat, lines] = await Promise.all([
-      git(["diff", "--numstat", "-z", "--no-renames", "HEAD"], { cwd: root, on }).catch(() => null),
-      untracked.length && untracked.length <= 200 ? exec("wc", ["-l", "--", ...untracked], { cwd: root, on }).catch(() => null) : null,
+      git(["diff", "--numstat", "-z", "--no-renames", "HEAD"], { cwd: root, on }).catch(/** @returns {null} */ () => null),
+      untracked.length && untracked.length <= 200 ? exec("wc", ["-l", "--", ...untracked], { cwd: root, on }).catch(/** @returns {null} */ () => null) : null,
     ]);
     for (const e of numstat?.stdout.split("\0") ?? []) {
       const m = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(e);
@@ -194,40 +252,87 @@ async function gitScan(cwd, on) {
   return repo;
 }
 
+/** The Files panel: the focused pane's folder as a tree with its git state and a search; as a pane, one file read-only. */
 export default withKit(
   "repo-files",
   class Files extends View {
+    /**
+     * @param {{ file?: string, on?: string | null } | null} p file: a pane showing that file
+     * @param {Cx} cx
+     */
     init(p, cx) {
+      /** @type {{ path: string, on: string | null } | undefined} */
+      this.pane = undefined;
+      /** @type {import("gpui-base").EditorState | null | undefined} */
+      this.code = undefined;
+      /** @type {string | null} */
+      this.fileError = null;
       if (p?.file) return this.openFile(p.file, p.on ?? null, cx);
+      /** @type {Map<string, { folders: Set<string>, file: string | null }>} what each place had open, to go back to */
       this.saved = new Map();
+      /** @type {Map<string, Entry[]>} folder (relative, "" the top) -> its entries */
       this.entries = new Map();
+      /** @type {Set<string>} the open folders */
       this.folders = new Set();
+      /** @type {Set<string>} folders being listed */
       this.pending = new Set();
       this.query = "";
       this.at = 0;
+      /** @type {Map<string, number>} search result -> its modification time */
       this.dated = new Map();
+      /** @type {Context | undefined} */
+      this.context = undefined;
+      /** @type {string | null | undefined} */
+      this.root = undefined;
+      /** @type {string | null} */
+      this.on = null;
+      /** @type {Repo | null} */
+      this.repo = null;
+      /** @type {string | null} the file open in the panel, relative */
+      this.file = null;
+      /** @type {string | null} */
+      this.error = null;
+      this.limited = false;
+      this.loading = false;
+      this.scanned = false;
+      /** @type {string[] | null} */
+      this.allFiles = null;
+      this.allStale = false;
+      this.allLoading = false;
+      /** @type {string | null} */
+      this.searchError = null;
+      /** @type {Found | undefined} */
+      this.found = undefined;
+      /** @type {Hit[] | undefined} */
+      this.hits = undefined;
+      this.dating = false;
+      /** @type {string | null} the row under the pointer */
+      this.hover = null;
+      this.typing = false;
+      /** @type {boolean | undefined} */
+      this.windowActive = undefined;
       this.collapseSeen = options().collapseAt;
       this.input = InputState.new({ placeholder: "Search files" });
-      this.input.on("change", (_e, cx) => {
+      this.input.on("change", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
         this.query = this.input.value().trim();
         this.at = 0;
         cx.notify();
       });
-      this.input.on("submit", (_e, cx) => {
+      this.input.on("submit", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
         const hit = this.hits?.[this.at];
         if (hit) this.show(hit.path, cx);
       });
-      this.input.on("focus", (_e, cx) => {
+      this.input.on("focus", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
         this.typing = true;
         cx.notify();
       });
-      this.input.on("blur", (_e, cx) => {
+      this.input.on("blur", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
         this.typing = false;
         cx.notify();
       });
       if (checking()) return;
       this.refresh(cx);
-      cx.timer.every(500, (cx) => this.refreshIfDue(cx));
+      cx.timer.every(500, (/** @type {Cx} */ cx) => this.refreshIfDue(cx));
     }
 
     close() {
@@ -236,6 +341,9 @@ export default withKit(
       this.code?.release();
     }
 
+    /**
+     * @param {Cx} cx
+     */
     refreshIfDue(cx) {
       const active = window()?.active !== false,
         context = this.context;
@@ -248,12 +356,18 @@ export default withKit(
       if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
     }
 
+    /**
+     * @param {string} root
+     * @param {Context} context
+     * @param {Cx} cx
+     */
     watch(root, context, cx) {
       if (context.on || context.watch?.root === root) return;
       context.watch?.pending?.cancel();
+      /** @type {Watch} */
       const watch = { root };
       context.watch = watch;
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           while (this.context === context && context.watch === watch) {
             watch.pending = watchFolder(root);
@@ -278,10 +392,17 @@ export default withKit(
       return JSON.stringify(this.location());
     }
 
+    /**
+     * @param {Context} context
+     */
     current(context) {
       return this.context === context && this.key() === context.key;
     }
 
+    /**
+     * @param {string} path relative; "" the top
+     * @param {Context} context
+     */
     async loadFolder(path, context) {
       const { on, cwd: root } = context;
       const entries = await directory(path ? under(root, path) : root, on);
@@ -294,6 +415,9 @@ export default withKit(
       if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
     }
 
+    /**
+     * @param {Cx} cx
+     */
     refresh(cx) {
       const { cwd, on } = this.location(),
         next = this.key();
@@ -335,7 +459,7 @@ export default withKit(
       context.pollAt = context.watchAt = now + 10000;
       this.loading = true;
       this.limited = false;
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           this.watch(cwd, context, cx);
           for (const path of ["", ...this.folders]) {
@@ -365,6 +489,11 @@ export default withKit(
       });
     }
 
+    /**
+     * @param {string} path
+     * @param {Cx} cx
+     * @param {boolean} [deleted]
+     */
     toggle(path, cx, deleted) {
       if (this.folders.has(path)) {
         for (const folder of [...this.folders])
@@ -378,7 +507,7 @@ export default withKit(
         else if (!this.entries.has(path) && !this.pending.has(path)) {
           const context = this.context;
           this.pending.add(path);
-          cx.spawn(async (cx) => {
+          cx.spawn(async (/** @type {Cx} */ cx) => {
             try {
               await this.loadFolder(path, context);
             } catch (e) {
@@ -393,8 +522,14 @@ export default withKit(
       cx.notify();
     }
 
+    /**
+     * @param {string} path
+     * @param {string | null} on
+     * @param {Cx} cx
+     * @param {() => boolean} still whether the file is still wanted
+     */
     preview(path, on, cx, still) {
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           const text = await readTextFile(path, { on });
           if (!still()) return;
@@ -423,6 +558,10 @@ export default withKit(
       });
     }
 
+    /**
+     * @param {string | null} path
+     * @param {Cx} [cx]
+     */
     show(path, cx) {
       this.code?.release();
       this.code = null;
@@ -434,19 +573,29 @@ export default withKit(
     }
 
     // As a pane: one file, read once.
+    /**
+     * @param {string} path
+     * @param {string | null} on
+     * @param {Cx} cx
+     */
     openFile(path, on, cx) {
       this.pane = { path, on };
       this.preview(path, on, cx, () => true);
     }
 
     // Every file under cwd (relative paths), for search.
+    /**
+     * @param {Cx} cx
+     */
     loadAll(cx) {
       const context = this.context;
       if ((this.allFiles && !this.allStale) || this.allLoading || !context?.cwd || !this.scanned) return;
       this.allStale = false;
       this.allLoading = true;
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
+        /** @type {string[]} */
         let list = [],
+          /** @type {string | null} */
           error = null;
         try {
           if (this.repo) {
@@ -478,9 +627,14 @@ export default withKit(
       });
     }
 
+    /**
+     * @param {boolean} hidden
+     * @returns {Found}
+     */
     search(hidden) {
       const q = this.query.toLowerCase();
       if (this.found?.q === q && this.found.list === this.allFiles && this.found.hidden === hidden) return this.found;
+      /** @type {Hit[]} */
       const hits = [];
       for (const path of this.allFiles ?? []) {
         if (!hidden && path.split("/").some((s) => s.startsWith("."))) continue;
@@ -501,6 +655,10 @@ export default withKit(
     }
 
     // Dates for the top results, fetched once per set of results.
+    /**
+     * @param {Hit[]} hits
+     * @param {Cx} cx
+     */
     dateResults(hits, cx) {
       const want = hits
         .slice(0, DATED_RESULTS)
@@ -510,7 +668,7 @@ export default withKit(
       const context = this.context;
       this.dating = true;
       for (const p of want) this.dated.set(p, 0);
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           const times = await mtimes(context.cwd, want, context.on);
           if (this.context === context) for (const [p, ms] of times) this.dated.set(p, ms);
@@ -521,20 +679,35 @@ export default withKit(
       });
     }
 
+    /**
+     * @param {string} abs
+     */
     openRight(abs) {
       run("pane.split", { direction: "right", mod: "repo-files", props: { file: abs, on: this.on } });
     }
 
+    /**
+     * @param {string} abs
+     */
     stateOf(abs) {
       return this.repo?.files.get(abs) ?? null;
     }
 
     // --- drawing ------------------------------------------------------------------------------------------------
 
+    /**
+     * @param {Theme} _t
+     * @returns {Record<string, Color>} the color of each change and of +/−
+     */
     colors(_t) {
       return Object.fromEntries(Object.entries(TONES).map(([k, name]) => [k, tone(name)]));
     }
 
+    /**
+     * @param {Theme} t
+     * @param {number} add
+     * @param {number} del
+     */
     diffstat(t, add, del) {
       const c = this.colors(t);
       return h_flex()
@@ -546,6 +719,10 @@ export default withKit(
         .when(del > 0, (el) => el.child(div().text_color(c.del).child(`−${del}`)));
     }
 
+    /**
+     * @param {Theme} t
+     * @param {St | undefined} st
+     */
     statusMark(t, st) {
       const c = this.colors(t);
       return div()
@@ -560,6 +737,14 @@ export default withKit(
     }
 
     // The right side of a file row: actions on hover, else +/− and the date; then the status letter.
+    /**
+     * @param {Theme} t
+     * @param {string} id
+     * @param {string} abs
+     * @param {FileState | null} state
+     * @param {number | undefined} mtime
+     * @param {boolean} hovered
+     */
     fileTail(t, id, abs, state, mtime, hovered) {
       const tail = h_flex().flex_none().gap(8).items_center();
       if (hovered && state?.st !== "D") {
@@ -567,7 +752,9 @@ export default withKit(
           h_flex()
             .gap(2)
             .child(iconButton(`${id}-split`, "columns-2", "Open on the right", () => this.openRight(abs), { size: "sm" }))
-            .child(iconButton(`${id}-copy`, "copy", "Copy path", (_e, cx) => cx.write_to_clipboard(abs), { size: "sm" })),
+            .child(
+              iconButton(`${id}-copy`, "copy", "Copy path", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.write_to_clipboard(abs), { size: "sm" }),
+            ),
         );
       } else {
         if (state && (state.add || state.del)) tail.child(this.diffstat(t, state.add, state.del));
@@ -577,14 +764,28 @@ export default withKit(
     }
 
     // Only a file row's tail changes under the pointer (its actions); the background is the row's own hover look.
+    /**
+     * @param {El} el
+     * @param {string} id
+     * @returns {El}
+     */
     hoverable(el, id) {
-      return el.on_hover((on, cx) => {
+      return el.on_hover((/** @type {boolean} */ on, /** @type {Cx} */ cx) => {
         if (on) this.hover = id;
         else if (this.hover === id) this.hover = null;
         cx.notify();
       });
     }
 
+    /**
+     * The tree's rows under folder `prefix`, its open folders' rows after each.
+     * @param {string} prefix
+     * @param {number} depth
+     * @param {El[]} out
+     * @param {Theme} t
+     * @param {Options} opts
+     * @returns {El[]}
+     */
     rows(prefix, depth, out, t, opts) {
       if (out.length >= TOTAL || depth > 40) return out;
       const c = this.colors(t),
@@ -619,8 +820,8 @@ export default withKit(
           .items_center()
           .rounded(RADIUS.control)
           .cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => (entry.dir ? this.toggle(path, cx, entry.deleted) : !deleted && this.show(path, cx)))
+          .hover((/** @type {El} */ s) => s.bg(t.hover))
+          .on_click((/** @type {unknown} */ _e, /** @type {Cx} */ cx) => (entry.dir ? this.toggle(path, cx, entry.deleted) : !deleted && this.show(path, cx)))
           .child(entry.dir ? icon(`chevron-${open ? "down" : "right"}`, { size: ICON.sm, color: t.dim }) : div().w(12).flex_none())
           .child(icon(entry.dir ? "folder" : "file", { color: folderSt ? c[folderSt] : t.muted }))
           .child(
@@ -657,6 +858,14 @@ export default withKit(
     }
 
     // A name with the matched part in bold.
+    /**
+     * @param {Theme} t
+     * @param {string} text
+     * @param {number} from where the match starts (-1: none)
+     * @param {number} length
+     * @param {Color} color
+     * @returns {El}
+     */
     marked(t, text, from, length, color) {
       if (from < 0 || from >= text.length) return div().min_w(0).truncate().text_color(color).child(text);
       return h_flex()
@@ -679,6 +888,12 @@ export default withKit(
         );
     }
 
+    /**
+     * @param {Theme} t
+     * @param {Options} opts
+     * @param {Cx} cx
+     * @returns {El[]}
+     */
     resultRows(t, opts, cx) {
       this.loadAll(cx);
       if (!this.allFiles) {
@@ -719,6 +934,10 @@ export default withKit(
         );
     }
 
+    /**
+     * @param {Theme} t
+     * @returns {El | null}
+     */
     repoBlock(t) {
       const r = this.repo,
         c = this.colors(t);
@@ -755,11 +974,11 @@ export default withKit(
       const sub = r.sub;
       const branch = r.branch && r.branch !== "(detached)" ? r.branch : (r.oid ?? "").slice(0, 7) || "no commits";
       const changed = r.count.M + r.count.U + r.count.D;
-      const legend = [
+      const legend = /** @type {["M" | "U" | "D", string][]} */ ([
         ["M", "modified"],
         ["U", "new"],
         ["D", "deleted"],
-      ].filter(([k]) => r.count[k]);
+      ]).filter(([k]) => r.count[k]);
       // A worktree's folder is usually named after its branch: then one line says both.
       const same = branch === r.name;
       /** @type {{ n: number, name: import("./lib/ui/icons.js").IconName, color: any, tip: string }[]} */
@@ -845,6 +1064,10 @@ export default withKit(
         );
     }
 
+    /**
+     * @param {Theme} t
+     * @returns {El}
+     */
     searchRow(t) {
       return h_flex()
         .pl(10)
@@ -852,7 +1075,7 @@ export default withKit(
         .pb(8)
         .gap(4)
         .items_center()
-        .on_key_down((e, cx) => {
+        .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
           if (!this.query && e.key !== "escape") return;
           const n = this.hits?.length ?? 0;
           if (e.key === "down" && n) this.at = (this.at + 1) % n;
@@ -913,6 +1136,10 @@ export default withKit(
       return loading("Loading file…");
     }
 
+    /**
+     * @param {Theme} t
+     * @returns {El}
+     */
     renderPane(t) {
       const { path } = this.pane,
         slash = path.lastIndexOf("/");
@@ -946,6 +1173,9 @@ export default withKit(
         .child(this.fileBody());
     }
 
+    /**
+     * @param {Cx} cx
+     */
     render(cx) {
       const t = colors();
       if (this.pane) return this.renderPane(t);

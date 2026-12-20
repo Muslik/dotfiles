@@ -13,10 +13,25 @@ import { methodOf, fill } from "./lib/config/workbench-config.js";
 
 // Worktrees as tabs of a project's space: the Add / Remove worktree dialogs and the agent launch dialog, opened with
 // openOverlay({ mod: "worktrees", props: { view } }). Their menus are the kit's, opened from lib/worktrees.
+
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {Record<string, import("./lib/ui/tokens.js").Color>} Theme */
+/** @typedef {import("herdr").TabInfo} TabInfo */
+/** @typedef {{ path: string, branch: string, main: string }} RemoveProps the worktree to remove and its repository's main checkout */
+
+/** The worktrees dialogs: props.view "add" (Add / Move to worktree), "remove" (Remove worktree) or "launch" (an agent from the + menu). */
 export default withKit(
   "worktrees",
   class Worktrees extends View {
+    /** @param {unknown} _props @param {Cx} cx */
     init(_props, cx) {
+      /** @type {AddWorktree | undefined} */
+      this.add = undefined;
+      /** @type {AgentPicker | undefined} */
+      this.picker = undefined;
+      /** @type {{ loss: { changed: number, unpushed: number } | null, busy: boolean, error: string | null }} */
+      this.rm = { loss: null, busy: false, error: null };
       const p = props() ?? {};
       this.view = p.view ?? "add";
       this.handle = cx.focus_handle();
@@ -30,6 +45,7 @@ export default withKit(
       closeOverlay(props()?.overlay);
     }
 
+    /** @param {Cx} cx */
     render(cx) {
       const t = colors();
       const body = this.view === "launch" ? this.launchView(t) : this.view === "remove" ? this.removeView(t) : this.add.render(t, cx);
@@ -40,7 +56,7 @@ export default withKit(
         .bg(t.background)
         .text_color(t.foreground)
         .text_size(TEXT.body)
-        .on_key_down((e, cx) => {
+        .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
           if (e.key === "escape") {
             cx.stop_propagation();
             this.close();
@@ -51,11 +67,12 @@ export default withKit(
 
     // ---- launch: an agent from the + menu, with model, effort, permissions and a first prompt
 
+    /** @param {Theme} t @returns {El} */
     launchView(t) {
       const p = props() ?? {};
       const go = () => {
         const argv = this.picker.argv();
-        if (!argv || argv.error) return;
+        if (!argv || ("error" in argv && argv.error)) return;
         run("tab.new", { space: p.space, argv, focus: true });
         this.close();
       };
@@ -64,7 +81,7 @@ export default withKit(
         .p(14)
         .gap(12)
         .bg(t.popover)
-        .on_key_down((e, cx) => {
+        .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
           if (e.keystroke === "enter" && !e.modifiers?.shift) {
             cx.stop_propagation();
             go();
@@ -93,15 +110,17 @@ export default withKit(
 
     // ---- remove
 
+    /** @param {RemoveProps} p @param {Cx} cx */
     initRemove(p, cx) {
       this.rm = { loss: null, busy: false, error: null };
       if (checking()) return;
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         this.rm.loss = await lossOf(p.path).catch(() => ({ changed: 0, unpushed: 0 }));
         cx.notify();
       });
     }
 
+    /** The tabs with a terminal inside the worktree. @param {string} path @returns {TabInfo[]} */
     tabsIn(path) {
       const tabs = new Set(
         panes()
@@ -111,13 +130,14 @@ export default withKit(
       return spaces().flatMap((s) => s.tabs.filter((tb) => tabs.has(tb.id)));
     }
 
+    /** @param {Theme} t @returns {El} */
     removeView(t) {
       const p = props() ?? {},
         r = this.rm;
       const tabs = this.tabsIn(p.path),
         loss = r.loss;
       const risky = loss && (loss.changed || loss.unpushed);
-      const fact = (bad, text) =>
+      const fact = (/** @type {unknown} */ bad, /** @type {string} */ text) =>
         div()
           .text_size(TEXT.body)
           .text_color(bad ? t.blocked : t.muted)
@@ -172,6 +192,7 @@ export default withKit(
         );
     }
 
+    /** @param {boolean} force @param {TabInfo[]} tabs closed first @param {Cx} cx */
     remove(force, tabs, cx) {
       const p = props() ?? {},
         r = this.rm;
@@ -179,7 +200,7 @@ export default withKit(
       r.busy = true;
       r.error = null;
       cx.notify();
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         for (const tb of tabs) run("tab.close", { id: tb.id, confirmed: true });
         const saved = await loadSaved();
         const tool = methodOf(saved, saved.repos?.[p.main]?.method);
@@ -190,7 +211,7 @@ export default withKit(
           repo: p.main.split("/").at(-1),
           dir: tool.dir,
         });
-        const out = await exec("sh", ["-c", cmd], { cwd: p.main }).catch((e) => ({ code: 1, stderr: String(e) }));
+        const out = await exec("sh", ["-c", cmd], { cwd: p.main }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
         r.busy = false;
         if (out.code === 0) this.close();
         else r.error = (out.stderr || out.stdout || `${cmd} failed`).trim();

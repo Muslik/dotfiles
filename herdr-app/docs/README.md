@@ -42,7 +42,7 @@ piece of state lives is in [storage.md](storage.md). The UI kit is browsable liv
 | `lib/py` | `agents.py`: reading Claude and Codex sessions for the Python helpers |
 
 **Assets**: `assets/icons` (Lucide only), `assets/brand` (brand marks). **Tools**: `tools/sync.py` (copies and clones),
-`tools/check.mjs` (`npm run check`), `tools/typecheck.mjs` (type ratchet), `tools/icons.mjs` (icon set).
+`tools/check.mjs` (`npm run check`), `tools/icons.mjs` (icon set).
 
 ## How data flows
 
@@ -77,6 +77,5 @@ piece of state lives is in [storage.md](storage.md). The UI kit is browsable liv
 
 `npm run check` runs, in order: `sync.py --check` (copies match their sources), no hand copies (two tracked files with
 the same code), eslint (no popups past the kit, no icon paths under `mods/`, no hex colors or alpha suffixes, no `../`
-imports in mods), prettier, the type ratchet (no file may gain type errors; `npm run typecheck -- --update` after
-fixing some), the strict kit typecheck, vitest, Python tests, `herdr-app check` of every own mod and clone,
+imports in mods), prettier, strict type checks of lib/ and of my mods (`tsconfig.lib.json`, `tsconfig.mods.json`: no implicit any, zero errors), vitest, Python tests, `herdr-app check` of every own mod and clone,
 `herdr-app status`. The dotfiles pre-commit hook runs the fast part for commits that touch `herdr-app/`.

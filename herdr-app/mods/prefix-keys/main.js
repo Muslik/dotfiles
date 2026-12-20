@@ -13,9 +13,16 @@ import { DIGITS, actions, chord, keyAction, perform, prefix, pretty } from "./li
 // Shared by the copies: while the popup is open it takes the commands, so none runs twice.
 const popup = { open: false };
 
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {import("./lib/actions/registry.js").Action} Action */
+
+/** @type {Record<string, string>} */
 const RESIZE = { h: "left", j: "down", k: "up", l: "right" };
 
+/** The prefix popup (one key runs an action, or resizes panes in resize mode), or with props.launcher the headless runner of `prefix-keys.<id>`. */
 export default class PrefixKeys extends View {
+  /** @param {unknown} _props @param {Cx} cx */
   init(_props, cx) {
     this.launcher = props()?.launcher === true;
     if (this.launcher) {
@@ -40,11 +47,13 @@ export default class PrefixKeys extends View {
     if (!this.launcher) popup.open = false;
   }
 
+  /** @param {string | Action} action */
   fire(action) {
     closeOverlay(props()?.overlay);
     perform(action);
   }
 
+  /** @param {any} e @param {Cx} cx */
   key(e, cx) {
     const key = chord(e);
     if (!key) return;
@@ -68,7 +77,7 @@ export default class PrefixKeys extends View {
   render() {
     if (this.launcher) return div();
     const t = colors();
-    const keycap = (k) =>
+    const keycap = (/** @type {string} */ k) =>
       div()
         .px(5)
         .h(18)
@@ -90,7 +99,7 @@ export default class PrefixKeys extends View {
       .bg(t.popover)
       .text_size(TEXT.body)
       .track_focus(this.handle)
-      .on_key_down((e, cx) => {
+      .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
         cx.stop_propagation();
         this.key(e, cx);
       });
@@ -107,7 +116,7 @@ export default class PrefixKeys extends View {
         .filter((a) => a.key && !a.id.startsWith("find"))
         .map((a) => [a.key, a.label, a.group]),
       rows = [...all, ...DIGITS];
-    const block = (g) =>
+    const block = (/** @type {string} */ g) =>
       v_flex()
         .gap(3)
         .child(div().text_size(TEXT.meta).text_color(t.dim).mb(2).child(g.toUpperCase()))

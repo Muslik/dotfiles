@@ -32,6 +32,27 @@ import { git } from "./lib/clients/git.js";
 // remote on a work host, else the fallback). After that only you move it (menu, drag onto a header).
 // Sections are yours too: rename, add, delete (not the last), reorder — requests via shared("contexts.ask").
 
+/** @typedef {any} Cx */
+/** @typedef {import("herdr").SpaceInfo} SpaceInfo */
+/** @typedef {import("herdr").ExecResult} ExecResult */
+/** @typedef {import("./lib/ui/icons.js").IconName} IconName */
+/** @typedef {{ name: string, folder: string, index: number }} Project a space on this computer kept open: its name, folder and place */
+/**
+ * contexts.json: the sections, their order, how a folder is classified, and each space's section.
+ * @typedef {{
+ *   contexts: Record<string, { label: string, color?: string }>,
+ *   order: string[],
+ *   work: string,
+ *   fallback: string,
+ *   workHosts?: string[],
+ *   marks: Record<string, string>,
+ *   spaces?: Record<string, string> | null,
+ *   projects?: Record<string, Project>,
+ * }} ContextsFile
+ */
+/** @typedef {{ context: string, why: string }} Classified */
+
+/** @type {ContextsFile} */
 const DEFAULT = {
   contexts: { work: { label: "Work", color: "ansi4" }, personal: { label: "Personal", color: "ansi5" } },
   order: ["work", "personal"],
@@ -41,6 +62,7 @@ const DEFAULT = {
   marks: {},
 };
 const RECHECK = 60_000;
+/** @type {{ id: string, label: string, icon: IconName }[]} */
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
@@ -48,11 +70,12 @@ const SORTS = [
 ];
 
 const file = () => `${appHome()}/contexts.json`;
-const hostOf = (url) => /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? null;
-const within = (folder, root) => folder === root || folder.startsWith(root.endsWith("/") ? root : `${root}/`);
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const hostOf = (/** @type {string} */ url) => /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? null;
+const within = (/** @type {string} */ folder, /** @type {string} */ root) => folder === root || folder.startsWith(root.endsWith("/") ? root : `${root}/`);
+const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => JSON.stringify(a) === JSON.stringify(b);
 
 // A space works where its terminals are: a terminal's folder in the shown tab first, then any tab.
+/** @param {SpaceInfo} space @returns {string | null} */
 function folderOf(space) {
   const tabs = [...space.tabs].sort((a, b) => Number(b.active) - Number(a.active)).map((tb) => tb.id);
   for (const tab of tabs) {
@@ -62,43 +85,59 @@ function folderOf(space) {
   return space.folder ?? null;
 }
 
+// The headless copy's state: contexts.json in memory, kept in step with the spaces and published as shared keys.
 class Contexts {
+  /** @param {Cx} cx */
   constructor(cx) {
     this.config = DEFAULT;
+    /** @type {string | null} */
     this.text = null;
+    /** @type {Map<string, Classified & { at: number }>} */
     this.cache = new Map(); // `${machine}|${folder}` -> { context, why, at }
+    /** @type {Set<string>} */
     this.pending = new Set();
     this.askSeen = shared("contexts.ask")?.at ?? null;
+    /** @type {string | null} */
     this.activeContext = null;
+    /** @type {string | null} */
     this.activeId = null;
+    /** @type {Map<string, { at: number, wasActive: boolean }>} */
     this.missing = new Map(); // project id -> { at, wasActive }: gone, not brought back yet
+    /** @type {Map<string, number>} */
     this.restoring = new Map(); // project id -> when space.new was asked for it
+    /** @type {Map<string, { at: number, quick: number }>} */
     this.restored = new Map(); // space id -> { at, quick }: when it came back, how often it died at once
+    /** @type {Map<string, string>} */
     this.replaced = new Map(); // closed space's id -> the id that took over
+    /** @type {Set<string>} */
     this.removed = new Set(); // removed for good, maybe still closing
+    /** @type {string | null} */
     this.removeLater = null; // removal confirmed while the space was being brought back
     this.unsaved = false; // memory is ahead of the file
     this.moving = false;
+    /** @type {Set<string>} */
     this.learning = new Set(); // space ids whose folder is being looked up
-    cx.spawn(async (cx) => {
+    this.dirty = false;
+    this.saving = false;
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       for (;;) if ((await nextCommand()) === "remove-project") this.removeProject(cx);
     });
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       await this.readConfig();
       this.adopt(cx);
       this.tick(cx);
     });
     // New spaces and requests are taken quickly, so a new space never shows in the wrong section.
-    cx.timer.every(400, (cx) => {
+    cx.timer.every(400, (/** @type {Cx} */ cx) => {
       this.handleAsk(cx);
       this.adopt(cx);
     });
-    cx.timer.every(5000, (cx) => {
+    cx.timer.every(5000, (/** @type {Cx} */ cx) => {
       if (window()?.visible === false) return;
       this.tick(cx);
     });
-    cx.timer.every(30_000, (cx) =>
-      cx.spawn(async (cx) => {
+    cx.timer.every(30_000, (/** @type {Cx} */ cx) =>
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         if (!this.saving && (await this.readConfig())) {
           if (this.unsaved) this.save(cx);
           else this.publish();
@@ -107,9 +146,10 @@ class Contexts {
     );
   }
 
+  /** Reads contexts.json (writes the default when there is none). @returns {Promise<boolean>} whether it changed */
   async readConfig() {
     const before = this.text;
-    const text = await readTextFile(file()).catch(() => null);
+    const text = await readTextFile(file()).catch(() => /** @type {string | null} */ (null));
     if (this.text !== before) return false;
     if (text === null) {
       const initial = JSON.stringify(DEFAULT, null, 2) + "\n";
@@ -119,7 +159,7 @@ class Contexts {
     }
     if (text === this.text) return false;
     try {
-      const parsed = JSON.parse(text);
+      const parsed = /** @type {Partial<ContextsFile>} */ (JSON.parse(text));
       const mine = this.unsaved && { spaces: this.config.spaces, projects: this.config.projects };
       this.config = {
         ...DEFAULT,
@@ -138,6 +178,7 @@ class Contexts {
     return true;
   }
 
+  /** @param {Cx} cx */
   save(cx) {
     this.dirty = this.unsaved = true;
     if (this.saving) return;
@@ -168,6 +209,7 @@ class Contexts {
     return new Set([...(this.config.workHosts ?? []), ...(bb ? [bb] : [])].map((h) => h.toLowerCase()));
   }
 
+  /** @param {string} folder @returns {{ key: string, context: string } | null} */
   markFor(folder) {
     const keys = Object.keys(this.config.marks)
       .filter((k) => within(folder, k))
@@ -175,24 +217,27 @@ class Contexts {
     return keys.length ? { key: keys[0], context: this.config.marks[keys[0]] } : null;
   }
 
+  /** @param {string} folder @param {string | null} machine @returns {Promise<Classified>} */
   async classify(folder, machine) {
     const mark = this.markFor(folder);
     if (mark) return { context: mark.context, why: "marked" };
-    const r = await git(["remote", "get-url", "origin"], { cwd: folder, on: machine }).catch(() => null);
+    const r = await git(["remote", "get-url", "origin"], { cwd: folder, on: machine }).catch(() => /** @type {ExecResult | null} */ (null));
     if (!r || r.code !== 0) {
-      const inside = await git(["rev-parse", "--is-inside-work-tree"], { cwd: folder, on: machine }).catch(() => null);
+      const inside = await git(["rev-parse", "--is-inside-work-tree"], { cwd: folder, on: machine }).catch(() => /** @type {ExecResult | null} */ (null));
       return { context: this.config.fallback, why: inside?.code === 0 ? "git, no remote" : "no git" };
     }
     const host = hostOf(r.stdout);
     return { context: host && this.workHosts().has(host) ? this.config.work : this.config.fallback, why: host ?? "remote" };
   }
 
+  /** @param {string} context @returns {string} */
   valid(context) {
     return this.config.order.includes(context) ? context : this.config.order[0];
   }
 
   // A space keeps the section it first got. The first run keeps today's sections; after that a new
   // space goes where it was asked for ("+" on a section), else where you were when it appeared.
+  /** @param {Cx} cx */
   adopt(cx) {
     if (this.text === null) return;
     if (machines().find((m) => m.name === null)?.layout !== "ready") {
@@ -237,6 +282,7 @@ class Contexts {
 
   // A space on this computer is a project: closing or moving away its last tab brings it back with one
   // terminal in its folder, under the same name, section, icon and place. "Remove project" ends it.
+  /** @param {SpaceInfo[]} live @returns {boolean} whether the records changed */
   keepProjects(live) {
     const now = Date.now(),
       projects = this.config.projects;
@@ -284,6 +330,7 @@ class Contexts {
     return changed;
   }
 
+  /** @param {string} id */
   forget(id) {
     delete this.config.projects[id];
     delete this.config.spaces[id];
@@ -294,6 +341,7 @@ class Contexts {
 
   // The closed project a new space stands for. From the saved records, so a reload of this mod in the
   // middle of bringing one back doesn't make two.
+  /** @param {SpaceInfo} space @param {SpaceInfo[]} live @returns {string | null} */
   recordOf(space, live) {
     if (space.machine || !space.named) return null;
     return (
@@ -302,6 +350,7 @@ class Contexts {
   }
 
   // What was kept under the closed space's id goes to the one that replaced it.
+  /** @param {string} from @param {string} id @param {Cx} cx */
   takeOver(from, id, cx) {
     const project = this.config.projects[from],
       section = this.config.spaces[from];
@@ -317,13 +366,15 @@ class Contexts {
   }
 
   // Icon, color and fold are kept by space id: hand them to another id, or drop them (to: null).
+  /** @param {string} from @param {string | null} to */
   moveLook(from, to) {
-    for (const key of ["space.icons", "space.colors", "worktrees.folded"]) {
-      const { [from]: value, ...rest } = shared(key) ?? {};
+    for (const key of /** @type {const} */ (["space.icons", "space.colors", "worktrees.folded"])) {
+      const { [from]: value, ...rest } = /** @type {Record<string, unknown>} */ (shared(key) ?? {});
       if (value !== undefined) setShared(key, to ? { ...rest, [to]: value } : rest);
     }
   }
 
+  /** @param {Cx} cx */
   removeProject(cx) {
     let id = shared("contexts.removing");
     setShared("contexts.removing", null);
@@ -333,6 +384,7 @@ class Contexts {
     else this.endProject(id, cx);
   }
 
+  /** @param {string} id @param {Cx} cx */
   endProject(id, cx) {
     this.removeLater = null;
     this.removed.add(id);
@@ -344,14 +396,15 @@ class Contexts {
 
   // A project's folder: the repository its first terminal is in (its main checkout), else that folder.
   // Taken once; a space that started at home waits until it's somewhere.
+  /** @param {SpaceInfo} space @param {Cx} cx */
   learnFolder(space, cx) {
     const known = this.config.projects?.[space.id];
     if (!this.config.spaces?.[space.id] || space.machine || (known && known.folder !== home())) return;
     const cwd = folderOf(space);
     if (!cwd || cwd === known?.folder || this.learning.has(space.id)) return;
     this.learning.add(space.id);
-    cx.spawn(async (cx) => {
-      const r = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd }).catch(() => null);
+    cx.spawn(async (/** @type {Cx} */ cx) => {
+      const r = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd }).catch(() => /** @type {ExecResult | null} */ (null));
       const common = r?.code === 0 ? r.stdout.trim() : "";
       const folder = common.endsWith("/.git") ? common.slice(0, -5) : cwd;
       this.learning.delete(space.id);
@@ -365,12 +418,13 @@ class Contexts {
     });
   }
 
+  /** @param {{ tab: string, space: string }} ask @param {Cx} cx */
   moveTab({ tab, space }, cx) {
     const terms = panes()
       .filter((p) => p.tab === tab && p.terminal)
       .map((p) => p.terminal);
     if (!terms.length || !spaces().some((s) => s.id === space)) return;
-    const pause = (s) => exec("sleep", [String(s)]).catch(() => {});
+    const pause = (/** @type {number} */ s) => exec("sleep", [String(s)]).catch(() => {});
     this.moving = true;
     cx.spawn(async () => {
       for (const terminal of terms) run("terminal.park", { terminal });
@@ -386,6 +440,7 @@ class Contexts {
   }
 
   // Spaces with no section yet (before anything was open): decided once by their folder.
+  /** @param {Cx} cx */
   tick(cx) {
     const map = this.config.spaces ?? {};
     for (const space of spaces()) {
@@ -395,7 +450,7 @@ class Contexts {
       const key = `${space.machine ?? ""}|${folder}`;
       if (this.pending.has(key)) continue;
       this.pending.add(key);
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           const hit = await this.classify(folder, space.machine ?? null);
           if (this.config.spaces && !this.config.spaces[space.id]) {
@@ -408,6 +463,7 @@ class Contexts {
     }
   }
 
+  /** Publishes each space's section and the sections themselves as shared keys, when they changed. */
   publish() {
     const map = this.config.spaces ?? {};
     const of = Object.fromEntries(
@@ -425,11 +481,12 @@ class Contexts {
   // Requests from the sidebar and menus: shared("contexts.ask") = { op, …, at }.
   //   move { space, context } · rename { context, label } · add { label } · delete { context } · shift { context, by }
   //   move-tab { tab, space }: the tab's terminals leave their panes and come back as a tab of that space
+  /** @param {Cx} cx */
   handleAsk(cx) {
     const ask = shared("contexts.ask");
     if (!ask || ask.at === this.askSeen || this.text === null) return;
     this.askSeen = ask.at;
-    if (ask.op === "move-tab") return this.moveTab(ask, cx);
+    if (ask.op === "move-tab") return this.moveTab({ tab: ask.tab, space: ask.space }, cx);
     const c = this.config;
     c.spaces ??= {};
     if (ask.op === "move" && c.order.includes(ask.context)) c.spaces[ask.space] = ask.context;
@@ -460,17 +517,23 @@ class Contexts {
   }
 }
 
+/** The contexts mod: headless (props.headless) it keeps every space's section; with props.sortMenu it is the agents list's grouping menu. */
 export default withKit(
   "contexts",
   class ContextsMod extends View {
+    /** @param {unknown} _props @param {Cx} cx */
     init(_props, cx) {
+      /** @type {ReturnType<typeof menuState> | undefined} */
+      this.menu = undefined;
+      /** @type {Contexts | undefined} */
+      this.contexts = undefined;
       this.sortMenu = props()?.sortMenu === true;
       this.focus = cx.focus_handle();
       if (this.sortMenu && !checking()) this.focus.focus();
       if (props()?.headless && !checking()) this.contexts = new Contexts(cx);
     }
 
-    render(cx) {
+    render() {
       if (!this.sortMenu) return div();
       // The agents list's grouping menu, with "Grouped by context" next to the shipped two.
       const current = shared("agents.sort") ?? "priority";

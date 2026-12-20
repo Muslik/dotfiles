@@ -37,8 +37,8 @@ const steps = [
   ["no hand copies", duplicates],
   ["eslint", () => npx("eslint", [".", "--quiet"])],
   ["prettier", () => run(process.execPath, ["tools/format.mjs", "--check"])],
-  ["typecheck", () => run(process.execPath, ["tools/typecheck.mjs"])],
-  ["typecheck lib (strict)", () => run(process.execPath, [`${root}node_modules/typescript/bin/tsc`, "-p", "tsconfig.lib.json"])],
+  ["typecheck lib", () => run(process.execPath, [`${root}node_modules/typescript/bin/tsc`, "-p", "tsconfig.lib.json"])],
+  ["typecheck mods", () => run(process.execPath, [`${root}node_modules/typescript/bin/tsc`, "-p", "tsconfig.mods.json"])],
   ["vitest", () => npx("vitest", ["run"])],
   ["python tests", () => run("npm", ["run", "-s", "test:py"])],
 ];

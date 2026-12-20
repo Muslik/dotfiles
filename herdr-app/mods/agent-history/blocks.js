@@ -2,6 +2,13 @@
 // quotes, rules and images. Each keeps where it is in the source, so notes stay offsets into the whole document.
 // { start, end, kind, text, label, image? } with text = md.slice(start, end).
 
+/**
+ * @typedef {"question" | "directive" | "heading" | "paragraph" | "item" | "code" | "table" | "quote" | "rule" | "image"} Kind
+ * @typedef {{ start: number, end: number, kind: Kind, text: string, label: string, line: number, endLine: number,
+ *   level?: number, heading?: string, image?: { alt: string, src: string } }} Block
+ *   line, endLine: 1-based, the first and last line of the source · level, heading: a heading's · image: a picture's
+ */
+
 const FENCE = /^\s{0,3}(```|~~~)/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
 const ITEM = /^(\s{0,3})([-*+]|\d{1,9}[.)])\s+/;
@@ -12,6 +19,7 @@ const DIRECTIVE = /^\s{0,3}:::([a-z][a-z-]*)\s*$/,
   DIRECTIVE_END = /^\s{0,3}:::\s*$/;
 const IMAGE = /^!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)$/;
 
+/** @type {Record<Kind, string>} */
 const LABEL = {
   question: "question",
   directive: "callout",
@@ -24,21 +32,32 @@ const LABEL = {
   rule: "rule",
   image: "image",
 };
+/** @param {string} line */
 const indent = (line) => line.match(/^\s*/)[0].length;
+/** @param {string} line */
 const blank = (line) => !line.trim();
 
+/**
+ * The document cut into blocks, in order.
+ * @param {string} md
+ * @returns {Block[]}
+ */
 export function blocks(md) {
   const lines = md.split("\n"),
+    /** @type {number[]} */
     at = [];
   for (let i = 0, o = 0; i < lines.length; i++) {
     at.push(o);
     o += lines[i].length + 1;
   }
+  /** @type {Block[]} */
   const out = [];
+  /** @param {Kind} kind @param {number} from @param {number} to the line after the last */
   const push = (kind, from, to) => {
     const start = at[from],
       end = at[to - 1] + lines[to - 1].length,
       text = md.slice(start, end);
+    /** @type {Block} */
     const block = { start, end, kind, text, label: LABEL[kind], line: from + 1, endLine: to };
     if (kind === "heading") {
       const h = text.match(HEADING);
@@ -49,6 +68,7 @@ export function blocks(md) {
     if (img) Object.assign(block, { kind: "image", label: LABEL.image, image: { alt: img[1], src: img[2] } });
     out.push(block);
   };
+  /** @param {string} line */
   const starts = (line) =>
     DIRECTIVE.test(line) || FENCE.test(line) || HEADING.test(line) || ITEM.test(line) || RULE.test(line) || TABLE.test(line) || QUOTE.test(line);
   let i = 0;
@@ -102,7 +122,12 @@ export function blocks(md) {
   return out;
 }
 
-// One line about a block, for the Pinpoint label: `list item: "Хук PermissionRequest…"`.
+/**
+ * One line about a block, for the Pinpoint label: `list item: "Хук PermissionRequest…"`.
+ * @param {Block} b
+ * @param {number} [n] the most letters of its text
+ * @returns {string}
+ */
 export function blockLabel(b, n = 32) {
   const text =
     b.kind === "image"

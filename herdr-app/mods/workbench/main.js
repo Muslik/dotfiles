@@ -16,9 +16,27 @@ import { DYNAMIC, dynamicPalette } from "./lib/actions/registry.js";
 import { PanelsView } from "./panels-view.js";
 import { loadKeys, clearRecording } from "./keys-view.js";
 
+/** @typedef {any} El */
+/** @typedef {any} Cx */
+/** @typedef {Record<string, import("./lib/ui/tokens.js").Color>} Theme */
+/** @typedef {import("./lib/config/workbench-config.js").Method} Method */
+/** @typedef {ReturnType<typeof normalized>} Saved worktrees.json as edited here */
+/** @typedef {import("./lib/agents/providers.js").Prefs} Prefs */
+/** @typedef {import("./lib/agents/providers.js").Effort} Effort */
+/**
+ * workbench.json as edited here.
+ * @typedef {import("./lib/agents/providers.js").Bench & Partial<import("./lib/config/workbench.js").WorkbenchConfig> & { usage?: Record<string, boolean>, [more: string]: unknown }} Bench
+ */
+/** @typedef {import("herdr").Program & { run: string[], installed: boolean }} KnownAgent */
+/** One plan window, as usage.py reports it: used percent, reset time (epoch seconds). @typedef {{ label: string, used: number, resets_at?: number | null }} UsageWindow */
+/** An agent's plan limits, as usage.py reports them; `at`: when read (epoch seconds). @typedef {{ at?: number | null, windows: UsageWindow[] }} UsageReport */
+/** @typedef {{ command: string, [more: string]: unknown }} PaletteEntry */
+
 // The palette's panels and own commands, after the fixed actions tools/sync.py writes there (lib/actions/registry.js).
+/** @param {import("./lib/actions/registry.js").Config} [config] */
 async function writePalette(config) {
   const file = "mods/prefix-keys/mod.json",
+    /** @type {PaletteEntry[]} */
     now = (await readJson(file)).data.palette ?? [];
   const palette = [...now.filter((e) => !DYNAMIC.test(e.command)), ...dynamicPalette(config)];
   if (JSON.stringify(now) !== JSON.stringify(palette)) await updateJson(file, (d) => ({ ...d, palette }));
@@ -37,6 +55,7 @@ const SECTIONS = [
 /** The agents that report usage: [id, name, program (as Herdr's table draws it)]. @type {[string, string, { icon: string }][]} */
 const USAGE_AGENTS = PROVIDERS.filter((p) => p.usage).map((p) => [p.id, p.name, { icon: `icons/${p.id}.svg` }]);
 
+/** @param {number} ms */
 function left(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
   if (m < 60) return `${m}m`;
@@ -45,6 +64,7 @@ function left(ms) {
 }
 
 // A window as shown: what's left, and when it resets (a window past its reset is full again).
+/** @param {UsageWindow} w */
 function windowState(w) {
   const now = Date.now() / 1000;
   const reset = w.resets_at && w.resets_at <= now;
@@ -54,26 +74,34 @@ function windowState(w) {
     resetIn: reset || !w.resets_at ? null : left((w.resets_at - now) * 1000),
   };
 }
+/** @param {Theme} t @param {string} text @param {import("./lib/ui/tokens.js").Color} [color] @returns {El} */
 const note = (t, text, color) =>
   div()
     .text_size(TEXT.meta)
     .text_color(color ?? t.dim)
     .child(text);
+/**
+ * @template V
+ * @param {string} id @param {[V, string][]} list value, label @param {V} current @param {(value: V) => void} onPick
+ * @returns {El}
+ */
 const choose = (id, list, current, onPick) =>
-  segments(
+  // segments() types its values as strings; these are also booleans and null, which it only compares.
+  /** @type {(id: string, items: { value: V, label: string }[], value: V, onPick: (value: V, cx: Cx) => void) => El} */ (/** @type {unknown} */ (segments))(
     id,
     list.map(([value, label]) => ({ value, label })),
     current,
-    (v, cx) => {
+    (v, /** @type {Cx} */ cx) => {
       onPick(v);
       cx.notify();
     },
   );
-const words = (s) => shellWords(s);
-const line = (argv) => shellLine(argv);
+const words = (/** @type {string} */ s) => shellWords(s);
+const line = (/** @type {string[]} */ argv) => shellLine(argv);
 
 // Workbench settings: how worktrees are made, and the agents people start. Herdr's own Settings
 // can't host these (a mod adds only layout switches there), so they live in this window.
+/** @type {string | null} */
 let settingsDialog = null;
 let settingsClosedAt = 0;
 
@@ -88,9 +116,14 @@ function toggleSettings(section) {
   settingsDialog = openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: section ? { section } : {} });
 }
 
+/**
+ * Workbench: the settings window (props.section), the usage bar (props.usage), the gear (props.gear), the space icon
+ * editor (props.view "space-icon") and the headless watcher that re-applies the clones after a Herdr update (props.watch).
+ */
 export default withKit(
   "workbench",
   class Workbench extends View {
+    /** @param {unknown} _props @param {Cx} cx */
     init(_props, cx) {
       if (props()?.view === "space-icon") return this.initIcon();
       if (props()?.usage) return this.initUsage(cx);
@@ -98,18 +131,36 @@ export default withKit(
       if (props()?.gear) return (this.gear = true);
       this.section = props()?.section ?? "worktrees";
       this.handle = cx.focus_handle();
+      /** @type {Saved | null} */
       this.saved = null;
+      /** @type {Bench | null} */
       this.bench = null;
+      /** @type {KnownAgent[] | null} */
       this.agents = null;
+      /** @type {string | null} */
       this.selected = null;
+      /** @type {Record<string, InputState>} the selected method's fields */
       this.inputs = {};
+      /** @type {Record<string, { run: InputState, models: InputState }>} */
       this.agentInputs = {};
+      /** @type {string | null} the agent whose details are open */
       this.open = null;
+      /** @type {{ text: string, error?: boolean } | null} */
       this.status = null;
+      /** @type {PanelsView | undefined} */
+      this.panels = undefined;
+      /** @type {import("./keys-view.js").KeysView | undefined} */
+      this.keys = undefined;
+      /** @type {string | undefined} */
+      this.keysError = undefined;
       if (checking()) return;
       this.handle.focus();
-      cx.spawn(async (cx) => {
-        const [w, b, known] = await Promise.all([readJson("worktrees.json"), readJson("workbench.json"), knownAgents({}).catch(() => [])]);
+      cx.spawn(async (/** @type {Cx} */ cx) => {
+        const [w, b, known] = await Promise.all([
+          readJson("worktrees.json"),
+          readJson("workbench.json"),
+          knownAgents({}).catch(() => /** @type {KnownAgent[]} */ ([])),
+        ]);
         this.saved = normalized(w.data);
         this.bench = { defaultAgent: null, agents: {}, ...b.data };
         this.agents = known;
@@ -127,7 +178,7 @@ export default withKit(
         }
         cx.notify();
       });
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         for (;;) {
           const command = await nextCommand();
           this.keys?.onCommand(command, this.panels.value(), cx);
@@ -135,6 +186,7 @@ export default withKit(
       });
     }
 
+    /** Forgets the settings dialog and ends a key recording. */
     async close() {
       if (settingsDialog && props()?.overlay === settingsDialog) {
         settingsDialog = null;
@@ -143,6 +195,7 @@ export default withKit(
       if (this.keys?.recording) await clearRecording();
     }
 
+    /** @param {string} id a method's */
     select(id) {
       this.selected = id;
       const m = methodsOf(this.saved).find((x) => x.id === id);
@@ -150,7 +203,9 @@ export default withKit(
       for (const [key, , hint] of METHOD_FIELDS) this.inputs[key] = InputState.new({ value: m?.[key] ?? "", placeholder: hint });
     }
 
+    /** @param {Cx} cx */
     render(cx) {
+      /** @type {Theme} */
       const t = colors();
       this.t = t;
       if (this.watching) return div();
@@ -164,7 +219,7 @@ export default withKit(
         .bg(t.background)
         .text_color(t.foreground)
         .text_size(TEXT.body)
-        .on_key_down((e, cx) => {
+        .on_key_down((/** @type {any} */ e, /** @type {Cx} */ cx) => {
           if (this.keys?.onKey(e, this.panels.value(), cx)) return cx.stop_propagation();
           if (e.key === "escape") {
             cx.stop_propagation();
@@ -252,12 +307,14 @@ export default withKit(
         );
     }
 
+    /** @param {Theme} t */
     keysView(t) {
       if (!this.keys) return this.keysError ? failure(this.keysError) : loading("Loading…");
-      const heading = (a, b) => this.heading(a, b);
+      const heading = (/** @type {string} */ a, /** @type {string} */ b) => this.heading(a, b);
       return this.section === "panels" ? this.panels.render(t, this.keys, heading) : this.keys.render(t, this.panels.value(), heading);
     }
 
+    /** @param {string} title @param {string} sub */
     heading(title, sub) {
       const t = this.t;
       return v_flex().gap(4).child(div().text_size(15).font_semibold().child(title)).child(div().text_size(TEXT.body).text_color(t.muted).child(sub));
@@ -265,6 +322,7 @@ export default withKit(
 
     // ---- worktrees
 
+    /** @param {Theme} t */
     worktreesView(t) {
       const m0 = mono();
       const methods = methodsOf(this.saved),
@@ -374,6 +432,7 @@ export default withKit(
 
     readMethod() {
       if (!this.selected || this.selected === "git") return;
+      /** @type {Method} */
       const m = { id: this.selected, name: this.inputs.name.value().trim() || this.selected };
       for (const [key] of METHOD_FIELDS) {
         const v = this.inputs[key].value().trim();
@@ -382,6 +441,7 @@ export default withKit(
       this.saved.methods = this.saved.methods.map((x) => (x.id === m.id ? m : x));
     }
 
+    /** @param {Cx} cx */
     addMethod(cx) {
       this.readMethod();
       const id = `method-${Date.now().toString(36)}`;
@@ -390,6 +450,7 @@ export default withKit(
       cx.notify();
     }
 
+    /** @param {Cx} cx */
     deleteMethod(cx) {
       this.saved.methods = this.saved.methods.filter((m) => m.id !== this.selected);
       if (this.saved.default === this.selected) this.saved.default = "git";
@@ -399,11 +460,13 @@ export default withKit(
 
     // ---- agents
 
+    /** @param {Theme} t */
     agentsView(t) {
       const m0 = mono();
       const installed = (this.agents ?? []).filter((a) => a.installed);
-      const pic = (a) => (a.icon ? (a.tint ? svg(a.icon).size(ICON.lg).text_color(t.foreground) : image(a.icon).size(ICON.lg)) : div().size(ICON.lg));
-      const set = (key, patch) => {
+      const pic = (/** @type {KnownAgent} */ a) =>
+        a.icon ? (a.tint ? svg(a.icon).size(ICON.lg).text_color(t.foreground) : image(a.icon).size(ICON.lg)) : div().size(ICON.lg);
+      const set = (/** @type {string} */ key, /** @type {Partial<Prefs>} */ patch) => {
         this.bench.agents[key] = { ...(this.bench.agents[key] ?? {}), ...patch };
       };
       const rows = installed.map((a, n) => {
@@ -481,8 +544,11 @@ export default withKit(
                     .items_center()
                     .child(div().w(110).text_color(t.dim).child("Default effort"))
                     .child(
-                      choose(`wb-eff-${a.key}`, [[null, "Agent's"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])], prefs.effort, (v) =>
-                        set(a.key, { effort: v }),
+                      choose(
+                        `wb-eff-${a.key}`,
+                        [[null, "Agent's"], ...EFFORTS.map((e) => /** @type {[Effort, string]} */ ([e, e[0].toUpperCase() + e.slice(1)]))],
+                        prefs.effort,
+                        (v) => set(a.key, { effort: v }),
                       ),
                     ),
                 )
@@ -507,7 +573,7 @@ export default withKit(
             .child(
               choose(
                 "wb-default",
-                installed.map((a) => [a.key, a.name]),
+                installed.map((a) => /** @type {[string, string]} */ ([a.key, a.name])),
                 this.bench.defaultAgent ?? installed[0]?.key,
                 (v) => {
                   this.bench.defaultAgent = v;
@@ -523,13 +589,14 @@ export default withKit(
     }
 
     // The AI reviewer of the worktree review window: which agent, model and effort it runs with by default.
+    /** @param {Theme} t @param {KnownAgent[]} installed */
     reviewerRow(t, installed) {
       const reviewers = installed.filter((a) => providerOf(a.key)?.ask);
       if (!reviewers.length) return div();
       const r = this.bench.reviewer ?? {};
       const agent = reviewers.some((a) => a.key === r.agent) ? r.agent : reviewers[0].key;
       const models = prefsOf(this.bench, agent).models;
-      const set = (patch) => {
+      const set = (/** @type {Bench["reviewer"]} */ patch) => {
         this.bench.reviewer = { agent, model: r.model ?? null, effort: r.effort ?? null, ...patch };
       };
       return v_flex()
@@ -542,7 +609,7 @@ export default withKit(
             .child(
               choose(
                 "wb-rev",
-                reviewers.map((a) => [a.key, a.name]),
+                reviewers.map((a) => /** @type {[string, string]} */ ([a.key, a.name])),
                 agent,
                 (v) => set({ agent: v, model: null, effort: null }),
               ),
@@ -555,8 +622,11 @@ export default withKit(
               .items_center()
               .child(div().w(110).text_color(t.dim).child("Reviewer model"))
               .child(
-                choose("wb-rev-model", [[null, "Agent's"], ...models.map((m) => [m, m])], r.agent === agent ? (r.model ?? null) : null, (v) =>
-                  set({ model: v }),
+                choose(
+                  "wb-rev-model",
+                  [[null, "Agent's"], ...models.map((m) => /** @type {[string, string]} */ ([m, m]))],
+                  r.agent === agent ? (r.model ?? null) : null,
+                  (v) => set({ model: v }),
                 ),
               ),
           ),
@@ -569,7 +639,7 @@ export default withKit(
             .child(
               choose(
                 "wb-rev-effort",
-                [[null, "Agent's"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])],
+                [[null, "Agent's"], ...EFFORTS.map((e) => /** @type {[Effort, string]} */ ([e, e[0].toUpperCase() + e.slice(1)]))],
                 r.agent === agent ? (r.effort ?? null) : null,
                 (v) => set({ effort: v }),
               ),
@@ -580,6 +650,7 @@ export default withKit(
 
     // ---- spaces: each one's icon and colors
 
+    /** @param {Theme} t */
     spacesView(t) {
       const rows = spaces().map((sp, n) =>
         h_flex()
@@ -600,6 +671,7 @@ export default withKit(
 
     // ---- the icon editor (a popover from the space's button; Herdr's own callers open it with props { view: "space-icon", space })
 
+    /** @param {string} spaceId */
     openIconEditor(spaceId) {
       togglePopover(`space-icon-${spaceId}`, ({ close, state }) => iconEditorView(colors(), state, close), {
         width: 380,
@@ -613,12 +685,14 @@ export default withKit(
       this.iconState = iconEditorState(props().space);
     }
 
+    /** @param {Theme} t */
     iconView(t) {
       return iconEditorView(t, this.iconState, () => closeOverlay(props()?.overlay));
     }
 
     // ---- after a Herdr update: rebuild the clones of its mods (sync.py), or say what didn't apply
 
+    /** @param {Cx} cx */
     initWatch(cx) {
       this.watching = true;
       if (checking()) return;
@@ -630,7 +704,7 @@ export default withKit(
       );
       const sync = `${appHome()}/tools/sync.py`;
       cx.spawn(async () => {
-        const check = await exec("python3", [sync, "--check"]).catch(() => null);
+        const check = await exec("python3", [sync, "--check"]).catch(() => /** @type {import("herdr").ExecResult | null} */ (null));
         if (check?.code !== 3) return;
         const r = await exec("python3", [sync]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
         if (r.code === 0) notify({ title: "Herdr updated its mods", body: "Workbench re-applied its changes to them.", level: "success" });
@@ -646,22 +720,28 @@ export default withKit(
 
     // ---- usage: the bar under the work area (props { usage: true }) and its detail popover
 
+    /** @param {Cx} cx */
     initUsage(cx) {
       this.usageMode = "bar";
       // The bar's last reading, so the popover shows it at once and only refreshes it (usage.py asks the CLIs: a second).
       const kept = shared("workbench.usage");
+      /** @type {Record<string, UsageReport | null> | null} by agent */
       this.usage = kept?.usage ?? null;
+      /** @type {Record<string, boolean>} false hides an agent */
       this.usagePrefs = kept?.prefs ?? {};
+      /** @type {string | null | undefined} */
+      this.usageError = undefined;
       this.usageRead = Boolean(kept);
       if (checking()) return;
       this.loadUsage(cx);
-      cx.timer.every(120_000, (cx) => {
+      cx.timer.every(120_000, (/** @type {Cx} */ cx) => {
         if (window()?.visible !== false) this.loadUsage(cx);
       });
     }
 
+    /** @param {Cx} cx */
     loadUsage(cx) {
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         const [r, b] = await Promise.all([
           exec("python3", [`${appHome()}/mods/workbench/usage.py`]).catch((e) => ({ code: 1, stdout: "", stderr: String(e instanceof Error ? e.message : e) })),
           readJson("workbench.json"),
@@ -686,10 +766,12 @@ export default withKit(
     }
 
     // How much is left of a usage window: red at 15 % or less, orange at 40 % or less.
+    /** @param {number} leftPct @param {number} [width] */
     bar(leftPct, width = 46) {
       return meter(leftPct / 100, { tone: leftPct <= 15 ? "blocked" : leftPct <= 40 ? "warn" : "idle", width });
     }
 
+    /** @param {Cx} cx */
     openUsage(cx) {
       this.loadUsage(cx);
       togglePopover("usage", ({ close }) => this.usageDetail(this.t, close), {
@@ -699,9 +781,10 @@ export default withKit(
       });
     }
 
+    /** @param {Theme} t */
     usageBar(t) {
       const shown = this.shownUsage();
-      const quiet = (text, tip) => div().text_color(t.dim).tooltip(tip).child(text);
+      const quiet = (/** @type {string} */ text, /** @type {string} */ tip) => div().text_color(t.dim).tooltip(tip).child(text);
       return h_flex()
         .id("usage-bar")
         .size_full()
@@ -746,6 +829,7 @@ export default withKit(
         );
     }
 
+    /** @param {Theme} t */
     gearButton(t) {
       return h_flex()
         .id("workbench-gear")
@@ -758,9 +842,10 @@ export default withKit(
         .child(iconButton("workbench-open", "settings", "Workbench settings", () => toggleSettings(), { size: "sm" }));
     }
 
+    /** @param {Theme} t @param {() => void} close */
     usageDetail(t, close) {
       const shown = this.shownUsage();
-      const ago = (at) => (at ? left(Date.now() - at * 1000) : "?");
+      const ago = (/** @type {number | null | undefined} */ at) => (at ? left(Date.now() - at * 1000) : "?");
       return v_flex()
         .id("usage-detail")
         .size_full()
@@ -826,9 +911,10 @@ export default withKit(
         );
     }
 
+    /** @param {Theme} t */
     usageSettings(t) {
       const prefs = this.bench.usage ?? {};
-      const set = (key, v) => {
+      const set = (/** @type {string} */ key, /** @type {boolean} */ v) => {
         this.bench.usage = { ...(this.bench.usage ?? {}), [key]: v };
       };
       return v_flex()
@@ -869,6 +955,7 @@ export default withKit(
 
     // ---- save
 
+    /** Writes worktrees.json, workbench.json, keys.json, the palette and programs.json. @param {Cx} cx */
     save(cx) {
       this.readMethod();
       const saved = this.saved,
@@ -888,11 +975,11 @@ export default withKit(
         if (models) bench.agents[a.key] = { ...(bench.agents[a.key] ?? {}), models };
       }
       const runs = (this.agents ?? [])
-        .map((a) => [a, words(this.agentInputs[a.key]?.run.value() ?? "")])
+        .map((a) => /** @type {[KnownAgent, string[]]} */ ([a, words(this.agentInputs[a.key]?.run.value() ?? "")]))
         .filter(([a, argv]) => argv.length && line(argv) !== line(a.run));
       const panels = this.panels?.value() ?? bench.panels ?? [],
         own = this.keys ? { panels, ...this.keys.saved(panels) } : { panels: bench.panels, prefix: bench.prefix, keys: bench.keys, commands: bench.commands };
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {Cx} */ cx) => {
         try {
           await updateJson("worktrees.json", (d) => ({ ...d, tool: undefined, methods: saved.methods, default: saved.default }));
           publish(
@@ -926,6 +1013,7 @@ export default withKit(
   },
 );
 
+/** The icon editor's draft for a space. @param {string} spaceId */
 function iconEditorState(spaceId) {
   const mark = { icon: "code", fg: "background", bg: "ansi4", ...(spaceIcon(spaceId) ?? {}) };
   const st = {
@@ -935,22 +1023,23 @@ function iconEditorState(spaceId) {
     emoji: InputState.new({ value: mark.emoji ?? "", placeholder: "Paste an emoji" }),
     hex: { fg: InputState.new({ placeholder: "#hex" }), bg: InputState.new({ placeholder: "#hex" }) },
   };
-  for (const [which, state] of Object.entries(st.hex))
-    state.on("change", (_e, cx) => {
+  for (const [which, state] of /** @type {["fg" | "bg", InputState][]} */ (Object.entries(st.hex)))
+    state.on("change", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
       const v = state.value().trim();
       if (/^#[0-9a-fA-F]{6}$/.test(v)) {
         mark[which] = v;
         cx.notify();
       }
     });
-  st.emoji.on("change", (_e, cx) => cx.notify());
+  st.emoji.on("change", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.notify());
   return st;
 }
 
+/** @param {Theme} t @param {ReturnType<typeof iconEditorState>} st @param {() => void} close @returns {El} */
 function iconEditorView(t, st, close) {
   const sp = spaces().find((x) => x.id === st.space);
   const mark = { ...st.mark, ...(st.tab === "emoji" ? { emoji: st.emoji.value().trim(), icon: null } : { emoji: null }) };
-  const swatches = (which) =>
+  const swatches = (/** @type {"fg" | "bg"} */ which) =>
     h_flex()
       .gap(6)
       .items_center()

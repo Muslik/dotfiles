@@ -35,27 +35,53 @@ import { HistoryPanel } from "./history.js";
 // or done. A review Herdr can read opens by itself: the Agents panel shows on its Inbox with the review open. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
 // draws them. shared "agents.segment" says which part of the panel shows: "sessions" | "inbox".
 
+/**
+ * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
+ * @typedef {import("./lib/clients/plannotator.js").Review} Review
+ * @typedef {{ id: string, kind: "review" | "blocked" | "done", terminal: string | null, space: string | null, tab: string | null,
+ *   title: string, sub: string, tag: string | null, since: number | null, url?: string, mode?: string, pid?: number, port?: number,
+ *   target?: string | null, project?: string | null, native?: boolean, worktree?: boolean }} Item
+ *   what waits: a review (its tag: plan | diff | md | html; native: Herdr reads it) or an agent blocked or done
+ * @typedef {{ id?: string, children?: LayoutNode[], floating?: LayoutNode[] }} LayoutNode
+ * @typedef {{ spawn: (job: (cx: any) => Promise<void>) => void, notify: () => void }} Later what stands in for a cx in a popover: runs as the panel's own task
+ * @typedef {any} El a gpui element
+ */
+
+/** The shared keys: what waits (written by the keeper only), and which part of the panel shows. */
 export const ITEMS = "inbox.items",
   SEGMENT = "agents.segment";
 const NOTIFIED = "inbox.notified";
 const BEAT = () => `${appHome()}/data/plans/watch.beat`;
 
+/** The items, as the keeper writes them. @returns {Item[]} */
+const items = () => /** @type {Item[]} */ (shared(ITEMS) ?? []);
+const kept = /** @type {{ inboxCommands?: Map<string, number>, inboxWatch?: InboxWatch | null }} */ (globalThis);
+
+/** @param {unknown} p */
 const base = (p) =>
   String(p ?? "")
     .split("/")
     .filter(Boolean)
     .at(-1) ?? "";
+/** @type {(n: LayoutNode | null | undefined, id: string) => LayoutNode | null} */
 const find = (n, id) =>
-  !n || typeof n !== "object" ? null : n.id === id ? n : [...(n.children ?? []), ...(n.floating ?? [])].reduce((hit, c) => hit ?? find(c, id), null);
-const inLayout = (id) => Boolean(find(layout(), id));
+  !n || typeof n !== "object"
+    ? null
+    : n.id === id
+      ? n
+      : [...(n.children ?? []), ...(n.floating ?? [])].reduce((/** @type {LayoutNode | null} */ hit, c) => hit ?? find(c, id), null);
+/** @param {string} id */
+const inLayout = (id) => Boolean(find(/** @type {LayoutNode} */ (layout()), id));
 
 // A terminal without a pane (one an agent started with hc run) is where its parent is.
+/** @param {string} terminal @param {number} [depth] @returns {string | null} */
 function tabOf(terminal, depth = 0) {
   const tab = agents().find((a) => a.address === terminal)?.tab ?? panes().find((p) => p.terminal === terminal)?.tab;
   const parent = !tab && depth < 5 && terminals().find((x) => x.address === terminal)?.parent;
   return tab ?? (parent ? tabOf(parent, depth + 1) : null);
 }
 
+/** The agent in a terminal, and the space and tab it is in. @param {string} terminal */
 function where(terminal) {
   const agent = agents().find((a) => a.address === terminal),
     tabId = tabOf(terminal);
@@ -63,16 +89,26 @@ function where(terminal) {
   return { agent, space, tab: space?.tabs.find((t) => t.id === tabId) };
 }
 
+/** @param {Review} r */
 const tagOf = (r) => (r.mode === "plan" ? "plan" : r.mode === "review" ? "diff" : r.kind === "native" ? "md" : "html");
+/** A review's file (the first of several). @param {Review} r @returns {string | null | undefined} */
 const targetOf = (r) => (Array.isArray(r.target) ? r.target[0] : r.target);
+/** @param {Review} r */
 const titleOf = (r) => (r.label === "annotate-last" ? "Last message" : base(targetOf(r)) || r.label || r.project || "Review");
+/** @param {{ name: string } | undefined} space @param {{ name: string } | undefined} tab @param {string | null | undefined} terminal */
 const subOf = (space, tab, terminal) => [space?.name, tab?.name, terminal].filter(Boolean).join(" · ");
 
+/**
+ * What waits, oldest first: the reviews, then the agents blocked or done that no review waits on; done ones last.
+ * @param {Review[]} reviews
+ * @returns {Item[]}
+ */
 export function inboxItems(reviews) {
   const reviewed = new Set(reviews.map((r) => r.terminal));
   const items = reviews.map((r) => {
     const { space, tab } = where(r.terminal);
-    return {
+    /** @type {Item} */
+    const item = {
       id: r.id,
       kind: "review",
       terminal: r.terminal ?? null,
@@ -91,13 +127,14 @@ export function inboxItems(reviews) {
       native: r.kind === "native",
       worktree: r.kind === "worktree",
     };
+    return item;
   });
   for (const a of agents()) {
     if ((a.status !== "blocked" && a.status !== "done") || reviewed.has(a.address)) continue;
     const { space, tab } = where(a.address);
     items.push({
       id: `${a.status}:${a.address}`,
-      kind: a.status,
+      kind: a.status === "blocked" ? "blocked" : "done",
       terminal: a.address,
       space: a.space,
       tab: a.tab,
@@ -107,7 +144,7 @@ export function inboxItems(reviews) {
       since: a.since,
     });
   }
-  const rank = (i) => (i.kind === "done" ? 1 : 0);
+  const rank = (/** @type {Item} */ i) => (i.kind === "done" ? 1 : 0);
   return items.sort((x, y) => rank(x) - rank(y) || (x.since ?? Infinity) - (y.since ?? Infinity));
 }
 
@@ -115,21 +152,23 @@ export function inboxItems(reviews) {
 // its agent's tab). Commands reach whichever copy is shown, the headless keeper always, so both listen; one acts.
 // "inbox.latest": the newest review Herdr reads · "inbox.open:<id>": that one · "inbox.window": the newest in a window ·
 // "history": the past sessions in a window.
+/** Opens the newest review Herdr reads. */
 export const showInbox = () => openReview();
+/** Runs the mod's commands (inbox.latest, inbox.open:<id>, inbox.window, history) for as long as the copy lives. @param {any} cx */
 export function listen(cx) {
-  cx.spawn(async (cx) => {
+  cx.spawn(async (/** @type {any} */ cx) => {
     for (;;) {
       const command = await nextCommand(),
-        done = (globalThis.inboxCommands ??= new Map());
+        done = (kept.inboxCommands ??= new Map());
       if (Date.now() - (done.get(command) ?? 0) < 400) continue;
       done.set(command, Date.now());
-      const items = shared(ITEMS) ?? [],
-        newest = items
+      const all = items(),
+        newest = all
           .filter((i) => i.kind === "review" && i.native)
           .sort((a, b) => (a.since ?? 0) - (b.since ?? 0))
           .at(-1);
       if (command === "inbox" || command === "inbox.latest") openReview(newest);
-      if (command.startsWith("inbox.open:")) openReview(items.find((i) => i.id === command.slice("inbox.open:".length)));
+      if (command.startsWith("inbox.open:")) openReview(all.find((i) => i.id === command.slice("inbox.open:".length)));
       if (command === "inbox.window" && newest)
         openOverlay({
           kind: "window",
@@ -148,10 +187,12 @@ export function listen(cx) {
 // Past sessions (and the full Inbox) in a popover beside the sidebar's History row, its bottom at the row's; a second
 // click on History closes it. The row is another mod's: it leaves its bounds in shared "agent-history.historyAt".
 const HISTORY_HEIGHT = 560;
+/** Opens (or closes) the History popover beside the sidebar's History row. */
 export function openHistory() {
   if (!popoverOpen("history")) setShared(SEGMENT, "sessions");
   // The sidebar's History row saves its bounds as the press reported them (window pixels), as the kit takes them.
   const bounds = shared("agent-history.historyAt") ?? undefined;
+  /** @type {{ panel?: HistoryPanel, inbox?: InboxPanel, later?: Later }} */
   const held = {};
   togglePopover(
     "history",
@@ -166,9 +207,10 @@ export function openHistory() {
       height: HISTORY_HEIGHT,
       placement: "right-end",
       bounds,
-      setup: (cx) => {
+      setup: (/** @type {any} */ cx) => {
         const panel = new HistoryPanel(cx);
         // Popover content gets no cx: what needs one (the Decided list's loading) runs as the panel's own task.
+        /** @type {Later} */
         const later = { spawn: (job) => panel.act((cx) => cx.spawn(job)), notify: () => panel.act((cx) => cx.notify()) };
         return Object.assign(held, { panel, inbox: new InboxPanel(), later });
       },
@@ -179,23 +221,35 @@ export function openHistory() {
     },
   );
 }
+/** The layout has the headless Inbox keeper. */
 export const inboxWatched = () => inLayout("inbox-watch");
 
+/** @param {string | null} tabId */
 const onScreen = (tabId) => window()?.visible !== false && spaces().some((s) => s.active && s.tabs.some((t) => t.id === tabId && t.active));
 
+/** The headless Inbox keeper: reads the pending reviews and writes shared "inbox.items", the badge and the toasts. */
 export class InboxWatch {
+  /** @param {any} cx */
   constructor(cx) {
+    /** @type {Review[] | null} */
     this.reviews = null;
-    /** When each item was first and last seen, to show it without twitching. @type {Map<string, { first: number, last: number, item: any }>} */
+    /** When each item was first and last seen, to show it without twitching. @type {Map<string, { first: number, last: number, item: Item }>} */
     this.seen = new Map();
     /** How many reads in a row each review's drafts were without their review. @type {Map<string, number>} */
     this.missing = new Map();
+    /** @type {import("herdr").FolderWatch | null} */
+    this.watch = null;
+    this.busy = false;
+    this.again = false;
+    /** @type {number | null} */
+    this.badge = null;
     if (checking()) return;
+    /** The reviews toasted already. @type {Set<string>} */
     this.notified = new Set(JSON.parse(localStorage.getItem(NOTIFIED) ?? "[]"));
-    globalThis.inboxWatch?.watch?.cancel?.();
-    globalThis.inboxWatch = this;
-    cx.spawn(async (cx) => {
-      await fs.mkdir(pendingDir(), { recursive: true }).catch(() => null);
+    kept.inboxWatch?.watch?.cancel?.();
+    kept.inboxWatch = this;
+    cx.spawn(async (/** @type {any} */ cx) => {
+      await fs.mkdir(pendingDir(), { recursive: true }).catch(() => /** @type {null} */ (null));
       while (this.mine()) {
         try {
           const w = (this.watch = watchFolder(pendingDir()));
@@ -206,11 +260,11 @@ export class InboxWatch {
         }
       }
     });
-    cx.spawn(async (cx) => {
-      await fs.mkdir(pendingDir(), { recursive: true }).catch(() => null);
-      for (; this.mine(); await cx.sleep(3000)) await exec("touch", [BEAT()]).catch(() => null);
+    cx.spawn(async (/** @type {any} */ cx) => {
+      await fs.mkdir(pendingDir(), { recursive: true }).catch(() => /** @type {null} */ (null));
+      for (; this.mine(); await cx.sleep(3000)) await exec("touch", [BEAT()]).catch(() => /** @type {null} */ (null));
     });
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       for (let beat = 1; this.mine(); beat++) {
         await cx.sleep(1000);
         if (beat % (window()?.visible === false ? 10 : 5) === 0) await this.sync();
@@ -222,13 +276,13 @@ export class InboxWatch {
 
   // One writer: a copy left from an older build or a closed block stops once a newer one starts.
   mine() {
-    return globalThis.inboxWatch === this;
+    return kept.inboxWatch === this;
   }
 
   close() {
     this.watch?.cancel();
     if (!this.mine()) return;
-    globalThis.inboxWatch = null;
+    kept.inboxWatch = null;
     setBadge(null);
   }
 
@@ -251,9 +305,11 @@ export class InboxWatch {
   }
 
   // Without twitching: an agent that waits shows after 1.5 s of waiting and goes 3 s after it stopped; reviews at once.
+  /** @param {Item[]} fresh @returns {Item[]} */
   steady(fresh) {
     const now = Date.now(),
       seen = this.seen,
+      /** @type {Item[]} */
       out = [];
     for (const i of fresh) {
       const s = seen.get(i.id);
@@ -266,7 +322,7 @@ export class InboxWatch {
       }
       if (s.item.kind === "review" || now - s.first >= 1500) out.push(s.item);
     }
-    const order = (i) => (i.kind === "done" ? 1 : 0);
+    const order = (/** @type {Item} */ i) => (i.kind === "done" ? 1 : 0);
     return out.sort((x, y) => order(x) - order(y) || (x.since ?? Infinity) - (y.since ?? Infinity));
   }
 
@@ -283,16 +339,17 @@ export class InboxWatch {
     // Drafts of a review gone for about 20 s are dropped (one bad read of a pending file drops nothing).
     const live = new Set(this.reviews.map((r) => r.id));
     for (const key of [DRAFTS, "inbox.attachments", "inbox.answers", "inbox.edits", "inbox.panes", "reader.ai", "reader.thread"]) {
-      const kept = shared(key) ?? {},
-        gone = Object.keys(kept).filter((id) => !live.has(id));
+      const held = /** @type {Record<string, unknown>} */ (shared(key) ?? {}),
+        gone = Object.keys(held).filter((id) => !live.has(id));
       for (const id of gone) this.missing.set(id, (this.missing.get(id) ?? 0) + 1);
       const drop = gone.filter((id) => this.missing.get(id) >= 3 * 6);
-      if (drop.length) setShared(key, Object.fromEntries(Object.entries(kept).filter(([id]) => !drop.includes(id))));
+      if (drop.length) setShared(key, Object.fromEntries(Object.entries(held).filter(([id]) => !drop.includes(id))));
     }
     for (const id of live) this.missing.delete(id);
     this.announce(items.filter((i) => i.kind === "review"));
   }
 
+  /** Toasts each new review once, and opens the ones Herdr reads. @param {Item[]} reviews */
   announce(reviews) {
     const ids = new Set(reviews.map((r) => r.id));
     let changed = false;
@@ -321,29 +378,37 @@ export class InboxWatch {
 
 // ---- the panel
 
+/** @param {number | null} at */
 const age = (at) => {
   if (!at) return "";
   const m = Math.floor((Date.now() - at) / 60000);
   return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
 };
 
+/** @param {string | null} terminal */
 const programOf = (terminal) =>
   agents().find((a) => a.address === terminal)?.program ??
   panes().find((p) => p.terminal === terminal)?.program ??
   terminals().find((x) => x.address === terminal)?.program ??
   null;
 
+/** @param {Item} it */
 function browse(it) {
   if (it.url)
-    exec("open", [it.url]).catch((e) => notify({ title: "Couldn't open the review", body: String(e instanceof Error ? e.message : e), level: "error" }));
+    exec("open", [it.url]).catch((/** @type {unknown} */ e) =>
+      notify({ title: "Couldn't open the review", body: String(e instanceof Error ? e.message : e), level: "error" }),
+    );
 }
 
+/** The Inbox part of the Agents panel: what waits, then Decided. */
 export class InboxPanel {
   constructor() {
+    /** @type {string | null} */
     this.selected = null;
     this.decided = new Decided();
   }
 
+  /** @param {Item} it */
   open(it) {
     this.selected = it.id;
     openReview(it);
@@ -351,6 +416,7 @@ export class InboxPanel {
 
   close() {}
 
+  /** @param {Theme} t @param {Item} it @returns {El} */
   mark(t, it) {
     if (it.kind === "review") {
       const text = it.tag === "diff" || it.tag === "html" ? `${it.tag} ↗` : it.tag;
@@ -369,6 +435,7 @@ export class InboxPanel {
     return it.kind === "blocked" ? pill("Needs you", "blocked") : pill("Done", "done");
   }
 
+  /** @param {Theme} t @param {Item} it @returns {El} */
   row(t, it) {
     return row2(`ib-${it.id}`, {
       lead: programIcon(programOf(it.terminal)),
@@ -389,6 +456,7 @@ export class InboxPanel {
       .mx(6);
   }
 
+  /** @param {Theme} t @param {any} cx @param {Item[]} items @returns {El} */
   render(t, cx, items) {
     if (this.decided.open) return this.decided.view(t);
     this.decided.refresh(
@@ -424,9 +492,16 @@ export class InboxPanel {
 }
 
 // The Agents panel: its head with the two parts, then the part shown.
+/**
+ * @param {Theme} t
+ * @param {any} cx the view's, or a Later in a popover
+ * @param {HistoryPanel} history
+ * @param {InboxPanel} inbox
+ * @returns {El}
+ */
 export function agentsPanel(t, cx, history, inbox) {
-  const items = shared(ITEMS) ?? [],
-    n = waiting(items).length,
+  const all = items(),
+    n = waiting(all).length,
     part = shared(SEGMENT) === "inbox" ? "inbox" : "sessions";
   return v_flex()
     .id("agents-panel")
@@ -469,6 +544,6 @@ export function agentsPanel(t, cx, history, inbox) {
       v_flex()
         .flex_1()
         .min_h(0)
-        .child(part === "inbox" ? inbox.render(t, cx, items) : history.render(t, cx)),
+        .child(part === "inbox" ? inbox.render(t, cx, all) : history.render(t)),
     );
 }

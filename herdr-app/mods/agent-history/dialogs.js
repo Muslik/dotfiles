@@ -11,13 +11,20 @@ import { NAMES, folderOf, handoffPrompt, rename, start } from "./sessions.js";
 // What the panel opens over itself: Rename and Hand off. They act through the panel (owner.act), since their
 // own tasks end when they close.
 
+/**
+ * @typedef {import("./history.js").HistoryPanel} Owner
+ * @typedef {import("./sessions.js").Session} Session
+ */
+
+/** Asks for a new name of the session. @param {Owner} owner @param {Session} session */
 export async function renameSession(owner, session) {
   const title = await prompt({ title: "Rename session", text: "Shown here only. Empty brings its own name back.", value: session.title, ok: "Rename" });
-  if (title !== null) owner.act((cx) => owner.change(() => rename(session, title.trim()), cx));
+  if (title !== null) owner.act((/** @type {any} */ cx) => owner.change(() => rename(session, title.trim()), cx));
 }
 
+/** The Hand off dialog: a new session of another agent goes on from this one. @param {Owner} owner @param {Session} session */
 export function handoff(owner, session) {
-  openDialog("ad-handoff", ({ close, state }) => state.render(close), {
+  openDialog("ad-handoff", ({ close, state }) => /** @type {Handoff} */ (state).render(close), {
     width: 560,
     height: 620,
     setup: (cx) => new Handoff(cx, owner, session),
@@ -25,23 +32,31 @@ export function handoff(owner, session) {
 }
 
 class Handoff {
+  /** @param {any} cx @param {Owner} owner @param {Session} session */
   constructor(cx, owner, session) {
     this.owner = owner;
     this.session = session;
+    /** "summary" | "full" @type {string} */
     this.how = "summary";
+    /** @type {string | null} */
+    this.folder = null;
+    this.busy = false;
+    /** @type {string | null} */
+    this.error = null;
     this.picker = new AgentPicker(cx, { agentsOnly: true, allowCommand: false, placeholder: "What to do next (optional)" });
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       this.folder = await folderOf(session, owner.folder());
       cx.notify();
     });
   }
 
+  /** @param {any} cx @param {() => void} close */
   go(cx, close) {
     if (this.busy || !this.picker.agent()) return;
     this.busy = true;
     this.error = null;
     cx.notify();
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         const argv = this.picker.argv(await handoffPrompt(this.session, this.how));
         if (!Array.isArray(argv)) throw new Error(argv?.error ?? "Choose an agent");
@@ -55,10 +70,11 @@ class Handoff {
     });
   }
 
+  /** @param {() => void} close */
   render(close) {
     const t = colors(),
       s = this.session,
-      label = (text) => div().text_size(TEXT.meta).text_color(t.dim).child(text),
+      label = (/** @type {string} */ text) => div().text_size(TEXT.meta).text_color(t.dim).child(text),
       folder = this.folder ?? "",
       at = folder.startsWith(home()) ? `~${folder.slice(home().length)}` : folder;
     return v_flex()

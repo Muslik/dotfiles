@@ -51,22 +51,77 @@ import { icon } from "./lib/ui/icons.js";
 // data/reviews/<hash>-<folder>.json, so a review goes on where it was left. In the Changes pane `git` is the pane's
 // GitPanel: staging in the tree, History and the GIT block under it (git-block.js); nothing above goes to git.
 
+/**
+ * @typedef {import("gpui-kit").Context} Cx
+ * @typedef {any} El a gpui element being built
+ * @typedef {ReturnType<typeof colors>} Theme
+ * @typedef {import("./lib/review/review-core.js").DiffLine} DiffLine
+ * @typedef {import("./lib/review/review-core.js").Hunk} Hunk
+ * @typedef {import("./lib/review/review-core.js").Thread} Thread
+ * @typedef {import("./lib/review/review-core.js").Diff} Diff
+ * @typedef {import("./lib/review/review-core.js").TreeRow<LocalFile>} TreeRow
+ * @typedef {import("./lib/git-ui/panel.js").GitPanel} GitPanel
+ * @typedef {import("./lib/clients/git.js").StatusFile} StatusFile
+ * @typedef {import("./lib/clients/plannotator.js").Review} Gate
+ * @typedef {import("./local-git.js").LocalFile} LocalFile
+ * @typedef {import("./local-git.js").Revisions} Revisions
+ * @typedef {import("./agent-link.js").Reply} Reply
+ * @typedef {import("./agent-link.js").Suggestion} Suggestion
+ * @typedef {ReturnType<typeof agentsIn>[number]} Agent
+ * @typedef {ReturnType<typeof textareaState>} TextareaState
+ * @typedef {"uncommitted" | "since" | "branch"} ScopeId what the review compares the working tree with
+ * @typedef {{ from: string | null, files: LocalFile[] | null }} Scope from: the tree or commit compared with (null: none, files null)
+ * @typedef {{ path: string | null, line: number | null, oldLine: number | null, snippet: string | null }} Anchor
+ *   where a comment is: its new-side line, the old line of a removed one, the code around it (null path: general)
+ * @typedef {{ id: string, question: string, state: "asking" | "done", at: number, who?: string, answer?: string, error?: string }} Question
+ *   a question of an Ask and the reviewer's answer
+ * @typedef {Anchor & { id: string, n: number | null, status: "draft" | "sent" | "asked" | "resolved", kind: "fix" | "ask", text: string,
+ *   parent: number | null, created: number, sends: number, reply: (Reply & { at: number }) | null, ai?: Question[], sentAt?: number,
+ *   snapshot?: string, terminal?: string | null, hash?: number | null }} Comment
+ *   a comment for the agent; n: its number once sent; snapshot / hash: the tree sent against and the code around its line then
+ * @typedef {Suggestion & { id: string }} StoredSuggestion
+ * @typedef {{ terminal: string | null, before?: string | null, known?: string[], quiet?: boolean }} HandedOver
+ *   who answers: the agent's terminal (null: just started, the one not in `known`) and its REVIEW: block before sending
+ * @typedef {HandedOver & { at: number }} ReplyWatch
+ * @typedef {{ root: string, scope: ScopeId | null, selected: string | null, viewed: Record<string, string>, nextN: number,
+ *   comments: Comment[], suggestions: StoredSuggestion[], snapshots: { tree: string, at: number }[], collapsed: string[],
+ *   replyWatch: ReplyWatch | null }} ReviewState what is kept per worktree in data/reviews; viewed: path -> blob viewed
+ * @typedef {{ line: number | null, changed: boolean, gone: boolean, wt: string, sentAt: number }} Fate where a sent comment's line is now
+ * @typedef {{ key: string, anchor: Anchor, state: TextareaState, kind: "fix" | "ask", parent: number | null, afterThread: string | null,
+ *   empty: boolean }} Composer the comment being written
+ * @typedef {{ anchor?: Anchor, kind?: "fix" | "ask", parent?: number | null, afterThread?: string | null, reply?: boolean }} ComposerOptions
+ * @typedef {{ picker?: AgentPicker, error: string | null, running?: boolean, note?: string | null, who?: string }} AiReview
+ * @typedef {Thread & { comment?: Comment, suggestion?: StoredSuggestion }} ReviewThread
+ * @typedef {{ id: string, path: string, line: number | null, comment?: Comment, suggestion?: StoredSuggestion }} Elsewhere
+ * @typedef {{ key: string, h?: number, el: () => El }} ListItem
+ */
+
 const GENERAL = "\u0000general";
 const ELSEWHERE = "\u0000elsewhere";
+/** @param {string | null} key */
 const isPseudo = (key) => key === GENERAL || key === ELSEWHERE;
+/** @type {Record<string, [string, import("./lib/ui/tokens.js").ThemeColor]>} */
 const STATUS = { MODIFY: ["M", "ansi3"], ADD: ["A", "ansi6"], DELETE: ["D", "ansi1"], RENAME: ["R", "ansi4"], COPY: ["C", "ansi4"] };
 /** @type {Record<string, "blocked" | "working" | "accent" | "idle">} */
 const SEVERITY = { blocker: "blocked", major: "working", minor: "accent", nit: "idle" };
+/** @param {string} p */
 const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+/** @param {string} root */
 const stateFile = (root) =>
   `data/reviews/${hash(root).toString(16)}-${root
     .split("/")
     .at(-1)
     .replace(/[^\w.-]+/g, "_")}.json`;
+/** @param {string | null | undefined} text */
 const firstLine = (text) => (text ?? "").trim().split("\n")[0];
+/** @param {string | null | undefined} app */
 const agentName = (app) => appOf(app)?.id ?? app ?? "agent";
 const IGNORED = /\/(\.git|node_modules)(\/|$)/;
 
+/**
+ * How long ago a time was: "just now", "5m ago", "3h ago", "2d ago"; "" for none.
+ * @param {number | null | undefined} ms
+ */
 export function ago(ms) {
   if (!ms) return "";
   const m = Math.floor((Date.now() - ms) / 60000);
@@ -74,6 +129,10 @@ export function ago(ms) {
 }
 
 // Numbered lines of a file around one, the commented one marked: what the agent gets as context.
+/**
+ * @param {string | null} text
+ * @param {number} line
+ */
 function numbered(text, line, radius = 3) {
   const lines = (text ?? "").split("\n");
   const from = Math.max(1, line - radius),
@@ -83,57 +142,113 @@ function numbered(text, line, radius = 3) {
   return out.join("\n");
 }
 
+/**
+ * The local review of one worktree: its changes in three scopes, comments for its agent, the AI pre-review, Ask.
+ * @extends {DiffReview<LocalFile>}
+ */
 export class LocalReview extends DiffReview {
+  /**
+   * @param {Cx} cx
+   * @param {string | null} cwd a folder of the worktree
+   */
   constructor(cx, cwd) {
     super();
     this.watchScroll(cx);
     this.cwd = cwd;
     this.shown = true; // the one in view, of the worktrees looked at
+    /** @type {string | null} */
     this.root = null;
+    /** @type {string | null} */
     this.branch = null;
+    /** @type {string | null} */
     this.repo = null;
+    /** @type {string} the state file, under the app home */
+    this.file = undefined;
+    /** @type {ReviewState | null} */
     this.state = null;
+    /** @type {Partial<Record<ScopeId, Scope>>} */
     this.scopes = {};
+    /** @type {string | null} the working tree's tree id */
     this.wt = null;
+    /** @type {Revisions | null} */
     this.rev = null;
+    /** @type {Map<string, Fate>} */
     this.fates = new Map();
+    /** @type {Composer | null} */
     this.composer = null;
+    /** @type {Map<string, TextareaState>} comment id -> its text being edited */
     this.editing = new Map();
+    /** @type {string | null} */
     this.confirmRevert = null;
+    /** @type {string | null} */
     this.confirmHunk = null;
+    /** @type {GitPanel | null} */
     this.git = null;
+    /** @type {number | undefined} the width the git side's diff was laid out for */
+    this.gitDiffWidth = undefined;
     this.showResolved = false;
+    /** @type {string | null} */
     this.focusThread = null;
     this.pendingScroll = false;
+    /** @type {AiReview | null} */
     this.ai = null;
+    /** @type {{ error: string | null, picker: AgentPicker } | null} */
     this.launch = null;
     this.keys = { agents: newId("wr-agents-"), ai: newId("wr-ai-"), start: newId("wr-start-") };
+    /** @type {string | null} */
     this.agentPick = null;
+    /** @type {{ ids: string[] } | null} drafts to send once the agent takes messages */
     this.waiting = null;
     this.sending = false;
     this.wide = true;
+    /** @type {boolean | undefined} */
+    this.narrow = undefined;
     this.loading = true;
     this.error = null;
     this.dirty = false;
+    /** @type {Promise<unknown>} */
     this.saveChain = Promise.resolve();
+    this.closed = false;
+    /** @type {import("herdr").FolderWatch | undefined} */
+    this.watching = undefined;
+    this.unwatched = false;
+    this.reloading = false;
+    /** @type {number | undefined} */
+    this.lastLoad = undefined;
+    /** @type {number | undefined} */
+    this.startedAt = undefined;
+    this.polling = false;
+    /** @type {number | undefined} */
+    this.polledAt = undefined;
+    /** @type {string | undefined} the last REVIEW: block read while the agent worked */
+    this.lastBlock = undefined;
+    /** @type {{ status: import("./lib/clients/git.js").Status, files: Map<string, StatusFile> } | undefined} */
+    this.indexOf = undefined;
+    /** @type {AgentPicker | undefined} */
+    this.asker = undefined;
+    /** @type {{ cancel(): void } | undefined} */
+    this.clock = undefined;
     this.handle = cx.focus_handle();
+    /** @type {Map<string, TextareaState>} */
     this.followUps = new Map(); // ask comment id -> its follow-up field
+    /** @type {((cx: Cx) => void)[]} */
     this.todo = []; // what popovers asked for
     if (checking() || !this.cwd) {
       this.loading = false;
       return;
     }
     this.asker = new AgentPicker(cx, { reviewer: true }); // who answers an Ask: the AI reviewer as chosen in Workbench
-    cx.spawn(async (cx) => this.start(cx));
-    this.clock = cx.timer.every(2000, (cx) => this.tick(cx));
+    cx.spawn(async (/** @type {Cx} */ cx) => this.start(cx));
+    this.clock = cx.timer.every(2000, (/** @type {Cx} */ cx) => this.tick(cx));
     // What a popover asked for runs here: closing the popover cancels its own tasks.
-    cx.timer.every(80, (cx) => {
+    cx.timer.every(80, (/** @type {Cx} */ cx) => {
       for (const fn of this.todo.splice(0)) fn(cx);
     });
   }
 
+  /** @param {Cx} cx */
   async start(cx) {
-    const co = await checkoutOf(this.cwd).catch(() => null);
+    const co = await checkoutOf(this.cwd).catch(/** @returns {null} */ () => null);
     if (!co) {
       this.error = `${this.cwd} is not in a git repository`;
       this.loading = false;
@@ -144,7 +259,7 @@ export class LocalReview extends DiffReview {
     this.branch = co.detached ? `detached @${co.detached}` : co.branch;
     this.repo = co.repo;
     this.file = stateFile(this.root);
-    await exec("mkdir", ["-p", `${appHome()}/data/reviews`]).catch(() => null);
+    await exec("mkdir", ["-p", `${appHome()}/data/reviews`]).catch(/** @returns {null} */ () => null);
     const { data } = await readJson(this.file);
     this.load(data);
     // Questions whose answer was being waited for when the review closed: the answer is lost.
@@ -154,7 +269,7 @@ export class LocalReview extends DiffReview {
     this.watch(cx);
   }
 
-  // Something of it still goes on, or is being written: it stays, also out of view.
+  /** Something of it still goes on, or is being written: it stays, also out of view. */
   get busy() {
     return Boolean(
       this.asking() ||
@@ -168,6 +283,7 @@ export class LocalReview extends DiffReview {
     );
   }
 
+  /** @param {Partial<ReviewState> | null} data */
   load(data) {
     this.state = {
       root: this.root,
@@ -193,22 +309,24 @@ export class LocalReview extends DiffReview {
     const snapshot = JSON.parse(JSON.stringify(this.state));
     this.saveChain = this.saveChain
       .then(() => updateJson(this.file, () => snapshot))
-      .catch((e) => {
+      .catch((/** @type {any} */ e) => {
         this.error = `Couldn't save the review: ${String(e?.message ?? e)}`;
       });
     return this.saveChain;
   }
 
+  /** @param {any} e */
   describe(e) {
     return String(e?.message ?? e);
   }
 
   // File changes mark the review stale; the timer reloads it (git's own writes don't count).
+  /** @param {Cx} cx */
   watch(cx) {
     cx.spawn(async () => {
       while (!this.closed) {
         this.watching = watchFolder(this.root);
-        const changed = await this.watching.catch(() => null);
+        const changed = await this.watching.catch(/** @returns {null} */ () => null);
         if (changed === null) {
           this.unwatched = true;
           return;
@@ -218,11 +336,12 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  /** @param {Cx} cx */
   tick(cx) {
     if (!this.state || (!this.shown && !this.waiting && !this.state.replyWatch)) return;
     const now = Date.now();
     if ((this.dirty || (this.unwatched && now - (this.lastLoad ?? 0) > 10000)) && !this.reloading && now - (this.lastLoad ?? 0) > 1500) {
-      cx.spawn(async (cx) => this.reload(cx));
+      cx.spawn(async (/** @type {Cx} */ cx) => this.reload(cx));
     }
     if (this.waiting) {
       const a = this.agent();
@@ -245,12 +364,14 @@ export class LocalReview extends DiffReview {
     );
   }
 
+  /** @param {ScopeId} id */
   scopeLabel(id) {
     if (id === "since") return "Since last review";
     if (id === "uncommitted") return "Uncommitted";
     return `Branch vs ${(this.rev?.base ?? "base").replace(/^origin\//, "")}`;
   }
 
+  /** @param {Cx} cx */
   async reload(cx) {
     if (this.reloading) {
       this.dirty = true;
@@ -261,11 +382,13 @@ export class LocalReview extends DiffReview {
     try {
       const [wt, rev] = await Promise.all([worktreeTree(this.root), revisions(this.root)]);
       const snap = this.state.snapshots[0]?.tree ?? null;
+      /** @type {Record<ScopeId, string | null>} */
       const froms = { since: snap && (await exists(this.root, snap)) ? snap : null, uncommitted: rev.head, branch: rev.mergeBase };
+      /** @type {Partial<Record<ScopeId, Scope>>} */
       const scopes = {};
       await Promise.all(
         Object.entries(froms).map(async ([id, from]) => {
-          scopes[id] = { from, files: !from ? null : from === wt ? [] : await changedFiles(this.root, from, wt) };
+          scopes[/** @type {ScopeId} */ (id)] = { from, files: !from ? null : from === wt ? [] : await changedFiles(this.root, from, wt) };
         }),
       );
       const changed = wt !== this.wt || scopes[this.state.scope]?.from !== this.scopes[this.state.scope]?.from;
@@ -287,11 +410,13 @@ export class LocalReview extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @returns {ScopeId} */
   defaultScope() {
-    const has = (id) => this.scopes[id]?.files?.length;
+    const has = (/** @type {ScopeId} */ id) => this.scopes[id]?.files?.length;
     return has("since") ? "since" : has("uncommitted") ? "uncommitted" : this.scopes.branch?.files ? "branch" : "uncommitted";
   }
 
+  /** @param {boolean} force a new diff for every file */
   applyScope(force) {
     if (force) {
       this.gen++;
@@ -303,6 +428,10 @@ export class LocalReview extends DiffReview {
     if (!isPseudo(this.selected) && !this.files.some((f) => f.path === this.selected)) this.selected = this.files[0]?.path ?? null;
   }
 
+  /**
+   * @param {ScopeId} id
+   * @param {Cx} cx
+   */
   setScope(id, cx) {
     if (!this.scopes[id]?.files || this.state.scope === id) return;
     this.state.scope = id;
@@ -327,23 +456,31 @@ export class LocalReview extends DiffReview {
     }
   }
 
+  /** @param {string} path */
   async fetchDiff(path) {
     const file = this.files.find((f) => f.path === path);
     return fileDiff(this.root, this.scopes[this.state.scope].from, this.wt, file);
   }
 
+  /**
+   * @param {string} path
+   * @param {Diff} diff
+   * @param {Cx} cx
+   */
   onDiff(path, diff, cx) {
     if (!diff.binary || !IMAGE.test(path)) return;
     const file = this.files.find((f) => f.path === path),
+      /** @type {{ before?: string, after?: string, error?: string }} */
       entry = { before: null, after: null, error: null };
     this.images.set(path, entry);
+    /** @type {["before" | "after", string | false | null, string][]} */
     const sides = [
       ["before", file.type !== "ADD" && this.scopes[this.state.scope].from, file.from ?? path],
       ["after", file.type !== "DELETE" && this.wt, path],
     ];
     for (const [side, tree, name] of sides)
       if (tree)
-        cx.spawn(async (cx) => {
+        cx.spawn(async (/** @type {Cx} */ cx) => {
           try {
             entry[side] = await imageFile(this.root, tree, name);
           } catch (e) {
@@ -363,11 +500,14 @@ export class LocalReview extends DiffReview {
     return (this.state?.comments ?? []).filter((c) => c.status === "draft");
   }
 
+  /** @param {Comment} c */
   lineOf(c) {
     return c.status === "sent" ? (this.fates.get(c.id)?.line ?? c.line) : c.line;
   }
 
+  /** @param {string} path */
   threadsFor(path) {
+    /** @type {ReviewThread[]} */
     const list = this.comments()
       .filter((c) => c.path === path)
       .map((c) => {
@@ -384,6 +524,7 @@ export class LocalReview extends DiffReview {
   }
 
   // Comments and suggestions on files this scope doesn't show (fixed back to the base, or another scope's).
+  /** @returns {Elsewhere[]} */
   elsewhere() {
     const shown = new Set((this.files ?? []).map((f) => f.path));
     return [
@@ -396,6 +537,11 @@ export class LocalReview extends DiffReview {
 
   // The anchor of a diff line: its new-side line (a removed line takes its neighbour's), the old line
   // when removed, and the diff rows around it as the agent's context.
+  /**
+   * @param {string} key
+   * @param {DiffLine} l
+   * @returns {Anchor}
+   */
   anchorFor(key, l) {
     const m = /^h(\d+)l(\d+)$/.exec(key);
     const hi = Number(m?.[1]),
@@ -422,13 +568,19 @@ export class LocalReview extends DiffReview {
     return { path: this.selected, line, oldLine: l.type === "REMOVED" ? l.source : null, snippet };
   }
 
+  /**
+   * @param {string} key
+   * @param {DiffLine | null} l
+   * @param {Cx} cx
+   * @param {ComposerOptions} [extra]
+   */
   openComposer(key, l, cx, extra = {}) {
     if (this.composer?.key === key && this.composer.anchor.path === (l ? this.selected : null) && !extra.reply) return;
     this.composer?.state.release();
     const state = textareaState({ placeholder: "Comment for the agent…  ⌘↵ adds a draft · ⌥↵ asks the AI", minRows: 3, maxRows: 12 });
-    state.on("submit", (_e, cx) => this.submitComposer(false, cx));
+    state.on("submit", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => this.submitComposer(false, cx));
     // The buttons wake up with the first character typed and go quiet when the field is empty again.
-    state.on("change", (_e, cx) => {
+    state.on("change", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => {
       const empty = !state.value().trim();
       if (empty !== this.composer?.empty) {
         this.composer.empty = empty;
@@ -441,6 +593,7 @@ export class LocalReview extends DiffReview {
     this.redraw(cx);
   }
 
+  /** @param {Cx} cx */
   closeComposer(cx) {
     this.composer?.state.release();
     this.composer = null;
@@ -448,11 +601,16 @@ export class LocalReview extends DiffReview {
   }
 
   // ask: to the AI reviewer at once (askNow); else a draft for the agent, or sent now.
+  /**
+   * @param {boolean} sendNow
+   * @param {Cx} cx
+   */
   submitComposer(sendNow, cx, ask = false) {
     const c = this.composer;
     const text = c?.state.value().trim();
     if (!text) return;
     if (ask) return this.askNow(text, cx);
+    /** @type {Comment} */
     const comment = { id: newId("c"), n: null, status: "draft", kind: c.kind, ...c.anchor, text, parent: c.parent, created: Date.now(), sends: 0, reply: null };
     this.state.comments.push(comment);
     this.closeComposer(cx);
@@ -466,9 +624,15 @@ export class LocalReview extends DiffReview {
     return (this.state?.comments ?? []).some((c) => c.ai?.some((q) => q.state === "asking"));
   }
 
+  /**
+   * @param {string} text
+   * @param {Cx} cx
+   */
   askNow(text, cx) {
     const c = this.composer,
+      /** @type {Question} */
       q = { id: newId("q"), question: text, state: "asking", at: Date.now() };
+    /** @type {Comment} */
     const comment = {
       id: newId("c"),
       n: null,
@@ -489,11 +653,16 @@ export class LocalReview extends DiffReview {
     this.runQuestion(comment, q, cx);
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   followUp(c, cx) {
     const field = this.followUps.get(c.id),
       text = field?.value().trim();
     if (!text) return;
     field.set_value("");
+    /** @type {Question} */
     const q = { id: newId("q"), question: text, state: "asking", at: Date.now() };
     c.ai.push(q);
     if (c.status === "resolved") c.status = "asked";
@@ -502,20 +671,29 @@ export class LocalReview extends DiffReview {
   }
 
   // Made on the first click into it, as Plannotator's AI field: a text state isn't made while drawing.
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   followUpField(c, cx) {
     let field = this.followUps.get(c.id);
     if (!field) {
       field = textareaState({ placeholder: "Ask a follow-up…  ⌘↵ asks", minRows: 1, maxRows: 6 });
-      field.on("submit", (_e, cx) => this.followUp(c, cx));
+      field.on("submit", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => this.followUp(c, cx));
       this.followUps.set(c.id, field);
       this.redraw(cx);
     }
     field.focus();
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Question} q
+   * @param {Cx} cx
+   */
   runQuestion(c, q, cx) {
     const argv = (this.ai?.picker ?? this.asker)?.argv();
-    if (!argv || argv.error) {
+    if (!argv || "error" in argv) {
       Object.assign(q, { state: "done", error: "Neither Claude nor Codex is installed to answer: pick one in AI review." });
       this.save();
       return this.redraw(cx);
@@ -523,7 +701,7 @@ export class LocalReview extends DiffReview {
     q.who = (this.ai?.picker ?? this.asker).summary();
     this.redraw(cx);
     const prompt = askPrompt({ root: this.root, c, thread: c.ai.slice(0, c.ai.indexOf(q) + 1) });
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         Object.assign(q, { state: "done", answer: await runAsk(this.root, argv, prompt) });
       } catch (e) {
@@ -534,21 +712,33 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   startEdit(c, cx) {
     if (this.editing.has(c.id)) return;
     const state = textareaState({ value: c.text, minRows: 2, maxRows: 12 });
-    state.on("submit", (_e, cx) => this.saveEdit(c, cx));
+    state.on("submit", (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => this.saveEdit(c, cx));
     state.focus();
     this.editing.set(c.id, state);
     this.redraw(cx);
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   cancelEdit(c, cx) {
     this.editing.get(c.id)?.release();
     this.editing.delete(c.id);
     this.redraw(cx);
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   saveEdit(c, cx) {
     const text = this.editing.get(c.id)?.value().trim();
     if (!text) return;
@@ -557,12 +747,21 @@ export class LocalReview extends DiffReview {
     this.save();
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Partial<Comment>} patch
+   * @param {Cx} cx
+   */
   change(c, patch, cx) {
     Object.assign(c, patch);
     this.save();
     this.redraw(cx);
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   remove(c, cx) {
     this.state.comments = this.state.comments.filter((x) => x !== c);
     this.save();
@@ -570,6 +769,10 @@ export class LocalReview extends DiffReview {
   }
 
   // An answered question goes on: another question on the same line, or the same thing as a fix.
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   replyTo(c, cx) {
     this.openComposer(`reply-${c.id}`, null, cx, {
       reply: true,
@@ -580,6 +783,10 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  /**
+   * @param {Comment} c
+   * @param {Cx} cx
+   */
   turnIntoFix(c, cx) {
     this.state.comments.push({
       id: newId("c"),
@@ -613,6 +820,10 @@ export class LocalReview extends DiffReview {
   }
 
   // One message with these comments; they become "sent" with the tree they were sent against.
+  /**
+   * @param {Comment[]} list
+   * @param {Cx} cx
+   */
   sendComments(list, cx) {
     if (!list.length || this.sending) return;
     const gate = codeReviewFor(this.root);
@@ -642,11 +853,15 @@ export class LocalReview extends DiffReview {
   }
 
   // The agent asked for this review through Plannotator: "looks good" goes back the same way.
+  /**
+   * @param {Gate} gate
+   * @param {Cx} cx
+   */
   approveGate(gate, cx) {
     if (this.sending) return;
     this.sending = true;
     this.redraw(cx);
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         await answerCodeReview(gate, []);
       } catch (e) {
@@ -657,6 +872,11 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  /**
+   * @param {Theme} t
+   * @param {Gate} gate
+   * @returns {El}
+   */
   gateBar(t, gate) {
     const drafts = this.drafts().length;
     return h_flex()
@@ -691,11 +911,16 @@ export class LocalReview extends DiffReview {
 
   // Numbers the comments, refreshes the lines of resent ones, hands them over and marks them sent.
   // handOver returns who answers: { terminal, before } or, for an agent just started, { terminal: null, known }.
+  /**
+   * @param {Comment[]} list
+   * @param {Cx} cx
+   * @param {() => Promise<HandedOver>} handOver
+   */
   deliver(list, cx, handOver) {
     this.sending = true;
     this.waiting = null;
     this.redraw(cx);
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         const tree = await worktreeTree(this.root);
         for (const c of list) {
@@ -733,7 +958,7 @@ export class LocalReview extends DiffReview {
     togglePopover(this.keys.start, ({ close }) => this.startPanel(colors(), close), {
       width: 500,
       height: 460,
-      setup: (cx) => {
+      setup: (/** @type {Cx} */ cx) => {
         this.launch = {
           error: null,
           picker: new AgentPicker(cx, { allowCommand: false, agentsOnly: true, sessions: pastSessions(this.root), cwd: this.root }),
@@ -750,12 +975,18 @@ export class LocalReview extends DiffReview {
       this.launch.error = "Pick an agent";
       return false;
     }
-    this.todo.push((cx) => this.launchAgent(list, picker, cx));
+    this.todo.push((/** @type {Cx} */ cx) => this.launchAgent(list, picker, cx));
     return true;
   }
 
+  /**
+   * @param {Comment[]} list
+   * @param {AgentPicker} picker
+   * @param {Cx} cx
+   */
   launchAgent(list, picker, cx) {
-    const open = (argv) => run("tab.new", { space: focused()?.space, name: keyOf(this.branch) || this.branch, folder: this.root, argv, focus: !list.length });
+    const open = (/** @type {ReturnType<AgentPicker["argv"]>} */ argv) =>
+      run("tab.new", { space: focused()?.space, name: keyOf(this.branch) || this.branch, folder: this.root, argv, focus: !list.length });
     this.startedAt = Date.now();
     if (!list.length) {
       open(picker.argv());
@@ -773,6 +1004,7 @@ export class LocalReview extends DiffReview {
   }
 
   // Sent, not answered yet, and the watched agent has it (several messages can be on their way).
+  /** @param {Comment} c */
   awaits(c) {
     const w = this.state.replyWatch;
     return Boolean(w) && !c.reply && (c.sentAt === w.at || (Boolean(w.terminal) && c.terminal === w.terminal && Date.now() - c.sentAt < 6 * 3600 * 1000));
@@ -780,6 +1012,7 @@ export class LocalReview extends DiffReview {
 
   // The agent's REVIEW: line, read from its screen. While it works the line may still be being
   // written: then it counts once two reads agree.
+  /** @param {Cx} cx */
   pollReplies(cx) {
     const w = this.state.replyWatch;
     if (!w || this.polling) return;
@@ -800,7 +1033,7 @@ export class LocalReview extends DiffReview {
     if (!a || a.status === "blocked" || (busy && Date.now() - (this.polledAt ?? 0) < 3000)) return;
     this.polledAt = Date.now();
     this.polling = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       const block = lastReviewBlock((await readScreen(w.terminal)) ?? "");
       this.polling = false;
       if (!block || block === w.before) return;
@@ -825,10 +1058,15 @@ export class LocalReview extends DiffReview {
 
   // ---- files
 
+  /** @param {LocalFile} f */
   isViewed(f) {
     return this.state.viewed[f.path] === f.blob;
   }
 
+  /**
+   * @param {LocalFile} f
+   * @param {Cx} cx
+   */
   toggleViewed(f, cx) {
     if (this.isViewed(f)) delete this.state.viewed[f.path];
     else this.state.viewed[f.path] = f.blob;
@@ -836,6 +1074,10 @@ export class LocalReview extends DiffReview {
     this.redraw(cx);
   }
 
+  /**
+   * @param {LocalFile} f
+   * @param {Cx} cx
+   */
   revert(f, cx) {
     if (this.confirmRevert !== f.path) {
       this.confirmRevert = f.path;
@@ -844,7 +1086,7 @@ export class LocalReview extends DiffReview {
     }
     this.confirmRevert = null;
     const base = this.scopes[this.state.scope]?.from;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         await revertFile(this.root, base, f);
         delete this.state.viewed[f.path];
@@ -856,6 +1098,11 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  /**
+   * @param {import("./lib/clients/git.js").Hunk} h
+   * @param {string} key
+   * @param {Cx} cx
+   */
   revertHunk(h, key, cx) {
     if (this.confirmHunk !== key) {
       this.confirmHunk = key;
@@ -863,7 +1110,7 @@ export class LocalReview extends DiffReview {
       return;
     }
     this.confirmHunk = null;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         await revertHunk({ root: this.root, on: null }, h);
         await this.reload(cx);
@@ -880,6 +1127,7 @@ export class LocalReview extends DiffReview {
     return g?.status && !g.on && g.repo?.root === this.root ? g : null;
   }
 
+  /** @returns {Map<string, StatusFile> | null} */
   gitFiles() {
     const g = this.gitHere();
     if (!g) return null;
@@ -887,6 +1135,10 @@ export class LocalReview extends DiffReview {
     return this.indexOf.files;
   }
 
+  /**
+   * @param {string} path
+   * @param {Cx} cx
+   */
   pickFile(path, cx) {
     this.selected = path;
     this.focusThread = null;
@@ -898,6 +1150,11 @@ export class LocalReview extends DiffReview {
     this.redraw(cx);
   }
 
+  /**
+   * @param {string | null} path
+   * @param {string} id
+   * @param {Cx} cx
+   */
   jump(path, id, cx) {
     this.selected = !path ? GENERAL : (this.files ?? []).some((f) => f.path === path) ? path : ELSEWHERE;
     this.ensureDiff(this.selected, cx);
@@ -913,7 +1170,7 @@ export class LocalReview extends DiffReview {
     togglePopover(this.keys.ai, ({ close }) => this.aiPanel(colors(), close), {
       width: 440,
       height: 400,
-      setup: (cx) => {
+      setup: (/** @type {Cx} */ cx) => {
         this.ai = { ...(this.ai ?? {}), error: null };
         this.ai.picker ??= new AgentPicker(cx, { reviewer: true, placeholder: "What to look at (optional)" });
       },
@@ -923,7 +1180,7 @@ export class LocalReview extends DiffReview {
   // Whether it starts (as this review's task): else ai.error says why.
   runAi() {
     const argv = this.ai.picker.argv();
-    if (!argv || argv.error) {
+    if (!argv || "error" in argv) {
       this.ai.error = "Pick Claude or Codex";
       return false;
     }
@@ -936,13 +1193,21 @@ export class LocalReview extends DiffReview {
     const label = this.scopeLabel(this.state.scope),
       wt = this.wt,
       focus = this.ai.picker.prompt.value().trim();
-    this.todo.push((cx) => this.reviewWithAi(argv, scope, label, wt, focus, cx));
+    this.todo.push((/** @type {Cx} */ cx) => this.reviewWithAi(argv, scope, label, wt, focus, cx));
     return true;
   }
 
+  /**
+   * @param {string[]} argv
+   * @param {Scope} scope
+   * @param {string} label
+   * @param {string} wt
+   * @param {string} focus
+   * @param {Cx} cx
+   */
   reviewWithAi(argv, scope, label, wt, focus, cx) {
     this.redraw(cx);
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       try {
         const [rules, diff] = await Promise.all([projectRules(this.root), wholeDiff(this.root, scope.from, wt)]);
         const list = await runReviewer(this.root, argv, reviewPrompt({ root: this.root, scope: label.toLowerCase(), rules, diff, focus }));
@@ -964,8 +1229,13 @@ export class LocalReview extends DiffReview {
     });
   }
 
+  /**
+   * @param {StoredSuggestion} s
+   * @param {Cx} cx
+   */
   accept(s, cx) {
     this.state.suggestions = this.state.suggestions.filter((x) => x !== s);
+    /** @type {Comment} */
     const comment = {
       id: newId("c"),
       n: null,
@@ -983,13 +1253,17 @@ export class LocalReview extends DiffReview {
     };
     this.state.comments.push(comment);
     this.redraw(cx);
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {Cx} */ cx) => {
       if (s.path && s.line) comment.snippet = numbered(await fileText(this.root, this.wt, s.path), s.line);
       this.save();
       this.redraw(cx);
     });
   }
 
+  /**
+   * @param {StoredSuggestion} s
+   * @param {Cx} cx
+   */
   dismiss(s, cx) {
     this.state.suggestions = this.state.suggestions.filter((x) => x !== s);
     this.save();
@@ -1005,12 +1279,13 @@ export class LocalReview extends DiffReview {
 
   // ---- render
 
+  /** @param {Cx} cx */
   render(cx) {
     const t = colors();
     this.t = t;
     this.mono = mono();
     if (this.state) this.ensureDiff(this.selected, cx);
-    const stop = (_e, cx) => cx.stop_propagation(),
+    const stop = (/** @type {unknown} */ _e, /** @type {Cx} */ cx) => cx.stop_propagation(),
       gate = this.root ? codeReviewFor(this.root) : null,
       g = this.git;
     if (g) Object.assign(g, { t, mono: this.mono });
@@ -1097,6 +1372,10 @@ export class LocalReview extends DiffReview {
   }
 
   // The files, and in the pane the History under them.
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   leftColumn(t) {
     const g = this.git,
       tree = this.parts ? this.parts.tree : this.fileList(t);
@@ -1108,6 +1387,10 @@ export class LocalReview extends DiffReview {
   }
 
   // The diff of the file picked, or what git shows instead: a commit of the History, a conflict being resolved.
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   rightSide(t) {
     const g = this.gitHere(),
       own = div()
@@ -1123,6 +1406,10 @@ export class LocalReview extends DiffReview {
     return conflictSide(this, g, t, g.openConflict()?.path === this.selected ? diffBox(this, g) : own);
   }
 
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   sendButton(t) {
     const agent = this.agent(),
       list = this.agentList(),
@@ -1130,7 +1417,7 @@ export class LocalReview extends DiffReview {
     const who = agent ? `${agentName(agent.app)}${keyOf(this.branch) ? ` · ${keyOf(this.branch)}` : ""}` : "";
     const mark = agent?.program?.icon ? (agent.program.tint ? svg(agent.program.icon).size(ICON.md) : image(agent.program.icon).size(ICON.md)) : null;
     // The agent's own icon before the text: the kit button takes a Lucide name, so the label carries it.
-    const marked = (text) => /** @type {any} */ (mark ? h_flex().gap(6).items_center().child(mark).child(text) : text);
+    const marked = (/** @type {string} */ text) => /** @type {any} */ (mark ? h_flex().gap(6).items_center().child(mark).child(text) : text);
     let el;
     const starting = !agent && Date.now() - (this.startedAt ?? 0) < 20000;
     if (!agent && !this.sending) {
@@ -1204,11 +1491,20 @@ export class LocalReview extends DiffReview {
   }
 
   // Only the review, nothing here goes to git: what is looked at, the AI pre-review, the comments for the agent.
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   topBar(t) {
     const scope = this.state?.scope;
+    /** @type {Record<ScopeId, string>} */
     const label = { uncommitted: "Uncommitted", since: "Since review", branch: `vs ${(this.rev?.base ?? "base").replace(/^origin\//, "")}` };
-    const scopes = ["uncommitted", "since", "branch"].map((id) => ({ value: id, label: label[id], count: this.scopes[id]?.files?.length }));
-    const files = this.files ?? [];
+    const scopes = /** @type {ScopeId[]} */ (["uncommitted", "since", "branch"]).map((id) => ({
+      value: id,
+      label: label[id],
+      count: this.scopes[id]?.files?.length,
+    }));
+    const files = this.files ?? /** @type {LocalFile[]} */ ([]);
     const viewed = this.state ? files.filter((f) => this.isViewed(f)).length : 0;
     const drafts = this.drafts().length;
     const ai = this.ai;
@@ -1277,24 +1573,30 @@ export class LocalReview extends DiffReview {
           button("wr-ai", "AI review", () => this.toggleAi(), { kind: "ghost", icon: "sparkles", disabled: Boolean(ai?.running), popover: this.keys.ai }),
         ),
       )
-      .child(iconButton("wr-refresh", "refresh-cw", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.reload(cx))))
+      .child(iconButton("wr-refresh", "refresh-cw", "Refresh", (_e, cx) => cx.spawn(async (/** @type {Cx} */ cx) => this.reload(cx))))
       .when(Boolean(this.state), (el) => el.child(this.sendButton(t)));
   }
 
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   fileList(t) {
     if (!this.state) return div();
-    const files = this.files ?? [];
+    const files = this.files ?? /** @type {LocalFile[]} */ ([]);
+    /** @type {Map<string, number>} */
     const counts = new Map();
     for (const c of this.comments()) if (c.path) counts.set(c.path, (counts.get(c.path) ?? 0) + 1);
     for (const s of this.state.suggestions) if (s.path) counts.set(s.path, (counts.get(s.path) ?? 0) + 1);
-    const badge = (n) => (n ? count(n) : null);
+    const badge = (/** @type {number} */ n) => (n ? count(n) : null);
     const index = this.gitFiles(),
       g = this.gitHere();
+    /** @type {(f: LocalFile, i: number, indent: number) => El} */
     const row = (f, i, indent) => {
       const viewed = this.isViewed(f),
         b = badge(counts.get(f.path) ?? 0),
         at = index?.get(f.path),
-        st = at?.conflict ? ["!", "ansi1"] : STATUS[f.type],
+        st = at?.conflict ? /** @type {[string, "ansi1"]} */ (["!", "ansi1"]) : STATUS[f.type],
         gone = f.type === "DELETE";
       return h_flex()
         .id(`wr-file-${i}`)
@@ -1312,7 +1614,7 @@ export class LocalReview extends DiffReview {
         .when(Boolean(index), (el) =>
           el.child(
             at && !at.conflict && g.canToggle(at)
-              ? checkbox(`wr-stage-${i}`, at.check, (_e, cx) => g.toggleStage([at], cx), {
+              ? checkbox(`wr-stage-${i}`, /** @type {0 | 1 | 2} */ (at.check), (_e, cx) => g.toggleStage([at], cx), {
                   tip: at.check === 1 ? "Staged: uncheck to unstage" : "Stage for the commit",
                 })
               : div().w(HEIGHT.badge).flex_none(),
@@ -1346,8 +1648,9 @@ export class LocalReview extends DiffReview {
           }),
         );
     };
+    /** @type {(TreeRow | ListItem)[]} */
     const items = [...this.treeRows(new Set(files.map((f) => f.path)))];
-    const draw = (r) => (r.el ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12));
+    const draw = (/** @type {any} */ r) => (r.el ? r.el() : r.kind === "dir" ? this.dirRow(t, r, null) : row(r.file, r.i, 8 + r.depth * 12));
     // Everything uncommitted at once: stage all, or unstage all.
     const all = index && !g.conflictMode() ? [...index.values()].filter((f) => !f.conflict) : [];
     if (all.length) {
@@ -1419,6 +1722,11 @@ export class LocalReview extends DiffReview {
     return this.scrollBox("wr-files", this.near(this.treeScroll, items, draw), { p: 6, scroll: this.treeScroll }).w_full();
   }
 
+  /**
+   * @param {Theme} t
+   * @param {LocalFile} file
+   * @returns {El}
+   */
   fileHeader(t, file) {
     const parts = file.path.split("/"),
       name = parts.pop();
@@ -1469,22 +1777,29 @@ export class LocalReview extends DiffReview {
   }
 
   // In git's own editor, as a terminal below.
+  /** @param {string} path */
   openFile(path) {
     run("pane.split", { direction: "down", argv: ["sh", "-c", 'cd "$1" && eval "$(git var GIT_EDITOR) \\"\\$2\\""', "sh", this.root, path] });
   }
 
   // Uncommitted hunks can be reverted one by one (two clicks), the way the Git panel does.
+  /**
+   * @param {Theme} t
+   * @param {{ key: string, text: string }} r
+   * @returns {El}
+   */
   hunkRow(t, r) {
     const row = super.hunkRow(t, r),
       hi = Number(r.key.slice(1)),
       key = `${this.selected}\0${hi}`;
     const file = this.files?.find((f) => f.path === this.selected),
-      h = this.diffs.get(this.selected)?.diff?.hunks[hi];
+      // a local diff is git's (fileDiff): its hunks carry their own patch
+      h = /** @type {import("./lib/clients/git.js").Hunk | undefined} */ (this.diffs.get(this.selected)?.diff?.hunks[hi]);
     if (this.state?.scope !== "uncommitted" || !h?.patch || (file?.from && file.from !== file.path)) return row;
     const confirm = this.confirmHunk === key;
     return row
       .child(div().flex_1())
-      .when(confirm, (el) =>
+      .when(confirm, (/** @type {El} */ el) =>
         el.child(
           button(
             `wr-hunk-no-${hi}`,
@@ -1506,12 +1821,16 @@ export class LocalReview extends DiffReview {
       );
   }
 
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   diffView(t) {
     this.drawn.delete(this.scroll); // only near() lists need a redraw on scroll
     this.tops = new Map();
     if (!this.state) return div();
-    const box = (children) => this.scrollBox("wr-diff", children, { scroll: this.scroll, pb: 40 });
-    const note = (text) => div().p(16).text_color(t.dim).whitespace_normal().child(text);
+    const box = (/** @type {El[]} */ children) => this.scrollBox("wr-diff", children, { scroll: this.scroll, pb: 40 });
+    const note = (/** @type {string} */ text) => div().p(16).text_color(t.dim).whitespace_normal().child(text);
     if (this.selected === GENERAL) {
       const cards = this.generalComments().map((c) => this.commentCard(t, c));
       const composer = this.composer && !this.composer.anchor.path ? [this.composerCard(t)] : [];
@@ -1537,7 +1856,7 @@ export class LocalReview extends DiffReview {
       ]);
     }
     if (this.selected === ELSEWHERE) {
-      const where = (x) =>
+      const where = (/** @type {Elsewhere} */ x) =>
         div()
           .mx(12)
           .ml(116)
@@ -1567,7 +1886,7 @@ export class LocalReview extends DiffReview {
     if (entry.loading) return box([header, loading("Loading diff…")]);
     if (entry.error) return box([header, note(entry.error)]);
     const diff = { ...entry.diff, threads: this.threadsFor(this.selected) };
-    const card = (th) => (th.suggestion ? this.suggestionCard(t, th.suggestion) : this.commentCard(t, th.comment));
+    const card = (/** @type {ReviewThread} */ th) => (th.suggestion ? this.suggestionCard(t, th.suggestion) : this.commentCard(t, th.comment));
     if (diff.binary && IMAGE.test(file.path)) return box([header, this.imagePreview(t, file.path), ...diff.threads.map(card)]);
     if (diff.binary || !diff.hunks.length) {
       return box([
@@ -1576,6 +1895,7 @@ export class LocalReview extends DiffReview {
         ...diff.threads.map(card),
       ]);
     }
+    /** @type {any[]} the diff's rows with the header and the composer mixed in */
     const rows = [{ h: HEIGHT.header, kind: "header" }, ...this.rowsOf(entry, diff.threads)];
     if (this.composer) {
       const at = this.composer.afterThread
@@ -1605,6 +1925,11 @@ export class LocalReview extends DiffReview {
     return box([...drawn, this.plusPart(t)]);
   }
 
+  /**
+   * @param {Theme} t
+   * @param {string} id
+   * @param {import("./lib/ui/tokens.js").Color} border
+   */
   cardFrame(t, id, border) {
     return v_flex()
       .id(id)
@@ -1619,11 +1944,17 @@ export class LocalReview extends DiffReview {
       .border_color(border);
   }
 
+  /**
+   * @param {Theme} t
+   * @param {Comment} c
+   * @returns {El}
+   */
   askCard(t, c) {
     const resolved = c.status === "resolved",
       focused = this.focusThread === c.id,
       field = this.followUps.get(c.id),
       busy = c.ai.some((q) => q.state === "asking");
+    /** @type {(id: string, label: string, onClick: import("./lib/ui/controls.js").Handler) => El} */
     const link = (id, label, onClick) => button(`wr-${id}-${c.id}`, label, onClick, { kind: "ghost", size: "sm" });
     return this.cardFrame(t, `wr-card-${c.id}`, focused ? t.accent : t.input)
       .when(resolved && !focused, (el) => el.opacity(0.7))
@@ -1710,6 +2041,11 @@ export class LocalReview extends DiffReview {
       );
   }
 
+  /**
+   * @param {Theme} t
+   * @param {Comment} c
+   * @returns {El}
+   */
   commentCard(t, c) {
     if (c.ai) return this.askCard(t, c);
     const draft = c.status === "draft",
@@ -1718,7 +2054,9 @@ export class LocalReview extends DiffReview {
     const fate = sent ? this.fates.get(c.id) : null;
     const focused = this.focusThread === c.id;
     const editing = this.editing.get(c.id);
+    /** @type {(id: string, label: string, onClick: import("./lib/ui/controls.js").Handler) => El} */
     const link = (id, label, onClick) => button(`wr-${id}-${c.id}`, label, onClick, { kind: "ghost", size: "sm" });
+    /** @type {El[]} */
     const actions = [];
     if (draft) {
       actions.push(
@@ -1818,6 +2156,11 @@ export class LocalReview extends DiffReview {
       .when(sent && this.awaits(c), (el) => el.child(div().px(12).pb(8).text_size(TEXT.meta).text_color(t.dim).child("Waiting for the agent's REVIEW: line…")));
   }
 
+  /**
+   * @param {Theme} t
+   * @param {StoredSuggestion} s
+   * @returns {El}
+   */
   suggestionCard(t, s) {
     return this.cardFrame(t, `wr-sug-${s.id}`, tint(t.accent, 0.4)).child(
       v_flex()
@@ -1839,6 +2182,10 @@ export class LocalReview extends DiffReview {
     );
   }
 
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   composerCard(t) {
     const c = this.composer,
       busy = this.sending;
@@ -1892,9 +2239,14 @@ export class LocalReview extends DiffReview {
       );
   }
 
+  /**
+   * @param {Theme} t
+   * @returns {El}
+   */
   sidePanel(t) {
     const list = (this.state?.comments ?? []).filter((c) => c.status !== "resolved");
     const resolved = (this.state?.comments ?? []).length - list.length;
+    /** @type {Record<string, number>} */
     const order = { draft: 0, asked: 1, sent: 1 };
     const items = [
       h_flex()
@@ -2004,6 +2356,11 @@ export class LocalReview extends DiffReview {
   }
 
   // Over the review as a popover under its button; Esc and a click beside it close it.
+  /**
+   * @param {Theme} t
+   * @param {() => void} close
+   * @returns {El}
+   */
   aiPanel(t, close) {
     const ai = this.ai;
     return v_flex()
@@ -2046,6 +2403,11 @@ export class LocalReview extends DiffReview {
       );
   }
 
+  /**
+   * @param {Theme} t
+   * @param {() => void} close
+   * @returns {El}
+   */
   startPanel(t, close) {
     const n = this.drafts().length,
       launch = this.launch;

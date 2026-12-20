@@ -17,10 +17,31 @@ import { button, field, iconButton, tag } from "./lib/ui/controls.js";
 // the whole review (shared "inbox.attachments") or for the comment being written (it reopens with them). Notes are saved straight
 // into the review's drafts (shared "inbox.drafts"); what the reader must do is shared "reader.cmd".
 
+/**
+ * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
+ * @typedef {import("./lib/ui/icons.js").IconName} IconName
+ * @typedef {import("./images.js").Attachment} Attachment
+ * @typedef {{ x: number, y: number }} Point
+ * @typedef {{ emoji: string, text: string, tip?: string }} Label a quick label
+ * @typedef {{ type: "COMMENT" | "DELETION" | "GLOBAL_COMMENT", text?: string, originalText?: string, source?: string,
+ *   start?: number, end?: number, images?: Attachment[], isQuickLabel?: boolean, quickLabelTip?: string }} Note
+ *   a draft note, in Plannotator's shape: start, end are offsets into the whole document; source: the Markdown there
+ * @typedef {{ icon: IconName, text: string, sub?: string, action: string, color?: import("./lib/ui/tokens.js").ThemeColor, note?: boolean }} Choice
+ *   a row of the decide popup: note asks for a global comment first, then does action
+ * @typedef {{ review: string, mode?: string, text?: string, src?: string, range?: { start: number, end: number }, port?: number,
+ *   target?: string | null, source?: string, items?: Choice[], then?: string, images?: Attachment[], back?: string, draft?: string,
+ *   at?: Point, point?: Point }} Ask
+ *   what a popup is about: the selection (text as read, src as written, range in the document, source: where) ·
+ *   items: decide's · then: what a global comment is for · back: the mode an attach popup returns to, with draft and images
+ * @typedef {any} El a gpui element
+ */
+
+/** The shared keys: the notes by review, what a reader must do, which side tab to show. */
 export const DRAFTS = "inbox.drafts",
   CMD = "reader.cmd",
   SIDE = "reader.side";
 const SIZE = { comment: [440, 240], global: [460, 240], markup: [264, 44], label: [300, 404], decide: [340, 0], attach: [360, 290] };
+/** The shared key of the pictures sent with the whole review, by review. */
 export const ATTACHED = "inbox.attachments";
 
 // Plannotator's quick labels: the person's own from ~/.plannotator/config.json, else its defaults.
@@ -33,9 +54,12 @@ const FALLBACK = [
   ["🧪", "Needs tests"],
   ["👍", "Looks good"],
 ].map(([emoji, text]) => ({ emoji, text }));
+/** @type {Label[] | null} */
 let labelsCache = null;
+/** Plannotator's quick labels: the person's own, else its defaults. @returns {Promise<Label[]>} */
 export async function quickLabels() {
   if (labelsCache) return labelsCache;
+  /** @type {{ quickLabels?: Label[] }} */
   const config = await fs
     .readFile(`${home()}/.plannotator/config.json`, "utf8")
     .then(JSON.parse)
@@ -51,6 +75,7 @@ export async function quickLabels() {
   return (labelsCache = list.length ? list : FALLBACK);
 }
 
+/** Adds a note to the review's drafts. @param {string} review @param {Note} note */
 export function addNote(review, note) {
   const all = { ...(shared(DRAFTS) ?? {}) };
   all[review] = [...(all[review] ?? []), note];
@@ -60,31 +85,38 @@ export function addNote(review, note) {
 // Open a popup: mode picks what it shows; ask says what it is about ({ review, text?, range?, … }).
 // at: a point in window pixels (as events report it) · key + placement: from the control with that popover key.
 /**
- * @param {any} ask
+ * @param {Ask} ask
  * @param {string} mode comment, global, markup, label, decide, attach
  * @param {{ at?: { x: number, y: number }, point?: any, key?: string, placement?: import("./lib/ui/popover.js").Placement }} [where]
  */
 export function openNote(ask, mode, { at, point, key, placement } = {}) {
   const [width, height] = SIZE[/** @type {keyof typeof SIZE} */ (mode)],
+    /** @type {{ note?: NotePopup }} */
     held = {};
-  togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => state.render(colors()), {
+  togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => /** @type {NotePopup} */ (state).render(colors()), {
     width,
     height: height || 60 + 52 * (ask.items?.length ?? 1),
     at,
     point,
     placement,
-    setup: (cx) => (held.note = new NotePopup(cx, { ...ask, mode, at, point })),
+    setup: (/** @type {any} */ cx) => (held.note = new NotePopup(cx, { ...ask, mode, at, point })),
     onClose: () => held.note?.close(),
   });
 }
 
 // Tell the reader of a review to do something: "send" | "approve" | "approve-discard", or show a side tab.
+/** @param {string} review @param {string} action */
 export const command = (review, action) => setShared(CMD, { review, action, at: Date.now() });
 
+/** One popup of the reader: what it shows follows ask.mode. */
 export class NotePopup {
+  /** @param {any} cx @param {Ask} ask */
   constructor(cx, ask) {
     this.ask = ask;
+    /** @type {Label[] | null} */
     this.labels = null;
+    /** @type {string | null} */
+    this.error = null;
     const m = this.ask?.mode;
     if (m === "comment" || m === "global") {
       this.state = TextareaState.new({ placeholder: m === "global" ? "Add a global comment…" : "Add a comment…", value: this.ask.draft ?? "" });
@@ -99,7 +131,7 @@ export class NotePopup {
       this.path.on("paste_other", (_e, cx) => this.add("clipboard", cx));
     }
     if (m === "label")
-      cx.spawn(async (cx) => {
+      cx.spawn(async (/** @type {any} */ cx) => {
         this.labels = await quickLabels();
         cx.notify();
       });
@@ -110,11 +142,13 @@ export class NotePopup {
     this.path?.release();
     this.state = this.path = null;
   }
+  /** @returns {Attachment[]} */
   get images() {
     return this.ask.images ?? [];
   }
 
   // Back to the comment this was opened from, with the pictures; or onto the whole review.
+  /** @param {Attachment[]} list */
   attach(list) {
     const a = this.ask;
     if (a.back) {
@@ -127,10 +161,11 @@ export class NotePopup {
     this.done();
   }
 
+  /** @param {string} from a path, a URL or "clipboard" @param {any} cx */
   add(from, cx) {
     if (!from) return;
     this.error = null;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         this.attach([await attachment(from)]);
       } catch (e) {
@@ -140,9 +175,10 @@ export class NotePopup {
     });
   }
 
+  /** @param {any} cx */
   browse(cx) {
-    cx.spawn(async (cx) => {
-      const files = await pickFiles({ prompt: "Pictures for the agent", multiple: true }).catch(() => null);
+    cx.spawn(async (/** @type {any} */ cx) => {
+      const files = await pickFiles({ prompt: "Pictures for the agent", multiple: true }).catch(() => /** @type {string[] | null} */ (null));
       if (files?.length) this.attach(files.map((path) => ({ path, name: path.split("/").at(-1) })));
       cx.notify();
     });
@@ -150,14 +186,17 @@ export class NotePopup {
   done() {
     closeOverlay(props()?.overlay);
   }
+  /** A note on the selection. @param {Note} extra @returns {Note} */
   note(extra) {
     const a = this.ask;
     return { originalText: a.text, source: a.src, start: a.range.start, end: a.range.end, ...extra };
   }
+  /** @returns {string} */
   get text() {
     return this.state?.value().trim() ?? "";
   }
 
+  /** @param {any} _cx */
   save(_cx) {
     const a = this.ask,
       text = this.text;
@@ -182,11 +221,17 @@ export class NotePopup {
     this.done();
   }
 
+  /** @param {string} mode */
   switchTo(mode) {
     this.done();
     openNote(this.ask, mode, { at: this.ask.at, point: this.ask.point });
   }
 
+  /**
+   * @param {Theme} t @param {string} id @param {IconName | null} name @param {string} text @param {(e: any, cx: any) => void} onClick
+   * @param {{ sub?: string | null, color?: import("./lib/ui/tokens.js").Color | null }} [options]
+   * @returns {El}
+   */
   item(t, id, name, text, onClick, { sub = null, color = null } = {}) {
     return h_flex()
       .id(id)
@@ -220,6 +265,7 @@ export class NotePopup {
       );
   }
 
+  /** @param {Theme} t @param {any} [_cx] @returns {El} */
   render(t, _cx) {
     const a = this.ask;
     if (!a?.review) return div();
@@ -245,11 +291,12 @@ export class NotePopup {
                 if (it.note) openNote({ review: a.review, then: it.action }, "global", { at: a.at, point: a.point });
                 else command(a.review, it.action);
               },
-              { sub: it.sub, color: it.color ? (t[it.color] ?? it.color) : null },
+              { sub: it.sub, color: it.color ? /** @type {import("./lib/ui/tokens.js").Color} */ (t[it.color] ?? it.color) : null },
             ),
           ),
         );
     if (a.mode === "markup") {
+      /** @type {(id: string, name: IconName, tip: string, color: import("./lib/ui/tokens.js").Color, onClick: () => void) => El} */
       const tool = (id, name, tip, color, onClick) => iconButton(id, name, tip, onClick, { tone: color });
       const bar = () => div().w(1).h(20).mx(3).bg(t.border);
       return shell.child(
@@ -259,7 +306,7 @@ export class NotePopup {
           .items_center()
           .child(
             tool("nt-copy", "copy", "Copy", t.muted, () => {
-              exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", a.text]).catch(() => null);
+              exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", a.text]).catch(() => /** @type {null} */ (null));
               this.done();
             }),
           )
@@ -378,7 +425,7 @@ export class NotePopup {
         );
     const global = a.mode === "global",
       typed = Boolean(this.text) || this.images.length > 0;
-    const verb = global ? ({ approve: "Approve", changes: "Request changes", send: "Send" }[a.then] ?? "Add") : "Save";
+    const verb = global ? (/** @type {Record<string, string>} */ ({ approve: "Approve", changes: "Request changes", send: "Send" })[a.then] ?? "Add") : "Save";
     return shell
       .child(
         h_flex()

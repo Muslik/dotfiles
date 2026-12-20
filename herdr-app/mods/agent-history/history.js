@@ -29,37 +29,90 @@ import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { icon, programIcon } from "./lib/ui/icons.js";
 import { button, count, dot, empty, failure, field, iconButton, loading, segments, tag } from "./lib/ui/controls.js";
 
+/**
+ * @typedef {Record<import("./lib/ui/tokens.js").ThemeColor, import("./lib/ui/tokens.js").Color>} Theme
+ * @typedef {import("./sessions.js").Session} Session
+ * @typedef {import("./sessions.js").Detail} Detail
+ * @typedef {import("./sessions.js").KnownAgent} KnownAgent
+ * @typedef {{ key: string, label?: string, tip?: string, h?: number, n?: number, open?: number, folded?: boolean, session?: Session }} Row
+ *   a group's header (label, tip, h: its height, n sessions, open: how many run, folded) or a session's row
+ * @typedef {Omit<import("./lib/ui/menu.js").MenuItem, "onSelect"> & { run: (cx: any) => void }} Action a menu item, run as the panel's task
+ * @typedef {any} El a gpui element
+ */
+
 const ROW = 120,
   HEAD = 34,
   DAY = 86400000,
   NARROW = 430,
   TURNS = 3;
 const PROSE = "Geist"; // sessions are prose: the app's own proportional font, whatever the rest uses
+/** @param {string | null | undefined} path @param {string | null} root */
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
+/** @param {number} n @param {string} word */
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** How long ago: "now", "5m", "3h", "2d", "4mo". @param {number} at ms since the epoch */
 export function ago(at) {
   const m = Math.floor((Date.now() - at) / 60000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : m < 43200 ? `${Math.floor(m / 1440)}d` : `${Math.floor(m / 43200)}mo`;
 }
 
+/** The Sessions part of the Agents panel: past and running agent sessions, grouped, searched and acted on. */
 export class HistoryPanel {
+  /** @param {any} cx */
   constructor(cx) {
     this.id = `h${Math.random().toString(36).slice(2)}`;
+    /** "worktree" | "project" | "all" @type {string} */
     this.scope = "worktree";
     this.by = localStorage.getItem("by") ?? "project"; // what the list is grouped by: project | date
+    /** @type {Set<string>} */
     this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]"));
     this.archived = false;
+    /** @type {string | null} */
     this.agent = null; // only this agent's
+    /** @type {Session[] | null} */
     this.list = null;
+    /** @type {string | null} */
+    this.error = null;
+    /** @type {string | null} */
     this.open = null; // key of the unfolded session
+    /** @type {Map<string, { at: number, data?: Detail, error?: string }>} */
     this.details = new Map(); // key -> { data } | { error }, for the log as it was then
+    /** @type {{ text: string, keys: Set<string> } | null} */
     this.matches = null; // what a search through whole sessions found: { text, keys }
+    /** @type {Record<string, KnownAgent | null>} */
     this.icons = {};
+    /** @type {Map<string, number>} */
     this.heights = new Map();
+    /** @type {Map<string, number>} */
     this.at = new Map(); // row key -> its place among the drawn children
+    /** @type {((cx: any) => void)[]} */
     this.todo = [];
+    /** @type {Set<string>} */
     this.starting = new Set();
+    this.loading = false;
+    this.searching = false;
+    this.typing = false;
+    /** @type {string | null} */
+    this.shownFor = null;
+    /** @type {Row[]} */
+    this.shownRows = [];
+    /** @type {{ active: number, archived: number } | null} */
+    this.counts = null;
+    /** @type {string[] | null} */
+    this.groups = null;
+    /** @type {Session[] | null} */
+    this.listed = null;
+    /** @type {string | null} */
+    this.progress = null;
+    /** @type {number | null} */
+    this.width = null;
+    /** @type {string | null} */
+    this.hover = null;
+    /** @type {string | null} */
+    this.drawn = null;
+    /** @type {string | null} */
+    this.drawnFor = null;
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.filter = InputState.new({ placeholder: "Search sessions (↵ looks inside)" });
@@ -77,12 +130,12 @@ export class HistoryPanel {
     });
     if (checking()) return;
     for (const key of Object.keys(NAMES))
-      cx.spawn(async (cx) => {
-        this.icons[key] = await agentFor(key).catch(() => null);
+      cx.spawn(async (/** @type {any} */ cx) => {
+        this.icons[key] = await agentFor(key).catch(() => /** @type {KnownAgent | null} */ (null));
         cx.notify();
       });
     this.load(cx);
-    cx.spawn(async (cx) => {
+    cx.spawn(async () => {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") this.handle.focus();
@@ -90,7 +143,7 @@ export class HistoryPanel {
       }
     });
     let beat = 0;
-    cx.timer.every(100, (cx) => {
+    cx.timer.every(100, (/** @type {any} */ cx) => {
       for (const fn of this.todo.splice(0)) fn(cx);
       if (window()?.visible === false || !panelShown("agents")) return;
       if (takeFocus("agents", this)) this.handle.focus();
@@ -102,14 +155,16 @@ export class HistoryPanel {
   close() {}
 
   // Menus and dialogs close with what they start: it runs as the panel's own task.
+  /** @param {(cx: any) => void} fn */
   act(fn) {
     this.todo.push(fn);
   }
 
+  /** @param {any} cx */
   load(cx) {
     if (this.loading) return;
     this.loading = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         Object.assign(this, await loadSessions(this.list ?? []));
       } catch (e) {
@@ -124,8 +179,10 @@ export class HistoryPanel {
   }
 
   // Does something to sessions, then looks again. Errors stay in view.
+  /** @param {(cx: any) => Promise<unknown>} job @param {any} cx */
   change(job, cx) {
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
+      /** @type {string | null} */
       let failed = null;
       try {
         await job(cx);
@@ -140,12 +197,13 @@ export class HistoryPanel {
     });
   }
 
+  /** Looks for the filter's text inside the sessions. @param {any} cx */
   search(cx) {
     const text = this.filter.value().trim();
     if (!text || this.searching) return;
     this.searching = true;
     cx.notify();
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         const found = await searchAll(text);
         if (this.filter.value().trim() === text) this.matches = { text, keys: new Set(found) };
@@ -158,12 +216,13 @@ export class HistoryPanel {
     });
   }
 
+  /** @param {Session} s @param {any} cx */
   unfold(s, cx) {
     const key = keyOf(s);
     this.open = key;
     cx.notify();
     if (this.details.get(key)?.at === s.at) return;
-    cx.spawn(async (cx) => {
+    cx.spawn(async (/** @type {any} */ cx) => {
       try {
         this.details.set(key, { at: s.at, data: await loadDetail(s) });
       } catch (e) {
@@ -173,6 +232,7 @@ export class HistoryPanel {
     });
   }
 
+  /** @param {Session} s @param {any} cx */
   toggle(s, cx) {
     if (this.open === keyOf(s)) {
       this.open = null;
@@ -182,20 +242,23 @@ export class HistoryPanel {
 
   // ---- what is listed
 
+  /** The folder of the panel's worktree. @returns {string | null} */
   folder() {
     return gitSource()?.cwd ?? null;
   }
 
+  /** @returns {(s: Session) => boolean} */
   inScope() {
     if (this.scope === "all") return () => true;
     const folder = this.folder(),
       place = folder && locate(folder);
     if (!place) return (s) => inside(s.cwd, folder);
-    const at = (cwd) => place.list.filter((w) => inside(cwd, w.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    const at = (/** @type {string} */ cwd) => place.list.filter((w) => inside(cwd, w.path)).sort((a, b) => b.path.length - a.path.length)[0];
     return this.scope === "project" ? (s) => s.project === place.main || Boolean(at(s.cwd)) : (s) => at(s.cwd)?.path === place.current.path;
   }
 
   // Worked out when something changed, not in every render.
+  /** The rows to draw. @returns {Row[]} */
   sessions() {
     const state = [
       this.by,
@@ -220,7 +283,9 @@ export class HistoryPanel {
           ? this.matches.keys.has(keyOf(s))
           : words.every((w) => `${s.title} ${s.text} ${s.branch ?? ""} ${s.cwd} ${s.model ?? ""}`.toLowerCase().includes(w))),
     );
-    const day = (s) => (s.at >= today ? "Today" : s.at >= today - 6 * DAY ? "This week" : s.at >= today - 29 * DAY ? "This month" : "Older");
+    const day = (/** @type {Session} */ s) =>
+      s.at >= today ? "Today" : s.at >= today - 6 * DAY ? "This week" : s.at >= today - 29 * DAY ? "This month" : "Older";
+    /** @type {Map<string, { key: string, label: string, tip: string, of: Session[] }>} */
     const groups = new Map(),
       finding = Boolean(words.length);
     for (const s of list) {
@@ -230,6 +295,7 @@ export class HistoryPanel {
         groups.set(key, { key, label: this.by === "project" ? s.projectName : day(s), tip: this.by === "project" ? s.project : "", of: [] });
       groups.get(key).of.push(s);
     }
+    /** @type {Row[]} */
     const rows = [];
     for (const { of, ...g } of groups.values()) {
       const folded = !finding && this.folded.has(g.key); // what was searched for is never hidden
@@ -244,11 +310,12 @@ export class HistoryPanel {
   // ---- actions
 
   // Once per click: the list shows it as running only a few seconds later.
+  /** @param {Session} s @param {{ fork?: boolean, newTab?: boolean }} options @param {any} cx */
   resume(s, options, cx) {
     const key = keyOf(s);
     if (this.starting.has(key)) return;
     this.starting.add(key);
-    this.change(async (cx) => {
+    this.change(async (/** @type {any} */ cx) => {
       try {
         await resume(s, { fallback: this.folder(), ...options });
         await cx.sleep(4000);
@@ -259,15 +326,18 @@ export class HistoryPanel {
   }
 
   // Menu items run as the panel's own task (act): the menu's popup goes before they finish.
+  /** @param {Action[]} list @returns {import("./lib/ui/menu.js").MenuItem[]} */
   items(list) {
     return list.map(({ run, ...it }) => ({ ...it, onSelect: () => this.act(run) }));
   }
 
+  /** @param {Session} s */
   menuItems(s) {
     const here = Boolean(paneOf(s)),
       live = Boolean(s.live),
-      copy = (text) => (cx) => cx.write_to_clipboard(text);
-    return this.items([
+      copy = (/** @type {string} */ text) => (/** @type {any} */ cx) => cx.write_to_clipboard(text);
+    /** @type {Action[]} */
+    const list = [
       here
         ? { label: "Go to its tab", icon: "terminal", run: () => goTo(s) }
         : { label: "Resume", icon: "play", disabled: live, hint: live ? "running elsewhere" : "", run: (cx) => this.resume(s, {}, cx) },
@@ -275,13 +345,13 @@ export class HistoryPanel {
       { label: "Fork as a new session", icon: "git-branch", disabled: !canFork(s), run: (cx) => this.resume(s, { fork: true, newTab: true }, cx) },
       { label: "Hand off to another agent…", icon: "bot", disabled: !readable(s), run: () => handoff(this, s) },
       { label: "Rename…", icon: "square-pen", separated: true, run: () => renameSession(this, s) },
-      { label: "Copy resume command", icon: "copy", run: (cx) => cx.spawn(async (cx) => cx.write_to_clipboard(await this.command(s))) },
+      { label: "Copy resume command", icon: "copy", run: (cx) => cx.spawn(async (/** @type {any} */ cx) => cx.write_to_clipboard(await this.command(s))) },
       { label: "Copy session ID", icon: "copy", run: copy(s.id) },
       ...(s.log
-        ? [
+        ? /** @type {Action[]} */ ([
             { label: "Open log", icon: "file-text", run: () => openLog(s.log) },
             { label: "Reveal log in Finder", icon: "folder-open", run: () => exec("open", ["-R", s.log]) },
-          ]
+          ])
         : []),
       {
         label: s.archived ? "Move out of the archive" : "Archive",
@@ -298,31 +368,37 @@ export class HistoryPanel {
         confirm: toTrash(s) ? "Move to the Trash?" : "Delete for good?",
         run: (cx) => this.change(() => remove(s), cx),
       },
-    ]);
+    ];
+    return this.items(list);
   }
 
+  /** The shell line that resumes it where it was. @param {Session} s @returns {Promise<string>} */
   async command(s) {
     return `cd ${shellLine([s.start || s.cwd || "."])} && ${shellLine(await resumeArgv(s))}`;
   }
 
+  /** The filter button's menu: grouping, folding, which agent, tidying up. */
   filterMenu() {
     const old = (this.listed ?? []).filter((s) => !s.live && !s.archived && s.at < Date.now() - 30 * DAY),
       found = new Set((this.list ?? []).map((s) => s.agent));
     openMenu(
       "ah-filter",
       this.items([
-        ...[
+        .../** @type {[string, string][]} */ ([
           ["project", "Group by project"],
           ["date", "Group by date"],
-        ].map(([by, label]) => ({
-          label,
-          checked: this.by === by,
-          run: (cx) => {
-            this.by = by;
-            localStorage.setItem("by", by);
-            cx.notify();
-          },
-        })),
+        ]).map(
+          ([by, label]) =>
+            /** @type {Action} */ ({
+              label,
+              checked: this.by === by,
+              run: (cx) => {
+                this.by = by;
+                localStorage.setItem("by", by);
+                cx.notify();
+              },
+            }),
+        ),
         {
           label: "Fold all",
           icon: "chevron-right",
@@ -341,17 +417,20 @@ export class HistoryPanel {
             cx.notify();
           },
         },
-        ...[[null, "All"], ...Object.entries(NAMES).filter(([k]) => found.has(k))].map(([key, label], i) => ({
-          label,
-          lead: key ? programIcon(this.icons[key]) : undefined,
-          separated: i === 0,
-          checked: this.agent === key,
-          hint: String((this.list ?? []).filter((s) => !key || s.agent === key).length),
-          run: (cx) => {
-            this.agent = key;
-            cx.notify();
-          },
-        })),
+        .../** @type {[string | null, string][]} */ ([[null, "All"], ...Object.entries(NAMES).filter(([k]) => found.has(k))]).map(
+          ([key, label], i) =>
+            /** @type {Action} */ ({
+              label,
+              lead: key ? programIcon(this.icons[key]) : undefined,
+              separated: i === 0,
+              checked: this.agent === key,
+              hint: String((this.list ?? []).filter((s) => !key || s.agent === key).length),
+              run: (cx) => {
+                this.agent = key;
+                cx.notify();
+              },
+            }),
+        ),
         {
           label: "Archive older than 30 days",
           icon: "archive",
@@ -360,7 +439,7 @@ export class HistoryPanel {
           hint: old.length ? String(old.length) : "",
           confirm: `Archive ${plural(old.length, "session")}?`,
           run: (cx) =>
-            this.change(async (cx) => {
+            this.change(async (/** @type {any} */ cx) => {
               let skipped = 0;
               for (const [i, s] of old.entries()) {
                 this.progress = `Archiving ${i + 1} of ${old.length}…`;
@@ -383,12 +462,14 @@ export class HistoryPanel {
 
   // ---- drawing
 
+  /** The part of the list near the view, in px: [from, to]. @returns {number[]} */
   stretch() {
     const y = this.scroll.offset().y,
       seen = this.scroll.viewport_size().height || 900;
     return [Math.floor((y - 400) / 200) * 200, Math.ceil((y + seen + 400) / 200) * 200];
   }
 
+  /** @param {Session} s */
   meta(s) {
     return [
       NAMES[s.agent],
@@ -402,8 +483,10 @@ export class HistoryPanel {
   }
 
   // At most so many lines, cut where they would end: about 6.3 px to a letter of this font at 12 px. taken: the paddings.
+  /** @param {string} text @param {number} lines @param {number} taken @returns {El} */
   clamp(text, lines, taken) {
     const fits = Math.max(24, Math.floor(((this.width ?? NARROW) - taken) / 6.3)),
+      /** @type {string[]} */
       out = [];
     let left = lines;
     for (const line of text.split("\n")) {
@@ -428,6 +511,7 @@ export class HistoryPanel {
       );
   }
 
+  /** @param {Theme} t @param {Row} r @returns {El} */
   header(t, r) {
     const open = !r.folded;
     return h_flex()
@@ -471,6 +555,7 @@ export class HistoryPanel {
   }
 
   // The checkout a session worked in: { name, here }.
+  /** @param {Session} s @returns {{ name: string, here: boolean }} */
   place(s) {
     const folder = this.folder(),
       at = s.cwd && locate(s.cwd),
@@ -481,11 +566,13 @@ export class HistoryPanel {
     };
   }
 
+  /** @param {Theme} t @param {Session} s @returns {El} */
   row(t, s) {
     const key = keyOf(s),
       open = this.open === key,
       hover = this.hover === key,
       status = agents().find((a) => a.address === s.live?.terminal)?.status ?? (s.live ? (s.live.status === "busy" ? "working" : "idle") : null);
+    /** @type {(id: string, name: import("./lib/ui/icons.js").IconName, tip: string, act: (cx: any) => void, popover?: string) => El} */
     const small = (id, name, tip, act, popover) => iconButton(`${id}-${key}`, name, tip, (_e, cx) => act(cx), { size: "sm", popover });
     return v_flex()
       .id(`as-${key}`)
@@ -520,7 +607,7 @@ export class HistoryPanel {
               .items_center()
               .when(Boolean(status), (el) =>
                 el.child(
-                  dot(["working", "blocked", "done"].includes(status) ? status : "done", { size: 7 })
+                  dot(/** @type {import("./lib/ui/tokens.js").Tone} */ (["working", "blocked", "done"].includes(status) ? status : "done"), { size: 7 })
                     .id(`as-dot-${key}`)
                     .tooltip(`${status === "idle" ? "Open" : status[0].toUpperCase() + status.slice(1)}${paneOf(s) ? "" : " · in another app"}`),
                 ),
@@ -567,11 +654,13 @@ export class HistoryPanel {
       .when(open, (el) => el.child(this.card(t, s)));
   }
 
+  /** The unfolded session: its actions, first prompt, latest turns, subagents and worktree. @param {Theme} t @param {Session} s @returns {El} */
   card(t, s) {
     const d = this.details.get(keyOf(s)),
       live = Boolean(s.live),
       here = Boolean(paneOf(s)),
       place = this.place(s);
+    /** @type {(name: import("./lib/ui/icons.js").IconName, label: string) => El} */
     const section = (name, label) =>
       h_flex()
         .pt(8)
@@ -582,7 +671,9 @@ export class HistoryPanel {
         .text_color(t.dim)
         .child(icon(name, { size: ICON.sm }))
         .child(label);
-    const box = (id) => v_flex().id(id).px(11).py(9).gap(5).rounded(RADIUS.menu).bg(tint(t.foreground, 0.03)).border_1().border_color(tint(t.foreground, 0.05));
+    const box = (/** @type {string} */ id) =>
+      v_flex().id(id).px(11).py(9).gap(5).rounded(RADIUS.menu).bg(tint(t.foreground, 0.03)).border_1().border_color(tint(t.foreground, 0.05));
+    /** @type {(id: string, who: string, text: string, lines: number, aside?: El) => El} */
     const says = (id, who, text, lines, aside = null) =>
       box(id)
         .child(
@@ -730,6 +821,7 @@ export class HistoryPanel {
       );
   }
 
+  /** @param {any} e @param {any} cx */
   key(e, cx) {
     if (e.key === "escape") {
       if (this.typing) {
@@ -750,12 +842,14 @@ export class HistoryPanel {
     cx.notify();
   }
 
+  /** @param {Theme} t @returns {El} */
   render(t) {
     const rows = this.sessions(),
       c = this.counts ?? { active: 0, archived: 0 },
       [from, to] = this.stretch();
     this.drawn = `${from}|${to}`;
     this.drawnFor = this.folder();
+    /** @type {El[]} */
     const drawn = [];
     this.at = new Map();
     let top = 0,
@@ -854,7 +948,7 @@ export class HistoryPanel {
                     cx.notify();
                   },
                   { kind: "ghost", size: "sm", icon: "archive", tip: this.archived ? "Back to the others" : "Show the archive" },
-                ).when(this.archived, (el) => el.text_color(t.accent)),
+                ).when(this.archived, (/** @type {El} */ el) => el.text_color(t.accent)),
               )
               .child(
                 iconButton("ah-filter", "filter", this.agent ? `Only ${NAMES[this.agent]}` : "Agents, tidy up", () => this.filterMenu(), {
@@ -883,7 +977,7 @@ export class HistoryPanel {
           .child(
             field("ah-search", Input.new(this.filter).w_full().text_color(t.foreground), { icon: "search" }).when(
               Boolean(this.searching || this.matches),
-              (el) =>
+              (/** @type {El} */ el) =>
                 el.child(
                   div()
                     .flex_none()
@@ -948,6 +1042,7 @@ export class HistoryPanel {
 }
 
 // Markdown marks say nothing in a few clamped lines.
+/** @param {string} text */
 const tidy = (text) =>
   text
     .slice(0, 1500)
