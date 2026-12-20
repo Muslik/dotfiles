@@ -1,41 +1,37 @@
-import { exec } from "herdr";
-import { blockersOf, findJql, isLong, valueText } from "./task-data.js";
-import { readSecret, saveSecret } from "../config/secrets.js";
+// @ts-check
+import * as http from "./http.js";
+import { blockersOf, findJql, isLong, valueText } from "./jira-data.js";
 
 // Jira Server/Data Center REST v2 + Agile, with a personal access token kept in the Keychain.
 export const DEFAULT_JIRA = "https://jira.twiket.com";
 const KEYCHAIN_SERVICE = "herdr-jira";
-export const readJiraToken = (server) => readSecret(KEYCHAIN_SERVICE, server);
-export const saveJiraToken = (server, token) => saveSecret(KEYCHAIN_SERVICE, server, token, "Herdr Jira token");
+/** @param {string} server */
+export const readJiraToken = (server) => http.token(KEYCHAIN_SERVICE, server);
+/** @param {string} server @param {string} token */
+export const saveJiraToken = (server, token) => http.saveToken(KEYCHAIN_SERVICE, server, token, "Herdr Jira token");
 
-export class JiraError extends Error {
-  constructor(status, url, detail) {
-    super(detail ? `HTTP ${status}: ${detail}`
-      : status === 403 ? "Jira refuses connections from this network (403). Is the VPN on?" : `HTTP ${status} on ${url}`);
-    this.status = status;
-    this.detail = detail;
-  }
-}
-
+/**
+ * A client for one Jira: every call rejects with an http.ServiceError when Jira says no; a 401 drops the kept token.
+ * @param {string} server
+ * @param {string} token
+ */
 export function jira(server, token) {
   const base = server.replace(/\/+$/, "");
+  /** @param {string} path @param {string} [method] @param {unknown} [body] @returns {Promise<any>} */
   async function request(path, method = "GET", body) {
-    const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    const r = await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-    const text = await r.text();
-    if (!r.ok) {
-      let detail = null;
-      try {
-        const j = JSON.parse(text);
-        detail = [...(j.errorMessages ?? []), ...Object.values(j.errors ?? {})].join("; ") || null;
-      } catch {}
-      throw new JiraError(r.status, path, detail);
+    try {
+      return await http.request(`${base}${path}`, { auth: { bearer: token }, method, body });
+    } catch (e) {
+      if (e instanceof http.ServiceError && e.status === 401) http.forgetToken(KEYCHAIN_SERVICE, server);
+      throw e;
     }
-    return text ? JSON.parse(text) : {};
   }
-  const q = (params) => Object.entries(params).filter(([, v]) => v !== undefined && v !== null)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  /** @param {Record<string, any>} params */
+  const q = (params) =>
+    Object.entries(params)
+      .filter(([, v]) => v !== undefined && v !== null)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join("&");
   let fieldIds = null;
 
   const api = {
@@ -52,19 +48,33 @@ export function jira(server, token) {
     },
 
     // Every field of this Jira, to choose from.
-    fieldList: async () => (await request("/rest/api/2/field")).map((f) => ({ id: f.id, name: f.name, long: isLong(f), type: isLong(f) ? "text" : f.schema?.items ?? f.schema?.type ?? "" })),
+    fieldList: async () =>
+      (await request("/rest/api/2/field")).map((f) => ({
+        id: f.id,
+        name: f.name,
+        long: isLong(f),
+        type: isLong(f) ? "text" : (f.schema?.items ?? f.schema?.type ?? ""),
+      })),
 
     // One task for the PR panel: what every Jira has, and the chosen fields by id.
     async task(key, ids) {
       const epic = (await api.fields()).epic;
       const fields = ["summary", "status", "issuetype", "assignee", "issuelinks", "description", "comment", "parent", epic, ...ids].filter(Boolean).join(",");
-      const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`), x = i.fields ?? {};
+      const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`),
+        x = i.fields ?? {};
       return {
-        key: i.key, summary: x.summary ?? "", status: x.status?.name ?? "", type: x.issuetype?.name ?? "", assignee: x.assignee?.displayName ?? null,
+        key: i.key,
+        summary: x.summary ?? "",
+        status: x.status?.name ?? "",
+        type: x.issuetype?.name ?? "",
+        assignee: x.assignee?.displayName ?? null,
         blockers: blockersOf(x.issuelinks),
         texts: [x.description, ...(x.comment?.comments ?? []).map((c) => c.body)].filter(Boolean),
-        parent: x.parent?.key ?? null, epic: (epic && x[epic]) || null,
-        values: Object.fromEntries(ids.map((id) => [id, { text: valueText(x[id]), html: typeof i.renderedFields?.[id] === "string" ? i.renderedFields[id] : null }])),
+        parent: x.parent?.key ?? null,
+        epic: (epic && x[epic]) || null,
+        values: Object.fromEntries(
+          ids.map((id) => [id, { text: valueText(x[id]), html: typeof i.renderedFields?.[id] === "string" ? i.renderedFields[id] : null }]),
+        ),
       };
     },
 
@@ -72,17 +82,26 @@ export function jira(server, token) {
     async ancestor(key) {
       const epic = (await api.fields()).epic;
       const [i, remote] = await Promise.all([
-        request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields: ["summary", "status", "issuetype", "description", "comment", "parent", epic].filter(Boolean).join(",") })}`),
+        request(
+          `/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields: ["summary", "status", "issuetype", "description", "comment", "parent", epic].filter(Boolean).join(",") })}`,
+        ),
         api.remoteLinks(key),
       ]);
       const x = i.fields ?? {};
-      return { key: i.key, summary: x.summary ?? "", status: x.status?.name ?? "", type: x.issuetype?.name ?? "",
-        parent: x.parent?.key ?? null, epic: (epic && x[epic]) || null,
-        texts: [x.description, ...(x.comment?.comments ?? []).map((c) => c.body), ...remote].filter(Boolean) };
+      return {
+        key: i.key,
+        summary: x.summary ?? "",
+        status: x.status?.name ?? "",
+        type: x.issuetype?.name ?? "",
+        parent: x.parent?.key ?? null,
+        epic: (epic && x[epic]) || null,
+        texts: [x.description, ...(x.comment?.comments ?? []).map((c) => c.body), ...remote].filter(Boolean),
+      };
     },
 
     // Pages linked to the task outside its text: Confluence puts the pages that mention it here.
-    remoteLinks: async (key) => ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/remotelink`).catch(() => [])) ?? []).map((r) => r.object?.url).filter(Boolean),
+    remoteLinks: async (key) =>
+      ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/remotelink`).catch(() => [])) ?? []).map((r) => r.object?.url).filter(Boolean),
 
     async cardFields() {
       const f = await api.fields();
@@ -111,7 +130,8 @@ export function jira(server, token) {
         const keys = [...new Set((found.sections ?? []).flatMap((x) => x.issues ?? []).map((x) => x.key))].filter((k) => k.split("-")[1].startsWith(s.number));
         return keys.length ? api.search([`key in (${keys.join(", ")})`, ...s.extra].join(" AND ") + " ORDER BY updated DESC", 30) : [];
       }
-      const lists = await Promise.all(s.jql.map((jql) => api.search(jql, 30))), seen = new Set();
+      const lists = await Promise.all(s.jql.map((jql) => api.search(jql, 30))),
+        seen = new Set();
       return lists.flat().filter((c) => !seen.has(c.key) && seen.add(c.key));
     },
 
@@ -121,7 +141,8 @@ export function jira(server, token) {
     },
 
     async card(i) {
-      const f = await api.fields(), x = i.fields ?? {};
+      const f = await api.fields(),
+        x = i.fields ?? {};
       return {
         key: i.key,
         summary: x.summary ?? "",
@@ -133,8 +154,8 @@ export function jira(server, token) {
         parent: x.parent?.key ?? null,
         assignee: x.assignee?.displayName ?? null,
         assigneeName: x.assignee?.name ?? null,
-        reviewerName: f.reviewer ? x[f.reviewer]?.name ?? null : null,
-        testerName: f.tester ? x[f.tester]?.name ?? null : null,
+        reviewerName: f.reviewer ? (x[f.reviewer]?.name ?? null) : null,
+        testerName: f.tester ? (x[f.tester]?.name ?? null) : null,
         updated: x.updated ? Date.parse(x.updated) : 0,
       };
     },
@@ -149,16 +170,21 @@ export function jira(server, token) {
         request(`/rest/greenhopper/1.0/rapidviewconfig/editmodel.json?${q({ rapidViewId: id })}`).catch(() => ({})),
       ]);
       return {
-        id, name: info.name, type: info.type,
+        id,
+        name: info.name,
+        type: info.type,
         columns: (config.columnConfig?.columns ?? []).map((c) => ({ name: c.name, statusIds: c.statuses.map((s) => s.id) })),
         quickFilters: (model.quickFilterConfig?.quickFilters ?? []).map((f) => ({ id: f.id, name: f.name, query: f.query })),
-        baseJql: info.type === "scrum" ? "sprint in openSprints()" : config.subQuery?.query ?? null,
+        baseJql: info.type === "scrum" ? "sprint in openSprints()" : (config.subQuery?.query ?? null),
       };
     },
 
     async boardIssues(board, quickFilterId, limit = 500) {
       const filter = board.quickFilters.find((f) => f.id === quickFilterId)?.query;
-      const jql = [board.baseJql, filter].filter(Boolean).map((x) => `(${x})`).join(" AND ");
+      const jql = [board.baseJql, filter]
+        .filter(Boolean)
+        .map((x) => `(${x})`)
+        .join(" AND ");
       const fields = await api.cardFields();
       const out = [];
       for (let startAt = 0; ;) {
@@ -173,33 +199,72 @@ export function jira(server, token) {
     // One issue for the detail pane: rendered description and comments, links, subtasks.
     async issue(key) {
       const f = await api.fields();
-      const fields = ["summary", "status", "issuetype", "assignee", "reporter", "parent", "description", "comment", "issuelinks", "subtasks", "updated", f.reviewer, f.tester, f.sprint].filter(Boolean).join(",");
+      const fields = [
+        "summary",
+        "status",
+        "issuetype",
+        "assignee",
+        "reporter",
+        "parent",
+        "description",
+        "comment",
+        "issuelinks",
+        "subtasks",
+        "updated",
+        f.reviewer,
+        f.tester,
+        f.sprint,
+      ]
+        .filter(Boolean)
+        .join(",");
       const i = await request(`/rest/api/2/issue/${encodeURIComponent(key)}?${q({ fields, expand: "renderedFields" })}`);
-      const x = i.fields ?? {}, rf = i.renderedFields ?? {};
+      const x = i.fields ?? {},
+        rf = i.renderedFields ?? {};
       const sprints = f.sprint ? (x[f.sprint] ?? []).map((s) => /name=([^,\]]+)/.exec(String(s))?.[1] ?? s?.name).filter(Boolean) : [];
       return {
-        key: i.key, summary: x.summary ?? "", status: x.status?.name ?? "", type: x.issuetype?.name ?? "",
+        key: i.key,
+        summary: x.summary ?? "",
+        status: x.status?.name ?? "",
+        type: x.issuetype?.name ?? "",
         parent: x.parent ? { key: x.parent.key, summary: x.parent.fields?.summary ?? "" } : null,
-        assignee: x.assignee?.displayName ?? null, reporter: x.reporter?.displayName ?? null,
-        reviewer: f.reviewer ? x[f.reviewer]?.displayName ?? null : null,
-        tester: f.tester ? x[f.tester]?.displayName ?? null : null,
+        assignee: x.assignee?.displayName ?? null,
+        reporter: x.reporter?.displayName ?? null,
+        reviewer: f.reviewer ? (x[f.reviewer]?.displayName ?? null) : null,
+        tester: f.tester ? (x[f.tester]?.displayName ?? null) : null,
         sprint: sprints.at(-1) ?? null,
         descriptionHtml: rf.description ?? "",
         comments: (x.comment?.comments ?? []).map((c, n) => ({
-          id: c.id, author: c.author?.displayName ?? "?", created: Date.parse(c.created), html: rf.comment?.comments?.[n]?.body ?? c.body ?? "",
+          id: c.id,
+          author: c.author?.displayName ?? "?",
+          created: Date.parse(c.created),
+          html: rf.comment?.comments?.[n]?.body ?? c.body ?? "",
         })),
         links: [
           ...(x.subtasks ?? []).map((s) => ({ kind: "subtask", key: s.key, summary: s.fields?.summary ?? "", status: s.fields?.status?.name ?? "" })),
-          ...(x.issuelinks ?? []).map((l) => {
-            const other = l.outwardIssue ?? l.inwardIssue;
-            return { kind: l.outwardIssue ? l.type?.outward : l.type?.inward, key: other?.key, summary: other?.fields?.summary ?? "", status: other?.fields?.status?.name ?? "" };
-          }).filter((l) => l.key),
+          ...(x.issuelinks ?? [])
+            .map((l) => {
+              const other = l.outwardIssue ?? l.inwardIssue;
+              return {
+                kind: l.outwardIssue ? l.type?.outward : l.type?.inward,
+                key: other?.key,
+                summary: other?.fields?.summary ?? "",
+                status: other?.fields?.status?.name ?? "",
+              };
+            })
+            .filter((l) => l.key),
         ],
       };
     },
 
-    transitions: async (key) => ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`)).transitions ?? [])
-      .map((t) => ({ id: t.id, name: t.name, to: t.to?.name ?? "", required: Object.entries(t.fields ?? {}).filter(([, v]) => v.required).map(([id, v]) => ({ id, name: v.name })) })),
+    transitions: async (key) =>
+      ((await request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`)).transitions ?? []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        to: t.to?.name ?? "",
+        required: Object.entries(t.fields ?? {})
+          .filter(([, v]) => v.required)
+          .map(([id, v]) => ({ id, name: v.name })),
+      })),
     transition: (key, id) => request(`/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, "POST", { transition: { id } }),
     comment: (key, body) => request(`/rest/api/2/issue/${encodeURIComponent(key)}/comment`, "POST", { body }),
   };

@@ -1,31 +1,42 @@
-import { exec } from "herdr";
-import { readSecret, saveSecret } from "./lib/config/secrets.js";
+// @ts-check
+import * as http from "./http.js";
 
 // Loop (Mattermost) for the Task tab: read only. The token is in the macOS Keychain (service herdr-loop,
 // account: the Loop host).
 
 export const LOOP = "https://onetwotrip.loop.ru";
 const SERVICE = "herdr-loop";
-const host = (url) => /^https?:\/\/([^/]+)/.exec(url)?.[1];
 
-export const readLoopToken = (url = LOOP) => readSecret(SERVICE, url);
-export const saveLoopToken = (value, url = LOOP) => saveSecret(SERVICE, url, value, "Herdr Loop token");
+export const readLoopToken = (url = LOOP) => http.token(SERVICE, url);
+/** @param {string} value @param {string} [url] */
+export const saveLoopToken = (value, url = LOOP) => http.saveToken(SERVICE, url, value, "Herdr Loop token");
 
+/**
+ * A read-only Loop client; calls reject with an http.ServiceError, and a 401 drops the kept token.
+ * @param {string} token
+ * @param {string} [base]
+ */
 export function loopClient(token, base = LOOP) {
-  const users = new Map(), channels = new Map();
-  let me = null, team = null;
+  const users = new Map(),
+    channels = new Map();
+  let me = null,
+    team = null;
+  /** @param {string} path @param {unknown} [body] @returns {Promise<any>} */
   async function call(path, body) {
-    const r = await fetch(`${base}/api/v4${path}`, {
-      method: body ? "POST" : "GET",
-      headers: { Accept: "application/json", Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!r.ok) { const e = new Error(`Loop answered ${r.status}`); e.status = r.status; throw e; }
-    return JSON.parse(await r.text());
+    try {
+      return await http.request(`${base}/api/v4${path}`, { auth: { bearer: token }, method: body ? "POST" : "GET", body });
+    } catch (e) {
+      if (e instanceof http.ServiceError && e.status === 401) http.forgetToken(SERVICE, base);
+      throw e;
+    }
   }
   const api = {
-    async me() { return me ??= await call("/users/me"); },
-    async team() { return team ??= (await call("/users/me/teams"))[0]; },
+    async me() {
+      return (me ??= await call("/users/me"));
+    },
+    async team() {
+      return (team ??= (await call("/users/me/teams"))[0]);
+    },
     async search(key) {
       const t = await api.team();
       return call(`/teams/${t.id}/posts/search`, { terms: `"${key}"`, is_or_search: false, per_page: 60 });
@@ -48,12 +59,15 @@ export function loopClient(token, base = LOOP) {
       const c = await api.channel(channelId);
       if (!c) return "";
       if (c.type === "D") {
-        const mine = (await api.me()).id, other = c.name.split("__").find((x) => x !== mine) ?? mine;
+        const mine = (await api.me()).id,
+          other = c.name.split("__").find((x) => x !== mine) ?? mine;
         return `@${(await api.user(other))?.username ?? "?"}`;
       }
       return c.type === "G" ? "group" : `~${c.display_name || c.name}`;
     },
-    async permalink(root) { return `${base}/${(await api.team()).name}/pl/${root}`; },
+    async permalink(root) {
+      return `${base}/${(await api.team()).name}/pl/${root}`;
+    },
   };
   return api;
 }

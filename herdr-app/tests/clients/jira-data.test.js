@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { blockersOf, findJql, flagsOf, isLong, parseWhy, valueText } from "../../lib/jira/task-data.js";
+import { blockersOf, findJql, flagsOf, isLong, parseWhy, valueText } from "../../lib/clients/jira-data.js";
 
 describe("valueText", () => {
   test.each([

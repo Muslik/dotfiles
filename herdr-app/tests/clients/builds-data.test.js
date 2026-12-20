@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildBase, buildNews, commitState, fixMessage, parseFailures, rootStage } from "../../mods/bitbucket-pr/builds.js";
+import { buildBase, buildNews, commitState, fixMessage, parseFailures, rootStage } from "../../lib/clients/builds-data.js";
 
 const JEST_LOG = `PASS unit src/a.test.ts
 A worker process has failed to exit gracefully

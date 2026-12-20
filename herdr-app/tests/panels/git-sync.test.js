@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { barAction, parseStatus, stagedCount, syncCounts } from "../../lib/git-ui/git.js";
+import { barAction, parseStatus, stagedCount, syncCounts } from "../../lib/clients/git.js";
 
 const status = (...lines) => parseStatus(lines.join("\0"));
 

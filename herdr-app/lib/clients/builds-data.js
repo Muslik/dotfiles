@@ -1,5 +1,5 @@
 // Why a Jenkins build failed, worked out of its pipeline description and the failed step's log, and what the
-// Task tab says about builds. No UI and no Herdr here (tests/panels/builds.test.js).
+// Task tab says about builds. No UI and no Herdr here (tests/clients/builds-data.test.js).
 
 // https://build.twiket.com/job/a/job/b/35/display/redirect -> https://build.twiket.com/job/a/job/b/35/
 export function buildBase(url) {
@@ -16,8 +16,12 @@ export function rootStage(describe) {
 }
 
 const ENTITIES = { "&gt;": ">", "&lt;": "<", "&amp;": "&", "&quot;": '"', "&#39;": "'" };
-export const plain = (text) => String(text ?? "").replace(/<[^>]+>/g, "").replace(/&(?:gt|lt|amp|quot|#39);/g, (e) => ENTITIES[e])
-  .replace(/\u001b\[[0-9;]*m/g, "").replace(/\[(?:\d+;)*\d*m/g, "");
+export const plain = (text) =>
+  String(text ?? "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(?:gt|lt|amp|quot|#39);/g, (e) => ENTITIES[e])
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .replace(/\[(?:\d+;)*\d*m/g, "");
 
 // { tests: [{ file, name }], total: "1 failed, 1690 passed, 1691 total" | null, tail: [lines] } from a step's log.
 export function parseFailures(log) {
@@ -27,18 +31,32 @@ export function parseFailures(log) {
   const summary = lines.findIndex((l) => /Summary of all failing tests/.test(l));
   for (const l of summary >= 0 ? lines.slice(summary) : lines) {
     const f = /^\s*FAIL\s+(?:\S+\s+)?(\S+\.(?:[cm]?[jt]sx?))\b/.exec(l);
-    if (f) { file = f[1]; continue; }
+    if (f) {
+      file = f[1];
+      continue;
+    }
     const vitest = /^\s*(?:FAIL|×|✗)\s+(\S+\.(?:[cm]?[jt]sx?))\s+>\s+(.+?)\s*(?:\d+ms)?$/.exec(l);
-    if (vitest) { tests.push({ file: vitest[1], name: vitest[2].replace(/\s+>\s+/g, " › ") }); continue; }
+    if (vitest) {
+      tests.push({ file: vitest[1], name: vitest[2].replace(/\s+>\s+/g, " › ") });
+      continue;
+    }
     const t = /^\s*●\s+(.+)$/.exec(l);
     if (t && file && !/^Console$/.test(t[1]) && !tests.some((x) => x.file === file && x.name === t[1].trim())) tests.push({ file, name: t[1].trim() });
   }
-  const total = lines.map((l) => /^\s*Tests:\s+(.*\bfailed\b.*)$/.exec(l)?.[1]).filter(Boolean).at(-1)?.trim() ?? null;
-  const tail = lines.map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*\|?\s*$/.test(l)).slice(-12);
+  const total =
+    lines
+      .map((l) => /^\s*Tests:\s+(.*\bfailed\b.*)$/.exec(l)?.[1])
+      .filter(Boolean)
+      .at(-1)
+      ?.trim() ?? null;
+  const tail = lines
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim() && !/^\s*\|?\s*$/.test(l))
+    .slice(-12);
   return { tests, total, tail };
 }
 
-const minutes = (ms) => ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s` : `${Math.round(ms / 1000)}s`;
+const minutes = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s` : `${Math.round(ms / 1000)}s`);
 export const duration = minutes;
 
 // One message for the checkout's agent: the build, where it broke and what to fix.
@@ -66,7 +84,8 @@ export function commitState(builds) {
 // Toasts for builds that finished since the last look, each commit's result once; a PR seen for the first time
 // tells nothing. before/after: { [pr]: { sha, state, ... } }; told: { [pr]: "<sha>:<state>" } already said.
 export function buildNews(told, after, first) {
-  const news = [], next = {};
+  const news = [],
+    next = {};
   for (const [pr, now] of Object.entries(after)) {
     const mark = now?.state && now.state !== "INPROGRESS" ? `${now.sha}:${now.state}` : null;
     next[pr] = mark ?? told[pr] ?? null;
@@ -74,16 +93,4 @@ export function buildNews(told, after, first) {
     if (mark && !first && !(pr in told)) news.push({ pr, ...now });
   }
   return { news, told: next };
-}
-
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-// Basic auth for "user:token" (UTF-8), with no btoa in the mod runtime.
-export function basic(credentials) {
-  const bytes = [...unescape(encodeURIComponent(credentials))].map((c) => c.charCodeAt(0));
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const [a, b = 0, c = 0] = bytes.slice(i, i + 3), n = (a << 16) | (b << 8) | c;
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : "=") + (i + 2 < bytes.length ? B64[n & 63] : "=");
-  }
-  return `Basic ${out}`;
 }

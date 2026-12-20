@@ -1,4 +1,4 @@
-// A task's Loop threads, worked out of Mattermost's answers. No UI and no Herdr here (tests/panels/loop.test.js).
+// A task's Loop threads, worked out of Mattermost's answers. No UI and no Herdr here (tests/clients/loop-data.test.js).
 
 // The threads a search for the task's key found: each post's root, bots and webhooks (digests, Jira notices) left out.
 export function rootsOf(search) {
@@ -12,21 +12,37 @@ export function rootsOf(search) {
   return roots;
 }
 
-const firstLine = (text) => String(text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-export const preview = (text, max = 140) => { const l = firstLine(text).replace(/[*_`>#]+/g, "").trim(); return l.length > max ? `${l.slice(0, max - 1)}…` : l; };
+const firstLine = (text) =>
+  String(text ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean) ?? "";
+export const preview = (text, max = 140) => {
+  const l = firstLine(text)
+    .replace(/[*_`>#]+/g, "")
+    .trim();
+  return l.length > max ? `${l.slice(0, max - 1)}…` : l;
+};
 
 // One thread as the Task tab shows it. thread: Mattermost's { order, posts }; seen: the time read up to (null: never
 // looked, so all of it counts as read); me: my user id (my own posts are never new).
 export function threadView(thread, { root, seen, me }) {
-  const posts = Object.values(thread?.posts ?? {}).filter((p) => !p.type || p.type === "").sort((a, b) => a.create_at - b.create_at);
+  const posts = Object.values(thread?.posts ?? {})
+    .filter((p) => !p.type || p.type === "")
+    .sort((a, b) => a.create_at - b.create_at);
   const first = posts.find((p) => p.id === root) ?? posts[0];
   const last = posts.at(-1);
   const since = seen ?? last?.create_at ?? 0;
   const fresh = posts.filter((p) => p.create_at > since && p.user_id !== me);
   return {
-    root, channel: first?.channel_id ?? null, startedBy: first?.user_id ?? null, title: preview(first?.message),
+    root,
+    channel: first?.channel_id ?? null,
+    startedBy: first?.user_id ?? null,
+    title: preview(first?.message),
     last: last && { user: last.user_id, text: preview(last.message), at: last.create_at },
-    replies: Math.max(0, posts.length - 1), unread: fresh.length, at: last?.create_at ?? 0,
+    replies: Math.max(0, posts.length - 1),
+    unread: fresh.length,
+    at: last?.create_at ?? 0,
     fresh: fresh.map((p) => ({ id: p.id, user: p.user_id, text: p.message, at: p.create_at })),
   };
 }

@@ -3,7 +3,7 @@ import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { props, settings, run, spaces, agents, checking, appHome, closeOverlay, nextCommand } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { readToken, loadChanges, loadDiff, loadThreads, setResolved, countsAsOpen, downloadRaw,
-  loadReview, pendingComments, createComment, editComment, deleteComment, loadPrState, mySlug, finishReview, discardReview, setStatus } from "./bitbucket.js";
+  loadReview, pendingComments, createComment, editComment, deleteComment, loadPrState, mySlug, finishReview, discardReview, setStatus } from "./lib/clients/bitbucket.js";
 import { DiffReview, fileTree, highlightDiff, plain, IMAGE } from "./lib/review/review-core.js";
 import { ICON, RADIUS, TEXT, colors, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
@@ -35,7 +35,6 @@ export class ReviewView extends DiffReview {
     this.ref = p.ref;
     // A goto names its tab: the panel points the review pane of the tab it was clicked in, not every one.
     this.gotoKey = p.tab ? `${key.goto}.${p.tab}` : key.goto;
-    this.tokenSeen = shared(key.token);
     // My review: the draft threads Bitbucket keeps for me, and the line comment being written.
     this.draft = [];
     this.reviewMode = false;
@@ -80,9 +79,9 @@ export class ReviewView extends DiffReview {
   }
 
   async token() {
-    this.tokenValue ??= await readToken(this.config().server);
-    if (!this.tokenValue) throw new Error("No Bitbucket token: open the PR panel settings");
-    return this.tokenValue;
+    const token = await readToken(this.config().server);
+    if (!token) throw new Error("No Bitbucket token: open the PR panel settings");
+    return token;
   }
 
   load(cx) {
@@ -124,7 +123,6 @@ export class ReviewView extends DiffReview {
   }
 
   describe(e) {
-    if (e?.status === 401) this.tokenValue = null;
     return e?.detail ?? String(e?.message ?? e);
   }
 
@@ -503,10 +501,6 @@ export class ReviewView extends DiffReview {
 
   render(cx) {
     this.applyGoto(shared(this.gotoKey), false);
-    if (shared(this.KEY.token) !== this.tokenSeen) {
-      this.tokenSeen = shared(this.KEY.token);
-      this.tokenValue = null;
-    }
     if (this.reload) {
       this.reload = false;
       this.load(cx);

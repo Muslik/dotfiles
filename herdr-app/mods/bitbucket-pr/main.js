@@ -2,12 +2,12 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { spaces, panes, focused, window, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
-import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./bitbucket.js";
-import { buildNews, fixMessage, duration } from "./builds.js";
-import { failureOf, saveJenkinsToken } from "./jenkins.js";
+import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./lib/clients/bitbucket.js";
+import { buildNews, fixMessage, duration } from "./lib/clients/builds-data.js";
+import { failureOf, saveJenkinsToken } from "./lib/clients/jenkins.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
 import { LoopWatch, LOOP_KEY, markRead, hideThread } from "./loop-watch.js";
-import { agentMessage } from "./loop-data.js";
+import { agentMessage } from "./lib/clients/loop-data.js";
 import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
 import { withKit } from "./lib/ui/popover.js";
@@ -21,6 +21,7 @@ import { gitSource, sideShown } from "./lib/panels/panels.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { agentIn, appOf } from "./lib/agents/providers.js";
 import { saveServices, services } from "./lib/config/workbench.js";
+import { gitLine } from "./lib/clients/git.js";
 const INTERVALS = [30, 60, 120, 300];
 // Shared between the headless poller (always in the layout) and the panel; setShared re-renders both.
 const KEY = {
@@ -100,7 +101,6 @@ class Poller {
     this.cache = new Map();
     this.gen = 0;
     this.lastPoll = 0;
-    this.token = null;
     this.ask = shared(KEY.ask);
     this.tokenVersion = shared(KEY.token);
     cx.spawn(async (cx) => {
@@ -137,7 +137,7 @@ class Poller {
     cx.spawn(async () => {
       try {
         const { server } = config();
-        const token = this.token ?? await readToken(server);
+        const token = await readToken(server);
         if (!token) return;
         const r = buildNews(this.told ?? {}, await myBuilds(server, token), this.told === null);
         this.told = r.told;
@@ -164,7 +164,6 @@ class Poller {
   check(cx) {
     if (shared(KEY.token) !== this.tokenVersion) {
       this.tokenVersion = shared(KEY.token);
-      this.token = null;
       this.refresh(cx);
     } else if (shared(KEY.ask) !== this.ask) {
       this.ask = shared(KEY.ask);
@@ -185,10 +184,10 @@ class Poller {
       let result;
       try {
         const { server } = config();
-        if (!this.token) this.token = await readToken(server);
-        if (!this.token) result = { kind: "disconnected" };
+        const token = await readToken(server);
+        if (!token) result = { kind: "disconnected" };
         else if (!loc.cwd) result = { kind: "no-folder" };
-        else result = await loadPullRequest({ server, token: this.token, cwd: loc.cwd, on: loc.on, branch: loc.branch });
+        else result = await loadPullRequest({ server, token, cwd: loc.cwd, on: loc.on, branch: loc.branch });
       } catch (e) {
         result = { kind: "error", message: String(e?.message ?? e) };
       }
@@ -314,7 +313,6 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
       try {
         await deleteToken(config().server);
         this.note = { tone: null, text: "Token removed from Keychain" };
-        setShared(KEY.token, Date.now());
       } catch (e) {
         this.note = { tone: "bad", text: "Couldn’t remove the token", detail: String(e?.message ?? e) };
       }
@@ -389,7 +387,7 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
       try {
         const c = await checkoutOf(loc.cwd);
         if (!c) { this.wt = null; return; }
-        const git = (args) => exec("git", ["--no-optional-locks", ...args], { cwd: c.root }).then((r) => r.code === 0 ? r.stdout.trim() : "");
+        const git = (args) => gitLine(args, { cwd: c.root });
         const base = pr ? `origin/${pr.to}` : (await git(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])) || "origin/master";
         const [counts, status] = await Promise.all([git(["rev-list", "--left-right", "--count", `${base}...HEAD`]), git(["status", "--porcelain"])]);
         const [behind, ahead] = counts.split(/\s+/).map(Number);

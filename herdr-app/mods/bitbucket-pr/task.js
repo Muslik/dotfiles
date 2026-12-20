@@ -12,8 +12,8 @@ import { findLinks, linkTitle, contextMessage, docsOf, chainOf } from "./links.j
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { sendToAgent, sentNote } from "./agent-send.js";
 import { readJson, updateJson } from "./lib/config/store.js";
-import { jira, readJiraToken } from "./lib/jira/jira.js";
-import { flagsOf, parseWhy } from "./lib/jira/task-data.js";
+import { jira, readJiraToken } from "./lib/clients/jira.js";
+import { flagsOf, parseWhy } from "./lib/clients/jira-data.js";
 import { openSide } from "./lib/panels/panels.js";
 
 // The Jira task of the PR on screen: its status (a button), the fields chosen in the panel's settings, and what
@@ -75,14 +75,13 @@ export class TaskBlock {
 
   async api() {
     const server = this.config().jira;
-    if (server !== this.server) { this.server = server; this.token = null; this.all = null; }
-    this.token ??= await readJiraToken(server);
-    if (!this.token) throw new Error("Connect Jira on the task board to see its status here");
-    return jira(server, this.token);
+    if (server !== this.server) { this.server = server; this.all = null; }
+    const token = await readJiraToken(server);
+    if (!token) throw new Error("Connect Jira on the task board to see its status here");
+    return jira(server, token);
   }
 
   describe(e) {
-    if (e?.status === 401) this.token = null;
     return e?.detail ?? String(e?.message ?? e);
   }
 

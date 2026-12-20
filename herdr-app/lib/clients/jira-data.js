@@ -1,4 +1,4 @@
-// What the Task block says, worked out of Jira's answers. No UI and no Herdr here (tests/panels/task.test.js).
+// What the Task block says, worked out of Jira's answers. No UI and no Herdr here (tests/clients/jira-data.test.js).
 
 // A field's value as text, whatever its type; null when it is empty.
 export function valueText(v) {
@@ -9,15 +9,18 @@ export function valueText(v) {
     return v.child ? [own, valueText(v.child)].filter(Boolean).join(" / ") : own === null ? null : String(own);
   }
   const text = String(v).trim();
-  return /\bname=([^,\]]+)/.exec(text.startsWith("com.atlassian") ? text : "")?.[1] // a sprint, printed as a Java object
-    ?? (/^\d{4}-\d\d-\d\dT/.test(text) ? text.slice(0, 10) : text || null);
+  return (
+    /\bname=([^,\]]+)/.exec(text.startsWith("com.atlassian") ? text : "")?.[1] ?? // a sprint, printed as a Java object
+    (/^\d{4}-\d\d-\d\dT/.test(text) ? text.slice(0, 10) : text || null)
+  );
 }
 
 export const isLong = (field) => field.schema?.system === "description" || /:textarea$/.test(field.schema?.custom ?? "");
 
 // Links that still hold the task: "is blocked by" something not done.
 export function blockersOf(links = []) {
-  return links.filter((l) => l.inwardIssue && /blocked by/i.test(l.type?.inward ?? "") && l.inwardIssue.fields?.status?.statusCategory?.key !== "done")
+  return links
+    .filter((l) => l.inwardIssue && /blocked by/i.test(l.type?.inward ?? "") && l.inwardIssue.fields?.status?.statusCategory?.key !== "done")
     .map((l) => ({ key: l.inwardIssue.key, summary: l.inwardIssue.fields?.summary ?? "", status: l.inwardIssue.fields?.status?.name ?? "" }));
 }
 
@@ -48,11 +51,15 @@ export function flagsOf({ data, returned, moveError }, fields, ago) {
 
 // What was typed in the search, as JQL: { jql: [by name, by text] }, { number, extra } for a number alone, or null.
 export function findJql(text, { mine = false, open = false } = {}) {
-  const typed = text.trim(), key = /^(?:\S*\/browse\/)?([a-z][a-z0-9]+-\d+)(?:[?#]\S*)?$/i.exec(typed)?.[1]?.toUpperCase();
+  const typed = text.trim(),
+    key = /^(?:\S*\/browse\/)?([a-z][a-z0-9]+-\d+)(?:[?#]\S*)?$/i.exec(typed)?.[1]?.toUpperCase();
   if (key) return { jql: [`key = "${key}"`] };
   const extra = [...(mine ? ["(assignee = currentUser() OR reporter = currentUser())"] : []), ...(open ? ["statusCategory != Done"] : [])];
   if (/^\d+$/.test(typed)) return { number: typed, extra };
-  const words = typed.replace(/[^\p{L}\p{N}_]+/gu, " ").split(" ").filter((w) => w.length > 1);
+  const words = typed
+    .replace(/[^\p{L}\p{N}_]+/gu, " ")
+    .split(" ")
+    .filter((w) => w.length > 1);
   if (!words.length) return null;
   return { jql: ["summary", "text"].map((field) => [...words.map((w) => `${field} ~ "${w}*"`), ...extra].join(" AND ") + " ORDER BY updated DESC") };
 }

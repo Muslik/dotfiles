@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { agentMessage, loopNews, preview, rootsOf, threadView } from "../../mods/bitbucket-pr/loop-data.js";
+import { agentMessage, loopNews, preview, rootsOf, threadView } from "../../lib/clients/loop-data.js";
 
 const post = (id, at, user, message, extra = {}) => ({ id, create_at: at, user_id: user, message, channel_id: "c1", root_id: "", type: "", ...extra });
 

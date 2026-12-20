@@ -92,7 +92,7 @@ Herdr app (~/.config/herdr-app) — GPUI-приложение; весь инте
 
 ## Jira task in the PR panel
 
-- `bitbucket-pr/task.js` (block and its settings), `task-data.js` (pure, tested in `tests/panels/task.test.js`). In the code only what every Jira has; other fields are chosen in the panel's settings from `/rest/api/2/field` and kept by id in `shared("bitbucket-pr.config").taskFields` (`{ id, name, long, warn }`).
+- `bitbucket-pr/task.js` (block and its settings), `lib/clients/jira-data.js` (pure, tested in `tests/clients/jira-data.test.js`). In the code only what every Jira has; other fields are chosen in the panel's settings from `/rest/api/2/field` and kept by id in `shared("bitbucket-pr.config").taskFields` (`{ id, name, long, warn }`).
 - Why a task was sent back comes from `acr.py why KEY`, asked once per status. Fields a transition needs but Jira doesn't announce are known only from its refusal, shown as it is.
 - A click opens the task on the board (`shared("bitbucket-pr.open-task")`): alone, with a way back to the PR (`from`, `solo` in `board.js`); the Tasks button brings the whole board.
 
@@ -100,4 +100,4 @@ Herdr app (~/.config/herdr-app) — GPUI-приложение; весь инте
 
 - `board.json` holds the person's views, boards and first message; `DEFAULT_BOARD` in `board.js` has only what any Jira can show. Tasks open with `defaultView`; a view picked by hand lasts until the app or the mod restarts.
 - A view of a Jira board takes that board's own columns (`entry.columns`), JQL views those of `columnsBoard` (or group by status). At most 500 tasks of a board are loaded.
-- Search: `findJql` (`task-data.js`, tested) and `find` (`jira.js`): a key or link, a number alone (Jira's issue picker), or words, the name before the whole text. What is loaded already shows at once. `/` goes to the search, arrows and Enter pick, Esc clears.
+- Search: `findJql` (`lib/clients/jira-data.js`, tested) and `find` (`lib/clients/jira.js`): a key or link, a number alone (Jira's issue picker), or words, the name before the whole text. What is loaded already shows at once. `/` goes to the search, arrows and Enter pick, Esc clears.

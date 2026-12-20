@@ -14,8 +14,8 @@ import { methodOf, fill } from "./lib/config/workbench-config.js";
 import { readJson, updateJson } from "./lib/config/store.js";
 import { prefsOf, providerOf } from "./lib/agents/providers.js";
 import { worktreesOf } from "./lib/worktrees/worktrees-git.js";
-import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./lib/jira/jira.js";
-import { readToken, myPullRequests } from "./bitbucket.js";
+import { jira, readJiraToken, saveJiraToken, DEFAULT_JIRA } from "./lib/clients/jira.js";
+import { readToken, myPullRequests } from "./lib/clients/bitbucket.js";
 import { OPEN_TASK, chooser, movesToggled, openMoves } from "./task.js";
 
 const KEY_RE = /\b([A-Z][A-Z0-9]+-\d+)\b/;
@@ -170,8 +170,9 @@ export class BoardView {
   }
 
   async api() {
-    this.token ??= await readJiraToken(this.server());
-    return this.token ? jira(this.server(), this.token) : null;
+    const token = await readJiraToken(this.server());
+    this.connected = Boolean(token);
+    return token ? jira(this.server(), token) : null;
   }
 
   start(cx) {
@@ -195,7 +196,7 @@ export class BoardView {
   }
 
   refresh(cx) {
-    if (!this.token) return;
+    if (!this.connected) return;
     this.data.delete(this.view().id);
     this.scanLocal(cx);
     this.loadPrs(cx);
@@ -592,7 +593,6 @@ export class BoardView {
       try {
         await jira(this.server(), token).myself();
         await saveJiraToken(this.server(), token);
-        this.token = token;
         this.needsToken = false;
         this.tokenInput.set_value("");
         this.start(cx);

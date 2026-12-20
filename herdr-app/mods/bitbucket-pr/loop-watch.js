@@ -1,7 +1,7 @@
 import { panes, notify } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
-import { readLoopToken, loopClient } from "./loop.js";
-import { rootsOf, threadView, loopNews, preview } from "./loop-data.js";
+import { readLoopToken, loopClient } from "./lib/clients/loop.js";
+import { rootsOf, threadView, loopNews, preview } from "./lib/clients/loop-data.js";
 import { classify } from "./links.js";
 import { keyOf } from "./lib/worktrees/worktrees-git.js";
 import { readJson, updateJson } from "./lib/config/store.js";
@@ -27,6 +27,7 @@ export class LoopWatch {
   constructor(cx) {
     this.told = null;
     this.api = null;
+    this.token = null;
     cx.timer.after(12000, (cx) => this.run(cx));
     cx.timer.every(180000, (cx) => this.run(cx));
   }
@@ -36,14 +37,15 @@ export class LoopWatch {
     this.busy = true;
     cx.spawn(async () => {
       try {
-        if (!this.api) {
-          const token = await readLoopToken();
-          if (!token) return;
+        const token = await readLoopToken();
+        if (!token) return;
+        if (token !== this.token) {
+          this.token = token;
           this.api = loopClient(token);
         }
         await this.look(only ? [only] : workTasks());
-      } catch (e) {
-        if (e?.status === 401) this.api = null;
+      } catch {
+        // a 401 drops the kept token: the next run reads Keychain again
       } finally {
         this.busy = false;
       }

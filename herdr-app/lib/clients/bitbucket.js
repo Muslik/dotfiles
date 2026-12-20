@@ -1,49 +1,48 @@
-import { exec } from "herdr";
-import { commitState } from "./builds.js";
-import { deleteSecret, hostOf, readSecret, saveSecret } from "./lib/config/secrets.js";
+import { appHome, exec } from "herdr";
+import * as fs from "fs/promises";
+import * as http from "./http.js";
+import { commitState } from "./builds-data.js";
+import { hostOf } from "../config/secrets.js";
+import { git } from "./git.js";
 
 export const DEFAULT_SERVER = "https://bitbucket.twiket.com";
-export { DEFAULT_JIRA } from "./lib/jira/jira.js";
+export { DEFAULT_JIRA } from "./jira.js";
 
 export const taskKey = (...texts) => texts.map((t) => /\b[A-Z][A-Z0-9]+-\d+\b/.exec(t ?? "")?.[0]).find(Boolean) ?? null;
 const KEYCHAIN_SERVICE = "herdr-bitbucket";
 
 export { hostOf };
-export const readToken = (server) => readSecret(KEYCHAIN_SERVICE, server);
-export const saveToken = (server, token) => saveSecret(KEYCHAIN_SERVICE, server, token, "Herdr Bitbucket token");
-export const deleteToken = (server) => deleteSecret(KEYCHAIN_SERVICE, server);
+/** @param {string} server */
+export const readToken = (server) => http.token(KEYCHAIN_SERVICE, server);
+/** @param {string} server @param {string} token */
+export const saveToken = (server, token) => http.saveToken(KEYCHAIN_SERVICE, server, token, "Herdr Bitbucket token");
+/** @param {string} server */
+export const deleteToken = (server) => http.deleteToken(KEYCHAIN_SERVICE, server);
 
 // ssh://git@host/proj/repo.git, git@host:proj/repo.git, https://host/scm/proj/repo.git
 export function parseRemote(url) {
-  const match = /^(?:ssh:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[/:](?:scm\/)?([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url.trim().replace(/^https?:\/\/(?:[^@/]+@)?/i, "x@"));
+  const match = /^(?:ssh:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[/:](?:scm\/)?([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(
+    url.trim().replace(/^https?:\/\/(?:[^@/]+@)?/i, "x@"),
+  );
   return match ? { host: match[1].toLowerCase(), project: match[2], repo: match[3] } : null;
 }
 
-class HttpError extends Error {
-  constructor(status, url) {
-    super(`HTTP ${status} on ${url}`);
-    this.status = status;
-  }
-}
-
+/**
+ * One call to Bitbucket; a 401 drops the kept token.
+ * @param {string} server @param {string} token @param {string} path @param {string} [method] @param {unknown} [body]
+ * @returns {Promise<any>}
+ */
 async function request(server, token, path, method = "GET", body) {
-  const url = `${server.replace(/\/+$/, "")}${path}`;
-  const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (!r.ok) {
-    const detail = await r.text().catch(() => "");
-    const error = new HttpError(r.status, url);
-    error.detail = /"message"\s*:\s*"([^"]+)"/.exec(detail)?.[1] ?? null;
-    throw error;
+  try {
+    return await http.request(`${server.replace(/\/+$/, "")}${path}`, { auth: { bearer: token }, method, body });
+  } catch (e) {
+    if (e instanceof http.ServiceError && e.status === 401) http.forgetToken(KEYCHAIN_SERVICE, server);
+    throw e;
   }
-  const text = await r.text();
-  return text ? JSON.parse(text) : {};
 }
 const get = (server, token, path) => request(server, token, path);
 
-export const prPath = ({ project, repo, id }) =>
-  `/rest/api/1.0/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(repo)}/pull-requests/${id}`;
+export const prPath = ({ project, repo, id }) => `/rest/api/1.0/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(repo)}/pull-requests/${id}`;
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
 
 const isBot = (user) => [user?.name, user?.slug].some((n) => /(^|[\s._-])bot$/i.test(n ?? ""));
@@ -90,14 +89,22 @@ export async function loadThreads(server, token, pr) {
 }
 
 export function threadsFromActivities(page) {
-  const roots = new Map(), replies = new Set();
-  const collect = (c) => (c.comments ?? []).forEach((r) => { replies.add(r.id); collect(r); });
+  const roots = new Map(),
+    replies = new Set();
+  const collect = (c) =>
+    (c.comments ?? []).forEach((r) => {
+      replies.add(r.id);
+      collect(r);
+    });
   for (const a of page.values ?? []) {
     if (a.action !== "COMMENTED" || !a.comment) continue;
     collect(a.comment);
     if (!roots.has(a.comment.id)) roots.set(a.comment.id, a.comment);
   }
-  return [...roots.values()].filter((c) => !replies.has(c.id)).map(thread).sort((a, b) => a.created - b.created);
+  return [...roots.values()]
+    .filter((c) => !replies.has(c.id))
+    .map(thread)
+    .sort((a, b) => a.created - b.created);
 }
 
 // The bot's summary is not a review thread: it neither counts as open nor needs an answer.
@@ -119,14 +126,27 @@ export async function loadDiff(server, token, pr, path, srcPath) {
   return diffFromResponse(await get(server, token, `${prPath(pr)}/diff/${encodePath(path)}?withComments=true&contextLines=5${src}`), path);
 }
 
-// Saves a file at a commit for image previews. The token stays in the Keychain: the shell reads it
-// there, so it never appears in this process's arguments.
+// Saves a file at a commit for image previews (fetch gives text only, so curl downloads it). The token reaches curl
+// in a config file in a folder only I can read, deleted right after: never in a process's arguments or a script.
 export async function downloadRaw(server, pr, path, hash, out) {
+  if (await fs.exists(out)) return;
   const url = `${server.replace(/\/+$/, "")}/rest/api/1.0/projects/${encodeURIComponent(pr.project)}/repos/${encodeURIComponent(pr.repo)}/raw/${encodePath(path)}?at=${hash}`;
-  const script = '[ -f "$4" ] && exit 0; tok=$(security find-generic-password -s "$1" -a "$2" -w) || exit 3; ' +
-    'mkdir -p "$(dirname "$4")" && curl -sSf -H "Authorization: Bearer $tok" -o "$4.part" "$3" && mv "$4.part" "$4"';
-  const r = await exec("sh", ["-c", script, "sh", KEYCHAIN_SERVICE, hostOf(server), url, out], { timeout: 30000 });
-  if (r.code !== 0) throw new Error(r.code === 3 ? "No token in Keychain" : r.stderr.trim() || `download failed (${r.code})`);
+  const token = await readToken(server);
+  if (!token) throw new Error("No token in Keychain");
+  const dir = `${appHome()}/data/bitbucket-pr/auth`,
+    config = `${dir}/${hash.slice(0, 12)}-${Math.random().toString(36).slice(2)}.curl`;
+  const made = await exec("sh", ["-c", 'mkdir -p "$1" && chmod 700 "$1"', "sh", dir]);
+  if (made.code !== 0) throw new Error(made.stderr.trim() || "Couldn’t make a private folder for the download");
+  await fs.writeFile(config, `header = "Authorization: Bearer ${token.replace(/[\\"]/g, "\\$&")}"\n`);
+  try {
+    const r = await exec("sh", ["-c", 'mkdir -p "$(dirname "$3")" && curl -sSf --config "$1" -o "$3.part" "$2" && mv "$3.part" "$3"', "sh", config, url, out], {
+      timeout: 30000,
+    });
+    if (r.code === 22 && /\b401\b/.test(r.stderr)) http.forgetToken(KEYCHAIN_SERVICE, server);
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `download failed (${r.code})`);
+  } finally {
+    await fs.unlink(config).catch(() => {});
+  }
 }
 
 export function diffFromResponse(d, path) {
@@ -136,7 +156,10 @@ export function diffFromResponse(d, path) {
     toHash: d.toHash ?? null,
     binary: Boolean(diff.binary),
     hunks: (diff.hunks ?? []).map((h) => ({
-      sourceLine: h.sourceLine, sourceSpan: h.sourceSpan, destinationLine: h.destinationLine, destinationSpan: h.destinationSpan,
+      sourceLine: h.sourceLine,
+      sourceSpan: h.sourceSpan,
+      destinationLine: h.destinationLine,
+      destinationSpan: h.destinationSpan,
       lines: h.segments.flatMap((s) => s.lines.map((l) => ({ type: s.type, source: l.source, destination: l.destination, text: l.line }))),
     })),
     threads: [...(diff.lineComments ?? []), ...(diff.fileComments ?? [])].map((c) => ({ ...thread(c), path })),
@@ -153,7 +176,10 @@ export async function loadReview(server, token, pr) {
 
 export const pendingComments = (threads) => {
   const out = [];
-  const walk = (c, root) => { if (c.pending) out.push({ comment: c, root }); c.replies.forEach((r) => walk(r, root)); };
+  const walk = (c, root) => {
+    if (c.pending) out.push({ comment: c, root });
+    c.replies.forEach((r) => walk(r, root));
+  };
   threads.forEach((th) => walk(th, th));
   return out;
 };
@@ -216,13 +242,24 @@ export function setStatus(server, token, pr, slug, status, commit) {
 export async function myBuilds(server, token) {
   const page = await get(server, token, "/rest/api/1.0/dashboard/pull-requests?role=AUTHOR&state=OPEN&limit=100");
   const out = {};
-  await Promise.all((page.values ?? []).map(async (p) => {
-    const sha = p.fromRef.latestCommit;
-    const builds = await get(server, token, `/rest/build-status/1.0/commits/${sha}`).then((x) => x.values ?? []).catch(() => null);
-    const state = builds && commitState(builds);
-    if (!state) return;
-    out[`${p.fromRef.repository.slug}/${p.id}`] = { sha, ...state, branch: p.fromRef.displayId, repo: p.fromRef.repository.slug, title: p.title, task: taskKey(p.fromRef.displayId, p.title) };
-  }));
+  await Promise.all(
+    (page.values ?? []).map(async (p) => {
+      const sha = p.fromRef.latestCommit;
+      const builds = await get(server, token, `/rest/build-status/1.0/commits/${sha}`)
+        .then((x) => x.values ?? [])
+        .catch(() => null);
+      const state = builds && commitState(builds);
+      if (!state) return;
+      out[`${p.fromRef.repository.slug}/${p.id}`] = {
+        sha,
+        ...state,
+        branch: p.fromRef.displayId,
+        repo: p.fromRef.repository.slug,
+        title: p.title,
+        task: taskKey(p.fromRef.displayId, p.title),
+      };
+    }),
+  );
   return out;
 }
 
@@ -232,12 +269,19 @@ export async function myPullRequests(server, token, role) {
     const repo = p.toRef.repository;
     const reviewers = p.reviewers ?? [];
     return {
-      id: p.id, title: p.title, url: p.links?.self?.[0]?.href ?? null, role,
+      id: p.id,
+      title: p.title,
+      url: p.links?.self?.[0]?.href ?? null,
+      role,
       ref: { project: repo.project.key, repo: repo.slug, id: p.id },
-      repo: repo.slug, branch: p.fromRef.displayId, to: p.toRef.displayId,
-      comments: p.properties?.commentCount ?? 0, openTasks: p.properties?.openTaskCount ?? 0,
+      repo: repo.slug,
+      branch: p.fromRef.displayId,
+      to: p.toRef.displayId,
+      comments: p.properties?.commentCount ?? 0,
+      openTasks: p.properties?.openTaskCount ?? 0,
       conflicted: p.properties?.mergeResult?.outcome === "CONFLICTED",
-      approved: reviewers.filter((r) => r.status === "APPROVED").length, reviewers: reviewers.length,
+      approved: reviewers.filter((r) => r.status === "APPROVED").length,
+      reviewers: reviewers.length,
       needsWork: reviewers.some((r) => r.status === "NEEDS_WORK"),
       author: p.author?.user?.displayName ?? null,
     };
@@ -251,9 +295,8 @@ export function reply(server, token, pr, parentId, text) {
 // Tasks (blocker comments) resolve through state; ordinary threads through threadResolved.
 export async function setResolved(server, token, pr, commentId, resolved) {
   const root = await get(server, token, `${prPath(pr)}/comments/${commentId}`);
-  const body = root.severity === "BLOCKER"
-    ? { version: root.version, state: resolved ? "RESOLVED" : "OPEN" }
-    : { version: root.version, threadResolved: resolved };
+  const body =
+    root.severity === "BLOCKER" ? { version: root.version, state: resolved ? "RESOLVED" : "OPEN" } : { version: root.version, threadResolved: resolved };
   return request(server, token, `${prPath(pr)}/comments/${commentId}`, "PUT", body);
 }
 
@@ -262,23 +305,27 @@ export async function whoAmI(server, token) {
   return page.values?.[0]?.author?.user?.displayName ?? null;
 }
 
-
 // merge / builds are null when their request failed: shown as unknown, never as clean.
 function summarize(pr, merge, builds, others) {
   const build = builds ? commitState(builds) : null;
   const reviewers = (pr.reviewers ?? []).map((r) => ({ name: r.user.displayName, status: r.status }));
   const needsWork = reviewers.filter((r) => r.status === "NEEDS_WORK").length;
   const conflicted = merge ? Boolean(merge.conflicted) : pr.properties?.mergeResult?.outcome === "CONFLICTED";
-  const vetoes = (merge?.vetoes ?? []).map((v) => [v.summaryMessage, v.detailedMessage].map((m) => m?.trim()).filter(Boolean).join(": ")).filter(Boolean);
+  const vetoes = (merge?.vetoes ?? [])
+    .map((v) =>
+      [v.summaryMessage, v.detailedMessage]
+        .map((m) => m?.trim())
+        .filter(Boolean)
+        .join(": "),
+    )
+    .filter(Boolean);
   const blockers = [
     conflicted && `Conflicts with ${pr.toRef.displayId}`,
     needsWork && `${needsWork} reviewer${needsWork > 1 ? "s" : ""} requested changes`,
     ...vetoes,
   ].filter(Boolean);
-  const tone = build?.state === "FAILED" || conflicted || needsWork ? "bad"
-    : build?.state === "INPROGRESS" || vetoes.length ? "warn"
-    : !merge || !builds ? null
-    : "ok";
+  const tone =
+    build?.state === "FAILED" || conflicted || needsWork ? "bad" : build?.state === "INPROGRESS" || vetoes.length ? "warn" : !merge || !builds ? null : "ok";
   return {
     id: pr.id,
     title: pr.title,
@@ -306,11 +353,11 @@ function summarize(pr, merge, builds, others) {
 // One of: {kind: "pr", pr} | {kind: "none", branch, repo, createUrl} | {kind: "unauthorized"}
 // | {kind: "not-bitbucket", remote} | {kind: "detached"} | {kind: "error", message}
 export async function loadPullRequest({ server, token, cwd, on, branch }) {
-  const remote = await exec("git", ["remote", "get-url", "origin"], { cwd, on });
+  const remote = await git(["remote", "get-url", "origin"], { cwd, on });
   const parsed = remote.code === 0 ? parseRemote(remote.stdout) : null;
   if (!parsed || parsed.host !== hostOf(server)) return { kind: "not-bitbucket", remote: remote.stdout.trim() || null };
   if (!branch) {
-    const head = await exec("git", ["branch", "--show-current"], { cwd, on });
+    const head = await git(["branch", "--show-current"], { cwd, on });
     branch = head.stdout.trim();
   }
   if (!branch) return { kind: "detached" };
@@ -327,18 +374,17 @@ export async function loadPullRequest({ server, token, cwd, on, branch }) {
     }
     const [merge, builds] = await Promise.all([
       get(server, token, `${base}/pull-requests/${pr.id}/merge`).catch(() => null),
-      get(server, token, `/rest/build-status/1.0/commits/${pr.fromRef.latestCommit}`).then((p) => p.values ?? []).catch(() => null),
+      get(server, token, `/rest/build-status/1.0/commits/${pr.fromRef.latestCommit}`)
+        .then((p) => p.values ?? [])
+        .catch(() => null),
     ]);
     const ref = { project, repo, id: pr.id };
-    const [threads, draft] = await Promise.all([
-      loadThreads(server, token, ref).catch(() => null),
-      loadReview(server, token, ref).catch(() => null),
-    ]);
+    const [threads, draft] = await Promise.all([loadThreads(server, token, ref).catch(() => null), loadReview(server, token, ref).catch(() => null)]);
     const summary = summarize(pr, merge, builds, page.isLastPage === false ? "25+" : open.length - 1);
     const drafts = draft ? pendingComments(draft).length : 0;
     return { kind: "pr", pr: { ...summary, ref, threads, drafts, open: threads ? threads.filter(countsAsOpen).length : null } };
   } catch (e) {
-    if (e instanceof HttpError && e.status === 401) return { kind: "unauthorized" };
-    return { kind: "error", message: String(e?.message ?? e) };
+    if (e instanceof http.ServiceError && e.status === 401) return { kind: "unauthorized" };
+    return { kind: "error", message: e instanceof Error ? e.message : String(e) };
   }
 }
