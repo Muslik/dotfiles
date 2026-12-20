@@ -61,5 +61,35 @@
     "qoder": {
       "models": []
     }
+  },
+  "services": {
+    "server": "https://bitbucket.twiket.com",
+    "jira": "https://jira.twiket.com",
+    "interval": 60,
+    "reviewBot": "~/Projects/harness/work/skills/auto-code-review/scripts/acr.py",
+    "taskFields": [
+      {
+        "id": "customfield_10024",
+        "name": "Reviewer",
+        "long": false,
+        "warn": true
+      },
+      {
+        "id": "customfield_12213",
+        "name": "DEV Estimate (h)",
+        "long": false,
+        "warn": true
+      },
+      {
+        "id": "customfield_12251",
+        "name": "Test Report",
+        "long": true,
+        "warn": false
+      }
+    ],
+    "taskFolded": false
+  },
+  "board": {
+    "firstMessage": "Задача {key} — {url}. Прочитай задачу и работай по регламенту AI-агентов (ai-task-artifacts)."
   }
 }
