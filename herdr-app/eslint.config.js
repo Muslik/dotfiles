@@ -46,6 +46,18 @@ export default [
           message: "Popups go through the kit (lib/ui/popover.js, menu.js): one behaviour — they hang from their control and a second press closes them.",
         },
         {
+          selector: "Literal[value=/^#[0-9a-fA-F]{3,8}$/]",
+          message: "Colors come from the theme (colors() in lib/ui/tokens.js); a wash of one is tint(color, alpha).",
+        },
+        {
+          selector: "BinaryExpression[operator='+'] > Literal.right[value=/^[0-9a-fA-F]{2}$/], TemplateElement[tail=true][value.raw=/^[0-9a-fA-F]{2}$/]",
+          message: "An alpha suffix breaks on colors that aren't #rrggbb: tint(color, alpha) from lib/ui/tokens.js.",
+        },
+        {
+          selector: "Literal[value='JetBrains Mono']",
+          message: "The person's monospace font is mono() from lib/ui/tokens.js.",
+        },
+        {
           selector: "Literal[value=/^mods\\/.*\\.svg$/], TemplateElement[value.raw=/^mods\\/.*/]",
           message: 'Icons come from one Lucide set: icon("<name>") from lib/ui/icons.js (add one with `node tools/icons.mjs add <name>`).',
         },
