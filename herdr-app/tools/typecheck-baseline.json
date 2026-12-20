@@ -10,7 +10,7 @@
   "mods/bitbucket-pr/main.js": 20,
   "mods/bitbucket-pr/review-bot.js": 9,
   "mods/bitbucket-pr/review.js": 6,
-  "mods/bitbucket-pr/task.js": 35,
+  "mods/bitbucket-pr/task.js": 8,
   "mods/contexts/main.js": 8,
   "mods/ctx-menu/main.js": 6,
   "mods/repo-files/main.js": 8,

@@ -7,8 +7,21 @@ import { HEIGHT, ICON, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { ICON_NAMES } from "./lib/ui/icon-names.js";
 import {
+  avatar,
+  branchButton,
   button,
+  callout,
   checkbox,
+  copyButton,
+  dot,
+  meter,
+  panelHeader,
+  radio,
+  row2,
+  skeleton,
+  splitButton,
+  textarea,
+  textareaState,
   count,
   empty,
   fact,
@@ -38,6 +51,9 @@ class Gallery extends View {
     this.folded = false;
     this.checks = { a: 1, b: 0, c: 2 };
     this.answer = "—";
+    this.view = "board";
+    this.ahead = 2;
+    this.message = textareaState({ placeholder: "Commit message…", minRows: 2, maxRows: 6 });
     this.search = InputState.new({ placeholder: "Search tasks…" });
     this.name = InputState.new({ value: "feature/bad name" });
     this.name.on("change", (_e, c) => c?.notify());
@@ -72,6 +88,9 @@ class Gallery extends View {
           .child(this.block(t, "Dialogs", this.dialogs(t)))
           .child(this.block(t, "Checkbox · facts", this.checks_(t)))
           .child(this.block(t, "Section · rows", this.rows(t)))
+          .child(this.block(t, "Two-line rows · callouts", this.rows2(t)))
+          .child(this.block(t, "Textarea · radio", this.texts(t)))
+          .child(this.block(t, "Panel header · branch · meter · dot · avatar · skeleton", this.status(t)))
           .child(this.block(t, "Empty · loading · failure", this.states(t)))
           .child(this.block(t, `Icons (${ICON_NAMES.length}) — assets/icons, node tools/icons.mjs add <name>`, this.icons(t))),
       );
@@ -112,7 +131,38 @@ class Gallery extends View {
           .gap(10)
           .items_center()
           .child(button("b-off", "Disabled", () => {}, { disabled: true }))
-          .child(button("b-off-p", "Disabled primary", () => {}, { kind: "primary", disabled: true })),
+          .child(button("b-off-p", "Disabled primary", () => {}, { kind: "primary", disabled: true }))
+          .child(button("b-busy", "Checking…", () => {}, { busy: true, icon: "refresh-cw" }))
+          .child(button("b-busy-p", "Push", () => {}, { kind: "primary", busy: true })),
+      )
+      .child(
+        h_flex()
+          .gap(10)
+          .items_center()
+          .child(
+            splitButton(
+              "sb-commit",
+              "Commit",
+              () => {},
+              [
+                { label: "Commit & push", icon: "arrow-up", onSelect: () => {} },
+                { label: "Amend last commit", onSelect: () => {} },
+              ],
+              {
+                kind: "primary",
+                icon: "git-commit-horizontal",
+              },
+            ),
+          )
+          .child(
+            splitButton("sb-approve", "Approve", () => {}, [
+              { label: "Request changes", onSelect: () => {} },
+              { label: "Comment only", onSelect: () => {} },
+            ]),
+          )
+          .child(splitButton("sb-sm", "Small", () => {}, [{ label: "Other", onSelect: () => {} }], { size: "sm" }))
+          .child(splitButton("sb-busy", "Pushing", () => {}, [{ label: "Other", onSelect: () => {} }], { kind: "primary", busy: true }))
+          .child(splitButton("sb-off", "Disabled", () => {}, [{ label: "Other", onSelect: () => {} }], { disabled: true })),
       );
   }
 
@@ -128,7 +178,10 @@ class Gallery extends View {
           .child(iconButton("ib-on", "layers", "Stack (on)", () => {}, { on: true }))
           .child(iconButton("ib-x", "x", "Close", () => {}))
           .child(iconButton("ib-sm", "plus", "Small", () => {}, { size: "sm" }))
-          .child(iconButton("ib-off", "settings", "Disabled", () => {}, { disabled: true })),
+          .child(iconButton("ib-off", "settings", "Disabled", () => {}, { disabled: true }))
+          .child(iconButton("ib-busy", "refresh-cw", "Refreshing", () => {}, { busy: true }))
+          .child(copyButton("ib-copy", "AVIA-13974-meal-select", { tip: "Copy branch name", size: "md" }))
+          .child(copyButton("ib-copy-sm", "https://jira.example/AVIA-13974")),
       )
       .child(
         h_flex()
@@ -142,6 +195,7 @@ class Gallery extends View {
           .child(pill("needs you", "blocked"))
           .child(pill("done", "done"))
           .child(pill("review", "accent"))
+          .child(pill("page", "warn"))
           .child(pill("idle", "idle")),
       )
       .child(
@@ -375,6 +429,192 @@ class Gallery extends View {
               dim: true,
             }),
           ),
+      );
+  }
+
+  rows2(t) {
+    return v_flex()
+      .gap(12)
+      .child(
+        v_flex()
+          .max_w(520)
+          .child(row2("r2-epic", { lead: "layers", title: "AVIA-13001 Meal selection in booking", subtitle: "Epic · In progress", onClick: () => {} }))
+          .child(
+            row2("r2-doc", {
+              lead: "file-text",
+              title: "Meal select — tech design",
+              subtitle: "Confluence · edited 2d ago",
+              onClick: () => {},
+              trailing: copyButton("r2-doc-copy", "https://confluence.example/123"),
+            }),
+          )
+          .child(
+            row2("r2-thread", {
+              lead: avatar("Anna Petrova"),
+              title: "Which base branch for the hotfix?",
+              subtitle: "Loop · 4 replies",
+              selected: true,
+              onClick: () => {},
+              trailing: pill("2 new", "accent"),
+            }),
+          )
+          .child(row2("r2-port", { lead: dot("done"), title: ":5173  vite", subtitle: "front-avia · pid 48122" })),
+      )
+      .child(
+        v_flex()
+          .gap(8)
+          .max_w(520)
+          .child(callout("c-info", { tone: "info", title: "Draft saved", body: "The comment is kept until you send it." }))
+          .child(
+            callout("c-warn", {
+              tone: "warn",
+              title: "Merge blocked",
+              body: "Needs 2 approvals; 1 so far.",
+              action: { label: "Open PR", onClick: () => {} },
+            }),
+          )
+          .child(
+            callout("c-bad", {
+              tone: "bad",
+              title: "Build #812 failed",
+              body: "3 tests failed in booking/meal.spec.ts",
+              action: { label: "Logs", onClick: () => {} },
+            }),
+          )
+          .child(callout("c-good", { tone: "good", title: "AI review passed" })),
+      );
+  }
+
+  texts(t) {
+    return v_flex()
+      .gap(14)
+      .max_w(420)
+      .child(textarea("ta-message", this.message))
+      .child(textarea("ta-bad", this.message, { invalid: "a message, please" }))
+      .child(
+        radio(
+          "rd-view",
+          [
+            { value: "board", label: "Board", hint: "Columns by status" },
+            { value: "list", label: "List" },
+            { value: "mine", label: "Only mine", disabled: true },
+          ],
+          this.view,
+          (value, cx) => {
+            this.view = value;
+            cx.notify();
+          },
+        ),
+      )
+      .child(
+        radio(
+          "rd-across",
+          [
+            { value: "board", label: "Board" },
+            { value: "list", label: "List" },
+          ],
+          this.view,
+          (value, cx) => {
+            this.view = value;
+            cx.notify();
+          },
+          { row: true },
+        ),
+      )
+      .child(div().text_size(TEXT.meta).text_color(t.dim).child(`view: ${this.view}`));
+  }
+
+  status(t) {
+    const branchItems = BRANCHES.map((b) => ({ label: b, checked: b === this.branch, onSelect: () => (this.branch = b) }));
+    return v_flex()
+      .gap(14)
+      .child(
+        div()
+          .rounded(8)
+          .border_1()
+          .border_color(t.border)
+          .max_w(520)
+          .child(
+            panelHeader("ph", {
+              title: "Changes",
+              icon: "git-compare",
+              actions: [
+                iconButton("ph-refresh", "refresh-cw", "Refresh", () => {}, { size: "sm" }),
+                iconButton("ph-more", "ellipsis", "More", () => {}, { size: "sm" }),
+              ],
+            }),
+          )
+          .child(div().p(10).text_size(TEXT.meta).text_color(t.dim).child(`HEIGHT.header = ${HEIGHT.header}`)),
+      )
+      .child(
+        h_flex()
+          .gap(10)
+          .items_center()
+          .child(
+            branchButton("bb", this.branch, () => openMenu("gallery-branch", branchItems, { placement: "below-start", filter: "Branch…" }), {
+              popover: "gallery-branch",
+              ahead: this.ahead,
+              behind: 1,
+              maxWidth: 160,
+            }),
+          )
+          .child(branchButton("bb-md", "master", () => openMenu("gallery-branch-md", branchItems), { popover: "gallery-branch-md", size: "md" })),
+      )
+      .child(
+        v_flex()
+          .gap(8)
+          .max_w(320)
+          .children(
+            [0.25, 0.75, 0.95, 1.4].map((v) =>
+              h_flex()
+                .gap(10)
+                .items_center()
+                .child(div().w(70).text_size(TEXT.meta).text_color(t.dim).child(`${v}`))
+                .child(meter(v)),
+            ),
+          )
+          .child(
+            h_flex()
+              .gap(10)
+              .items_center()
+              .child(div().w(70).text_size(TEXT.meta).text_color(t.dim).child("tone done"))
+              .child(meter(0.5, { tone: "done", height: 6 })),
+          ),
+      )
+      .child(
+        h_flex()
+          .gap(12)
+          .items_center()
+          .children(
+            ["working", "blocked", "done", "idle", "accent", "warn"].map((name) =>
+              h_flex().gap(5).items_center().child(dot(name)).child(div().text_size(TEXT.meta).child(name)),
+            ),
+          )
+          .child(
+            h_flex()
+              .gap(5)
+              .items_center()
+              .child(dot("working", { pulse: true }))
+              .child(div().text_size(TEXT.meta).child("pulse")),
+          ),
+      )
+      .child(
+        h_flex()
+          .gap(8)
+          .items_center()
+          .child(avatar("Dzhabrail B"))
+          .child(avatar("Anna Petrova"))
+          .child(avatar("ci"))
+          .child(avatar("Dzhabrail B", { size: "md" }))
+          .child(avatar("Anna Petrova", { size: "md" })),
+      )
+      .child(
+        v_flex()
+          .gap(6)
+          .max_w(320)
+          .child(skeleton({ width: "60%", height: 12 }))
+          .child(skeleton())
+          .child(skeleton({ width: 120 })),
       );
   }
 

@@ -116,6 +116,7 @@
  *   | "text-select"
  *   | "train-front"
  *   | "trash-2"
+ *   | "triangle-alert"
  *   | "undo-2"
  *   | "unfold-horizontal"
  *   | "x"
@@ -238,6 +239,7 @@ export const ICON_NAMES = [
   "text-select",
   "train-front",
   "trash-2",
+  "triangle-alert",
   "undo-2",
   "unfold-horizontal",
   "x",

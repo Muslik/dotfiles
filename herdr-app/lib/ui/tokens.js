@@ -16,14 +16,21 @@ import { settings, theme } from "herdr";
 /** The current theme's colors, typed. @returns {Record<ThemeColor, Color>} */
 export const colors = () => /** @type {Record<ThemeColor, Color>} */ (theme());
 
-/** Control heights: sm for dense rows and toolbars, md for buttons and rows, field for text inputs and selects. */
-export const HEIGHT = { sm: 24, md: 28, field: 34 };
+/**
+ * Heights: badge (counts, tags, pills), sm for dense controls and toolbars, row for tree rows (files, diff lines),
+ * md for buttons and list rows, field for text inputs and selects, header for every panel's header
+ * (36: an md control with 4 px above and below, an sm one with 6).
+ */
+export const HEIGHT = { badge: 18, sm: 24, row: 26, md: 28, field: 34, header: 36 };
 
-/** Corner radii: controls, menus and popovers, dialogs. */
-export const RADIUS = { control: 6, menu: 8, dialog: 10 };
+/** Corner radii: badges (tags, pills, segment items), controls, a group of controls (segments), menus and popovers, dialogs. */
+export const RADIUS = { badge: 5, control: 6, group: 7, menu: 8, dialog: 10 };
 
-/** Text sizes: meta (hints, counts, timestamps), body, title. */
-export const TEXT = { meta: 11, body: 12, title: 13 };
+/**
+ * Text sizes: badge (counts, tags, pills, section titles), meta (hints, timestamps), small (small buttons, segments),
+ * body, code (diffs, code, paths in lists), title, prose (long text people read: descriptions, review bodies).
+ */
+export const TEXT = { badge: 10.5, meta: 11, small: 11.5, body: 12, code: 12.5, title: 13, prose: 14 };
 
 /** Icon sizes: inside sm controls, md controls and rows, headings; empty states. */
 export const ICON = { sm: 12, md: 14, lg: 16, xl: 20 };
@@ -44,6 +51,37 @@ export function tint(color, alpha) {
   const base = hex[2] ? parseInt(hex[2], 16) / 255 : 1;
   const a = Math.round(Math.max(0, Math.min(1, alpha * base)) * 255);
   return `#${hex[1]}${a.toString(16).padStart(2, "0")}`;
+}
+
+/**
+ * Two colors mixed: `mix(a, b, 0.25)` is a with a quarter of b. Alpha is dropped.
+ * @param {Color} a
+ * @param {Color} b
+ * @param {number} share of b, 0..1
+ * @returns {Color}
+ */
+export function mix(a, b, share) {
+  const rgb = (/** @type {Color} */ c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const [x, y] = [rgb(a), rgb(b)];
+  return `#${x
+    .map((v, i) =>
+      Math.round(v + (y[i] - v) * share)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
+/**
+ * The tones every status shows in: an agent's state, a callout, a meter, a dot.
+ * warn is orange, between working and blocked: it needs the person, but nothing broke.
+ * @typedef {"accent" | "working" | "blocked" | "done" | "idle" | "warn"} Tone
+ * @param {Tone} name
+ * @returns {Color}
+ */
+export function tone(name) {
+  const t = colors();
+  return { accent: t.accent, working: t.working, blocked: t.blocked, done: t.done, idle: t.dim, warn: mix(t.working, t.blocked, 0.4) }[name];
 }
 
 /** The person's monospace font, for code, branches and paths. @returns {string} */

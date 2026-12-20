@@ -178,7 +178,7 @@ export function menuView(key, state, close, filter, focus) {
           .px(8)
           .flex()
           .items_center()
-          .text_size(TEXT.meta - 0.5)
+          .text_size(TEXT.badge)
           .text_color(t.dim)
           .truncate()
           .child(/** @type {string} */ (page.title).toUpperCase()),
@@ -206,20 +206,25 @@ export function menuView(key, state, close, filter, focus) {
         .flex_1()
         .min_h(0)
         .when(Boolean(filter), (/** @type {any} */ el) => el.overflow_y_scrollbar())
-        .children(shown.map((it, i) => menuRow(key, it, page.items.indexOf(it), state.armed === page.items.indexOf(it), iconColumn, choose, i === state.at))),
+        .children(
+          shown.map((it, i) => {
+            const n = page.items.indexOf(it);
+            return menuRow(`menu-${key}-${n}`, it, (cx) => choose(it, n, cx), { armed: state.armed === n, iconColumn, active: i === state.at });
+          }),
+        ),
     );
 }
 
 /**
- * @param {string} key
- * @param {MenuItem} it
- * @param {number} n
- * @param {boolean} armed
- * @param {boolean} iconColumn whether the page's rows keep a column for icons
- * @param {(it: MenuItem, n: number, cx: any) => void} choose
- * @param {boolean} [active] the row the keys are on
+ * A menu row, for a popover that draws its own content (a branch list with sections): the same look as a menu's rows.
+ * @param {string} id unique in the popover
+ * @param {MenuItem} it its label, icon or lead, hint, checked, disabled, danger, separated and submenu chevron are drawn; onSelect is not called
+ * @param {(cx: any) => void} onClick
+ * @param {{ iconColumn?: boolean, active?: boolean, armed?: boolean }} [options]
+ *   iconColumn: keep room for an icon even when this row has none (so labels line up) ·
+ *   active: the row the keys are on · armed: a dangerous row asking to be clicked again (shows it.confirm)
  */
-function menuRow(key, it, n, armed, iconColumn, choose, active = false) {
+export function menuRow(id, it, onClick, { iconColumn = Boolean(it.icon || it.lead), active = false, armed = false } = {}) {
   const t = colors();
   const color = it.disabled ? t.dim : it.danger || armed ? t.blocked : t.foreground;
   return v_flex()
@@ -227,7 +232,7 @@ function menuRow(key, it, n, armed, iconColumn, choose, active = false) {
     .when(Boolean(it.separated), (/** @type {any} */ el) => el.child(div().mx(2).my(4).h(1).bg(t.border)))
     .child(
       h_flex()
-        .id(`menu-${key}-${n}`)
+        .id(id)
         .h(MENU.row)
         .px(8)
         .gap(8)
@@ -240,7 +245,7 @@ function menuRow(key, it, n, armed, iconColumn, choose, active = false) {
           el
             .cursor_pointer()
             .when(!armed, (/** @type {any} */ c) => c.hover((/** @type {any} */ s) => s.bg(t.hover)))
-            .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => choose(it, n, cx)),
+            .on_click((/** @type {any} */ _e, /** @type {any} */ cx) => onClick(cx)),
         )
         .when(iconColumn, (/** @type {any} */ el) =>
           el.child(it.lead ?? (it.icon ? icon(it.icon, { color: it.danger || armed ? t.blocked : t.muted }) : div().w(ICON.md).flex_none())),
