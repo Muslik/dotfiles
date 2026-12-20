@@ -9,13 +9,17 @@ import { field, iconButton, segments } from "./lib/ui/controls.js";
 
 export class PanelsView {
   constructor(bench) {
-    this.rows = panelList(bench.panels ?? []).map((p) => ({ ...p, input: InputState.new({ value: p.name, placeholder: PANELS.find((x) => x.id === p.id).name }) }));
+    this.rows = panelList(bench.panels ?? []).map((p) => ({
+      ...p,
+      input: InputState.new({ value: p.name, placeholder: PANELS.find((x) => x.id === p.id).name }),
+    }));
   }
 
   // As kept in workbench.json: only what differs from the usual.
   value() {
     return this.rows.map((p) => {
-      const usual = PANELS.find((x) => x.id === p.id).name, name = p.input.value().trim();
+      const usual = PANELS.find((x) => x.id === p.id).name,
+        name = p.input.value().trim();
       return { id: p.id, ...(name && name !== usual ? { name } : {}), ...(p.hidden ? { hidden: true } : {}) };
     });
   }
@@ -27,18 +31,89 @@ export class PanelsView {
 
   render(t, keys, heading) {
     const all = actions(keys.draft(this.value()));
-    const rows = this.rows.map((p, i) => h_flex().id(`wp-${p.id}`).h(46).px(10).gap(9).items_center().when(i > 0, (el) => el.border_t(1).border_color(t.border)).when(p.hidden, (el) => el.text_color(t.dim))
-      .child(h_flex().flex_none().child(iconButton(`wp-up-${p.id}`, "chevron-up", "Move up", (_e, cx) => { this.move(i, -1); cx.notify(); }, { size: "sm", disabled: i === 0 }))
-        .child(iconButton(`wp-down-${p.id}`, "chevron-down", "Move down", (_e, cx) => { this.move(i, 1); cx.notify(); }, { size: "sm", disabled: i === this.rows.length - 1 })))
-      .child(svg(p.icon).size(ICON.md).flex_none().text_color(p.hidden ? t.dim : t.muted))
-      .child(div().w(62).flex_none().text_color(t.dim).text_size(TEXT.meta).child(PANELS.find((x) => x.id === p.id).name))
-      .child(div().flex_1().min_w(80).child(field(`wp-name-${p.id}`, Input.new(p.input).w_full().text_color(t.foreground))))
-      .child(segments(`wp-show-${p.id}`, [{ value: "show", label: "Show" }, { value: "hide", label: "Hide" }], p.hidden ? "hide" : "show", (v, cx) => { p.hidden = v === "hide"; cx.notify(); }))
-      .child(keys.afterCap(t, `panel-${p.id}`, all.find((a) => a.id === `panel-${p.id}`)?.key ?? null, true)));
-    return v_flex().gap(14)
+    const rows = this.rows.map((p, i) =>
+      h_flex()
+        .id(`wp-${p.id}`)
+        .h(46)
+        .px(10)
+        .gap(9)
+        .items_center()
+        .when(i > 0, (el) => el.border_t(1).border_color(t.border))
+        .when(p.hidden, (el) => el.text_color(t.dim))
+        .child(
+          h_flex()
+            .flex_none()
+            .child(
+              iconButton(
+                `wp-up-${p.id}`,
+                "chevron-up",
+                "Move up",
+                (_e, cx) => {
+                  this.move(i, -1);
+                  cx.notify();
+                },
+                { size: "sm", disabled: i === 0 },
+              ),
+            )
+            .child(
+              iconButton(
+                `wp-down-${p.id}`,
+                "chevron-down",
+                "Move down",
+                (_e, cx) => {
+                  this.move(i, 1);
+                  cx.notify();
+                },
+                { size: "sm", disabled: i === this.rows.length - 1 },
+              ),
+            ),
+        )
+        .child(
+          svg(p.icon)
+            .size(ICON.md)
+            .flex_none()
+            .text_color(p.hidden ? t.dim : t.muted),
+        )
+        .child(
+          div()
+            .w(62)
+            .flex_none()
+            .text_color(t.dim)
+            .text_size(TEXT.meta)
+            .child(PANELS.find((x) => x.id === p.id).name),
+        )
+        .child(
+          div()
+            .flex_1()
+            .min_w(80)
+            .child(field(`wp-name-${p.id}`, Input.new(p.input).w_full().text_color(t.foreground))),
+        )
+        .child(
+          segments(
+            `wp-show-${p.id}`,
+            [
+              { value: "show", label: "Show" },
+              { value: "hide", label: "Hide" },
+            ],
+            p.hidden ? "hide" : "show",
+            (v, cx) => {
+              p.hidden = v === "hide";
+              cx.notify();
+            },
+          ),
+        )
+        .child(keys.afterCap(t, `panel-${p.id}`, all.find((a) => a.id === `panel-${p.id}`)?.key ?? null, true)),
+    );
+    return v_flex()
+      .gap(14)
       .child(heading("Panels", "The tabs of the sidebar at the right: order, name and key after the prefix. A hidden one still opens by its key."))
       .child(keys.conflictBar(t))
       .child(v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(rows))
-      .child(div().text_size(TEXT.meta).text_color(t.dim).child("Changes shows only in a git repository; Tasks and PR only in Work spaces, PR when the repository is on Bitbucket."));
+      .child(
+        div()
+          .text_size(TEXT.meta)
+          .text_color(t.dim)
+          .child("Changes shows only in a git repository; Tasks and PR only in Work spaces, PR when the repository is on Bitbucket."),
+      );
   }
 }

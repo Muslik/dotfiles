@@ -4,7 +4,24 @@ import { withKit } from "./lib/ui/popover.js";
 import { TEXT, colors } from "./lib/ui/tokens.js";
 import { button, field } from "./lib/ui/controls.js";
 import { menuState, menuView } from "./lib/ui/menu.js";
-import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, props, closeOverlay, openOverlay, checking, window } from "herdr";
+import {
+  spaces,
+  panes,
+  machines,
+  home,
+  notify,
+  nextCommand,
+  exec,
+  run,
+  readTextFile,
+  writeTextFile,
+  appHome,
+  props,
+  closeOverlay,
+  openOverlay,
+  checking,
+  window,
+} from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import { services } from "./lib/config/workbench.js";
 import { git } from "./lib/clients/git.js";
@@ -57,17 +74,17 @@ class Contexts {
     this.askSeen = shared("contexts.ask")?.at ?? null;
     this.activeContext = null;
     this.activeId = null;
-    this.missing = new Map();    // project id -> { at, wasActive }: gone, not brought back yet
-    this.restoring = new Map();  // project id -> when space.new was asked for it
-    this.restored = new Map();   // space id -> { at, quick }: when it came back, how often it died at once
-    this.replaced = new Map();   // closed space's id -> the id that took over
-    this.removed = new Set();    // removed for good, maybe still closing
-    this.removeLater = null;     // removal confirmed while the space was being brought back
-    this.unsaved = false;        // memory is ahead of the file
+    this.missing = new Map(); // project id -> { at, wasActive }: gone, not brought back yet
+    this.restoring = new Map(); // project id -> when space.new was asked for it
+    this.restored = new Map(); // space id -> { at, quick }: when it came back, how often it died at once
+    this.replaced = new Map(); // closed space's id -> the id that took over
+    this.removed = new Set(); // removed for good, maybe still closing
+    this.removeLater = null; // removal confirmed while the space was being brought back
+    this.unsaved = false; // memory is ahead of the file
     this.moving = false;
-    this.learning = new Set();   // space ids whose folder is being looked up
+    this.learning = new Set(); // space ids whose folder is being looked up
     cx.spawn(async (cx) => {
-      for (;;) if (await nextCommand() === "remove-project") this.removeProject(cx);
+      for (;;) if ((await nextCommand()) === "remove-project") this.removeProject(cx);
     });
     cx.spawn(async (cx) => {
       await this.readConfig();
@@ -83,7 +100,14 @@ class Contexts {
       if (window()?.visible === false) return;
       this.tick(cx);
     });
-    cx.timer.every(30_000, (cx) => cx.spawn(async (cx) => { if (!this.saving && await this.readConfig()) { if (this.unsaved) this.save(cx); else this.publish(); } }));
+    cx.timer.every(30_000, (cx) =>
+      cx.spawn(async (cx) => {
+        if (!this.saving && (await this.readConfig())) {
+          if (this.unsaved) this.save(cx);
+          else this.publish();
+        }
+      }),
+    );
   }
 
   async readConfig() {
@@ -100,8 +124,16 @@ class Contexts {
     try {
       const parsed = JSON.parse(text);
       const mine = this.unsaved && { spaces: this.config.spaces, projects: this.config.projects };
-      this.config = { ...DEFAULT, ...parsed, contexts: parsed.contexts ?? DEFAULT.contexts, order: parsed.order ?? DEFAULT.order,
-        marks: parsed.marks ?? {}, spaces: parsed.spaces ?? null, projects: parsed.projects ?? {}, ...(mine || {}) };
+      this.config = {
+        ...DEFAULT,
+        ...parsed,
+        contexts: parsed.contexts ?? DEFAULT.contexts,
+        order: parsed.order ?? DEFAULT.order,
+        marks: parsed.marks ?? {},
+        spaces: parsed.spaces ?? null,
+        projects: parsed.projects ?? {},
+        ...(mine || {}),
+      };
     } catch {
       return false; // half-written by hand: keep what's known until it reads again
     }
@@ -140,7 +172,9 @@ class Contexts {
   }
 
   markFor(folder) {
-    const keys = Object.keys(this.config.marks).filter((k) => within(folder, k)).sort((a, b) => b.length - a.length);
+    const keys = Object.keys(this.config.marks)
+      .filter((k) => within(folder, k))
+      .sort((a, b) => b.length - a.length);
     return keys.length ? { key: keys[0], context: this.config.marks[keys[0]] } : null;
   }
 
@@ -183,8 +217,10 @@ class Contexts {
       if (map[s.id] || this.removed.has(s.id)) continue;
       const back = this.recordOf(s, live);
       if (back) this.takeOver(back, s.id, cx);
-      else if (create && Date.now() - create.at < 15_000) { map[s.id] = this.valid(create.context); setShared("contexts.create", null); }
-      else if (this.activeContext) map[s.id] = this.activeContext;
+      else if (create && Date.now() - create.at < 15_000) {
+        map[s.id] = this.valid(create.context);
+        setShared("contexts.create", null);
+      } else if (this.activeContext) map[s.id] = this.activeContext;
       else continue; // no section known yet: the folder decides, once (tick)
       changed = true;
     }
@@ -205,20 +241,38 @@ class Contexts {
   // A space on this computer is a project: closing or moving away its last tab brings it back with one
   // terminal in its folder, under the same name, section, icon and place. "Remove project" ends it.
   keepProjects(live) {
-    const now = Date.now(), projects = this.config.projects;
+    const now = Date.now(),
+      projects = this.config.projects;
     let changed = false;
-    live.filter((s) => !s.machine).forEach((s, i) => {
-      const p = projects[s.id];
-      if (p && (p.name !== s.name || p.index !== i + 1)) { Object.assign(p, { name: s.name, index: i + 1 }); changed = true; }
-    });
+    live
+      .filter((s) => !s.machine)
+      .forEach((s, i) => {
+        const p = projects[s.id];
+        if (p && (p.name !== s.name || p.index !== i + 1)) {
+          Object.assign(p, { name: s.name, index: i + 1 });
+          changed = true;
+        }
+      });
     for (const [id, p] of Object.entries(projects)) {
-      if (live.some((s) => s.id === id)) { this.missing.delete(id); continue; }
+      if (live.some((s) => s.id === id)) {
+        this.missing.delete(id);
+        continue;
+      }
       const gone = this.missing.get(id);
-      if (!gone) { this.missing.set(id, { at: now, wasActive: this.activeId === id && !this.moving }); continue; }
+      if (!gone) {
+        this.missing.set(id, { at: now, wasActive: this.activeId === id && !this.moving });
+        continue;
+      }
       if (now - gone.at < 800) continue;
       // A second space of a project that is still open was only a copy: closing it is meant.
-      if (live.some((s) => !s.machine && projects[s.id]?.folder === p.folder)) { this.forget(id); this.moveLook(id, null); changed = true; continue; }
-      const asked = this.restoring.get(id), last = this.restored.get(id);
+      if (live.some((s) => !s.machine && projects[s.id]?.folder === p.folder)) {
+        this.forget(id);
+        this.moveLook(id, null);
+        changed = true;
+        continue;
+      }
+      const asked = this.restoring.get(id),
+        last = this.restored.get(id);
       const quick = last && gone.at - last.at < 2000 ? last.quick + 1 : 0;
       if (asked ? now - asked > 15_000 : quick >= 3) {
         this.forget(id);
@@ -245,13 +299,15 @@ class Contexts {
   // middle of bringing one back doesn't make two.
   recordOf(space, live) {
     if (space.machine || !space.named) return null;
-    return Object.entries(this.config.projects).find(([id, p]) =>
-      p.name === space.name && p.folder === space.folder && !live.some((s) => s.id === id))?.[0] ?? null;
+    return (
+      Object.entries(this.config.projects).find(([id, p]) => p.name === space.name && p.folder === space.folder && !live.some((s) => s.id === id))?.[0] ?? null
+    );
   }
 
   // What was kept under the closed space's id goes to the one that replaced it.
   takeOver(from, id, cx) {
-    const project = this.config.projects[from], section = this.config.spaces[from];
+    const project = this.config.projects[from],
+      section = this.config.spaces[from];
     const quick = this.restored.get(from)?.quick ?? 0;
     this.forget(from);
     this.config.projects[id] = project;
@@ -302,7 +358,10 @@ class Contexts {
       const common = r?.code === 0 ? r.stdout.trim() : "";
       const folder = common.endsWith("/.git") ? common.slice(0, -5) : cwd;
       this.learning.delete(space.id);
-      const index = spaces().filter((s) => !s.machine).findIndex((s) => s.id === space.id) + 1;
+      const index =
+        spaces()
+          .filter((s) => !s.machine)
+          .findIndex((s) => s.id === space.id) + 1;
       if (!index || this.removed.has(space.id)) return;
       this.config.projects[space.id] = { name: space.name, folder, index };
       this.save(cx);
@@ -310,7 +369,9 @@ class Contexts {
   }
 
   moveTab({ tab, space }, cx) {
-    const terms = panes().filter((p) => p.tab === tab && p.terminal).map((p) => p.terminal);
+    const terms = panes()
+      .filter((p) => p.tab === tab && p.terminal)
+      .map((p) => p.terminal);
     if (!terms.length || !spaces().some((s) => s.id === space)) return;
     const pause = (s) => exec("sleep", [String(s)]).catch(() => {});
     this.moving = true;
@@ -352,7 +413,11 @@ class Contexts {
 
   publish() {
     const map = this.config.spaces ?? {};
-    const of = Object.fromEntries(spaces().filter((s) => map[s.id]).map((s) => [s.id, map[s.id]]));
+    const of = Object.fromEntries(
+      spaces()
+        .filter((s) => map[s.id])
+        .map((s) => [s.id, map[s.id]]),
+    );
     const why = Object.fromEntries(Object.keys(of).map((id) => [id, "set"]));
     const config = { order: this.config.order, contexts: this.config.contexts, fallback: this.config.fallback };
     if (!same(shared("contexts.of"), of)) setShared("contexts.of", of);
@@ -371,7 +436,8 @@ class Contexts {
     const c = this.config;
     c.spaces ??= {};
     if (ask.op === "move" && c.order.includes(ask.context)) c.spaces[ask.space] = ask.context;
-    else if (ask.op === "rename" && c.contexts[ask.context] && ask.label?.trim()) c.contexts = { ...c.contexts, [ask.context]: { ...c.contexts[ask.context], label: ask.label.trim() } };
+    else if (ask.op === "rename" && c.contexts[ask.context] && ask.label?.trim())
+      c.contexts = { ...c.contexts, [ask.context]: { ...c.contexts[ask.context], label: ask.label.trim() } };
     else if (ask.op === "add" && ask.label?.trim()) {
       const id = `ctx-${Date.now().toString(36)}`;
       const colors = ["ansi2", "ansi3", "ansi6", "ansi1", "ansi4", "ansi5"];
@@ -385,57 +451,92 @@ class Contexts {
       if (c.fallback === ask.context) c.fallback = c.order[0];
       if (c.work === ask.context) c.work = c.order[0];
     } else if (ask.op === "shift" && c.order.includes(ask.context)) {
-      const order = [...c.order], i = order.indexOf(ask.context), j = i + (ask.by ?? 0);
-      if (j >= 0 && j < order.length) { [order[i], order[j]] = [order[j], order[i]]; c.order = order; }
+      const order = [...c.order],
+        i = order.indexOf(ask.context),
+        j = i + (ask.by ?? 0);
+      if (j >= 0 && j < order.length) {
+        [order[i], order[j]] = [order[j], order[i]];
+        c.order = order;
+      }
     } else return;
     this.save(cx);
   }
 }
 
-export default withKit("contexts", class ContextsMod extends View {
-  init(_props, cx) {
-    this.sortMenu = props()?.sortMenu === true;
-    this.focus = cx.focus_handle();
-    if (this.sortMenu && !checking()) this.focus.focus();
-    if ("sectionEdit" in (props() ?? {})) {
-      this.sectionEdit = props().sectionEdit;
-      const label = this.sectionEdit ? shared("contexts.config")?.contexts?.[this.sectionEdit]?.label ?? "" : "";
-      this.nameInput = InputState.new({ value: label, placeholder: "Section name" });
-      this.nameInput.on("submit", () => this.saveName());
-      this.handle = cx.focus_handle();
-      if (!checking()) { this.handle.focus(); this.nameInput.focus(); }
+export default withKit(
+  "contexts",
+  class ContextsMod extends View {
+    init(_props, cx) {
+      this.sortMenu = props()?.sortMenu === true;
+      this.focus = cx.focus_handle();
+      if (this.sortMenu && !checking()) this.focus.focus();
+      if ("sectionEdit" in (props() ?? {})) {
+        this.sectionEdit = props().sectionEdit;
+        const label = this.sectionEdit ? (shared("contexts.config")?.contexts?.[this.sectionEdit]?.label ?? "") : "";
+        this.nameInput = InputState.new({ value: label, placeholder: "Section name" });
+        this.nameInput.on("submit", () => this.saveName());
+        this.handle = cx.focus_handle();
+        if (!checking()) {
+          this.handle.focus();
+          this.nameInput.focus();
+        }
+      }
+      if (props()?.headless && !checking()) this.contexts = new Contexts(cx);
     }
-    if (props()?.headless && !checking()) this.contexts = new Contexts(cx);
-  }
 
-  ask(op) {
-    setShared("contexts.ask", { ...op, at: Date.now() });
-  }
-
-  saveName() {
-    const label = this.nameInput.value().trim();
-    if (!label) return;
-    this.ask(this.sectionEdit ? { op: "rename", context: this.sectionEdit, label } : { op: "add", label });
-    closeOverlay(props()?.overlay);
-  }
-
-  render(cx) {
-    const t = colors();
-    if (this.nameInput) {
-      return v_flex().id("ctx-edit").size_full().p(16).gap(12).bg(t.popover).text_color(t.foreground).text_size(TEXT.body).track_focus(this.handle)
-        .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props()?.overlay); } })
-        .child(div().text_size(14).font_semibold().child(this.sectionEdit ? "Rename section" : "New section"))
-        .child(field("ctx-name", Input.new(this.nameInput).w_full().text_color(t.foreground), { focused: true }))
-        .child(h_flex().gap(8).justify_end()
-          .child(button("ctx-cancel", "Cancel", () => closeOverlay(props()?.overlay), { kind: "ghost" }))
-          .child(button("ctx-save", this.sectionEdit ? "Rename" : "Add", () => this.saveName(), { kind: "primary" })));
+    ask(op) {
+      setShared("contexts.ask", { ...op, at: Date.now() });
     }
-    if (!this.sortMenu) return div();
-    // The agents list's grouping menu, with "Grouped by context" next to the shipped two.
-    const current = shared("agents.sort") ?? "priority";
-    const items = SORTS.map((s) => ({ label: s.label, icon: s.icon, checked: current === s.id, onSelect: () => setShared("agents.sort", s.id) }));
-    this.menu ??= menuState(items);
-    this.menu.pages[0].items = items;
-    return div().w_full().child(menuView("sort", this.menu, () => closeOverlay(props()?.overlay), undefined, this.focus));
-  }
-});
+
+    saveName() {
+      const label = this.nameInput.value().trim();
+      if (!label) return;
+      this.ask(this.sectionEdit ? { op: "rename", context: this.sectionEdit, label } : { op: "add", label });
+      closeOverlay(props()?.overlay);
+    }
+
+    render(cx) {
+      const t = colors();
+      if (this.nameInput) {
+        return v_flex()
+          .id("ctx-edit")
+          .size_full()
+          .p(16)
+          .gap(12)
+          .bg(t.popover)
+          .text_color(t.foreground)
+          .text_size(TEXT.body)
+          .track_focus(this.handle)
+          .on_key_down((e, cx) => {
+            if (e.key === "escape") {
+              cx.stop_propagation();
+              closeOverlay(props()?.overlay);
+            }
+          })
+          .child(
+            div()
+              .text_size(14)
+              .font_semibold()
+              .child(this.sectionEdit ? "Rename section" : "New section"),
+          )
+          .child(field("ctx-name", Input.new(this.nameInput).w_full().text_color(t.foreground), { focused: true }))
+          .child(
+            h_flex()
+              .gap(8)
+              .justify_end()
+              .child(button("ctx-cancel", "Cancel", () => closeOverlay(props()?.overlay), { kind: "ghost" }))
+              .child(button("ctx-save", this.sectionEdit ? "Rename" : "Add", () => this.saveName(), { kind: "primary" })),
+          );
+      }
+      if (!this.sortMenu) return div();
+      // The agents list's grouping menu, with "Grouped by context" next to the shipped two.
+      const current = shared("agents.sort") ?? "priority";
+      const items = SORTS.map((s) => ({ label: s.label, icon: s.icon, checked: current === s.id, onSelect: () => setShared("agents.sort", s.id) }));
+      this.menu ??= menuState(items);
+      this.menu.pages[0].items = items;
+      return div()
+        .w_full()
+        .child(menuView("sort", this.menu, () => closeOverlay(props()?.overlay), undefined, this.focus));
+    }
+  },
+);

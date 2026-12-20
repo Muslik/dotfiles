@@ -27,7 +27,8 @@ export async function checkoutOf(cwd) {
     git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
   ]);
   if (top.code !== 0 || common.code !== 0) return null;
-  const root = line(top), commonDir = line(common);
+  const root = line(top),
+    commonDir = line(common);
   const main = commonDir.endsWith("/.git") ? commonDir.slice(0, -5) : root;
   const ref = line(await git(root, ["symbolic-ref", "-q", "--short", "HEAD"]));
   // Detached (a checked-out commit, a rebase): name it by its folder, and say so.
@@ -53,9 +54,13 @@ export async function worktreesOf(main) {
     list.push({ path, branch, main: path === main, prunable: /^prunable/m.test(block) });
   }
   // One line per path, empty for a missing one, so times stay matched to their worktrees.
-  const stat = await exec("sh", ["-c", 'for p in "$@"; do stat -f %m "$p" 2>/dev/null || echo 0; done', "sh", ...list.map((w) => w.path)]).catch(/** @returns {null} */ () => null);
+  const stat = await exec("sh", ["-c", 'for p in "$@"; do stat -f %m "$p" 2>/dev/null || echo 0; done', "sh", ...list.map((w) => w.path)]).catch(
+    /** @returns {null} */ () => null,
+  );
   const times = stat?.stdout.trim().split("\n") ?? [];
-  list.forEach((w, i) => { w.at = Number(times[i]) || 0; });
+  list.forEach((w, i) => {
+    w.at = Number(times[i]) || 0;
+  });
   return list.filter((w) => !w.prunable);
 }
 
@@ -68,13 +73,13 @@ export async function branchesOf(main) {
   const r = await git(main, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]);
   if (r.code !== 0) return [];
   /** @type {string[]} */
-  const local = [], remote = [];
+  const local = [],
+    remote = [];
   for (const ref of r.stdout.trim().split("\n")) {
     if (ref.startsWith("refs/heads/")) local.push(ref.slice(11));
     else if (ref.startsWith("refs/remotes/origin/") && !ref.endsWith("/HEAD")) remote.push(ref.slice(20));
   }
-  return [...local.map((name) => ({ name, remote: false })),
-    ...remote.filter((n) => !local.includes(n)).map((name) => ({ name, remote: true }))];
+  return [...local.map((name) => ({ name, remote: false })), ...remote.filter((n) => !local.includes(n)).map((name) => ({ name, remote: true }))];
 }
 
 /**

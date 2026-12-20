@@ -23,29 +23,45 @@ async function index(...args) {
 // before: the list so far; an agent that can't be read now keeps what it had there.
 export async function loadSessions(before = []) {
   const [{ sessions, failed }, { data }] = await Promise.all([index("list"), readJson(NOTES)]);
-  const list = sessions.map((s) => ({ ...s, title: data.titles?.[keyOf(s)] ?? (s.title || "Untitled"), archived: s.archived || Boolean(data.archived?.[keyOf(s)]) }));
-  return { list: [...list, ...before.filter((s) => failed[s.agent])].sort((a, b) => b.at - a.at), error: Object.entries(failed).map(([agent, why]) => `${NAMES[agent]}: ${why}`).join("\n") || null };
+  const list = sessions.map((s) => ({
+    ...s,
+    title: data.titles?.[keyOf(s)] ?? (s.title || "Untitled"),
+    archived: s.archived || Boolean(data.archived?.[keyOf(s)]),
+  }));
+  return {
+    list: [...list, ...before.filter((s) => failed[s.agent])].sort((a, b) => b.at - a.at),
+    error:
+      Object.entries(failed)
+        .map(([agent, why]) => `${NAMES[agent]}: ${why}`)
+        .join("\n") || null,
+  };
 }
 
 export const loadDetail = (s) => index("detail", s.agent, s.id);
 export const searchAll = (text) => index("search", text);
 export const handoffPrompt = async (s, how) => (await index("handoff", s.agent, s.id, how)).prompt;
 
-const note = (field, s, value) => updateJson(NOTES, (d) => {
-  const m = { ...(d[field] ?? {}) };
-  if (value) m[keyOf(s)] = value; else delete m[keyOf(s)];
-  return { ...d, [field]: m };
-});
+const note = (field, s, value) =>
+  updateJson(NOTES, (d) => {
+    const m = { ...(d[field] ?? {}) };
+    if (value) m[keyOf(s)] = value;
+    else delete m[keyOf(s)];
+    return { ...d, [field]: m };
+  });
 export const rename = (s, title) => note("titles", s, title);
 
 let agentsKnown = null;
 export async function agentFor(key) {
-  agentsKnown ??= knownAgents({}).catch((e) => { agentsKnown = null; throw e; });
+  agentsKnown ??= knownAgents({}).catch((e) => {
+    agentsKnown = null;
+    throw e;
+  });
   return (await agentsKnown).find((a) => a.key === key) ?? null;
 }
 
 async function cli(s, ...args) {
-  const agent = await agentFor(s.agent), program = agent?.run[0] ?? s.agent;
+  const agent = await agentFor(s.agent),
+    program = agent?.run[0] ?? s.agent;
   // Through the login shell: these are often installed under a Node version manager.
   const r = await exec("sh", ["-c", 'exec "${SHELL:-sh}" -lic \'"$@"\' sh "$@"', "sh", program, ...args], { timeout: 60000 });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `${program} failed`).trim().split("\n").at(-1));
@@ -70,7 +86,10 @@ export async function remove(s) {
   if (how === "trash") await index("trash", s.agent, s.id);
   else if (how) await cli(s, ...how(s.id));
   else throw new Error(`${NAMES[s.agent]} has no way to delete a chat from outside`);
-  await updateJson(NOTES, (d) => { for (const f of ["titles", "archived"]) delete d[f]?.[keyOf(s)]; return d; });
+  await updateJson(NOTES, (d) => {
+    for (const f of ["titles", "archived"]) delete d[f]?.[keyOf(s)];
+    return d;
+  });
 }
 
 // ---- starting one again
@@ -78,9 +97,11 @@ export async function remove(s) {
 export const canFork = (s) => Boolean(providerOf(s.agent)?.fork);
 
 export async function resumeArgv(s, fork = false) {
-  const agent = await agentFor(s.agent), p = providerOf(s.agent);
+  const agent = await agentFor(s.agent),
+    p = providerOf(s.agent);
   if (!agent || !p) throw new Error(`${NAMES[s.agent] ?? s.agent} isn't set up here`);
-  const { data } = await readJson("workbench.json"), { effort, permission } = prefsOf(data, s.agent);
+  const { data } = await readJson("workbench.json"),
+    { effort, permission } = prefsOf(data, s.agent);
   const opts = { run: agent.run, prefs: { effort, permission } };
   return fork && p.fork ? p.fork(s.id, opts) : p.resume(s.id, opts);
 }
@@ -106,8 +127,10 @@ const inTab = (folder, argv) => run("tab.new", { space: spaceFor(folder)?.id, fo
 // Where it was: typed into this tab's waiting shell when that is the same checkout, else as a new tab there.
 export async function resume(s, { fork = false, newTab = false, fallback = null } = {}) {
   if (!fork) await closed(s); // two programs would write one log
-  const argv = await resumeArgv(s, fork), folder = await folderOf(s, fallback, fork);
-  const tab = activeSpace()?.tabs.find((tb) => tb.active)?.id, shell = newTab ? null : panes().find((p) => p.tab === tab && p.terminal && p.program?.shell && !p.app && p.cwd === folder);
+  const argv = await resumeArgv(s, fork),
+    folder = await folderOf(s, fallback, fork);
+  const tab = activeSpace()?.tabs.find((tb) => tb.active)?.id,
+    shell = newTab ? null : panes().find((p) => p.tab === tab && p.terminal && p.program?.shell && !p.app && p.cwd === folder);
   if (!shell) return inTab(folder, argv);
   run("pane.focus", { pane: shell.pane });
   await send(shell.terminal, shellLine(argv), { clear: true });
@@ -119,7 +142,8 @@ export const start = inTab;
 export const paneOf = (s) => (s.live?.terminal ? panes().find((p) => p.terminal === s.live.terminal) : null);
 
 export function goTo(s) {
-  const p = paneOf(s), space = p && spaces().find((x) => x.tabs.some((tb) => tb.id === p.tab));
+  const p = paneOf(s),
+    space = p && spaces().find((x) => x.tabs.some((tb) => tb.id === p.tab));
   if (!space) return;
   run("space.select", { id: space.id });
   run("tab.select", { id: p.tab });
@@ -128,5 +152,9 @@ export function goTo(s) {
 
 export function openLog(path) {
   const show = path.endsWith(".zst") ? 'zstd -dc -- "$1"' : 'cat -- "$1"';
-  run("tab.new", { name: "log", argv: ["sh", "-c", `${show} | { command -v jq >/dev/null && jq -C . 2>/dev/null || cat; } | less -R`, "sh", path], focus: true });
+  run("tab.new", {
+    name: "log",
+    argv: ["sh", "-c", `${show} | { command -v jq >/dev/null && jq -C . 2>/dev/null || cat; } | less -R`, "sh", path],
+    focus: true,
+  });
 }

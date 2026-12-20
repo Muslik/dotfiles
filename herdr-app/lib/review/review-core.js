@@ -57,7 +57,13 @@ export const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
  * @param {string} name
  * @returns {string}
  */
-export const initials = (name) => name.split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+export const initials = (name) =>
+  name
+    .split(/[\s.@_-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("");
 /**
  * A small stable number for a text (to pick a color).
  * @param {string} text
@@ -76,17 +82,23 @@ export const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(
 export async function pool(jobs, limit) {
   const out = new Array(jobs.length);
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, async () => {
-    while (next < jobs.length) {
-      const i = next++;
-      out[i] = await jobs[i]();
-    }
-  }));
+  await Promise.all(
+    Array.from({ length: Math.min(limit, jobs.length) }, async () => {
+      while (next < jobs.length) {
+        const i = next++;
+        out[i] = await jobs[i]();
+      }
+    }),
+  );
   return out;
 }
 
 /** @param {string} a @param {string} b */
-const byName = (a, b) => { const x = a.toLowerCase(), y = b.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; };
+const byName = (a, b) => {
+  const x = a.toLowerCase(),
+    y = b.toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 
 // Folders as a tree; a chain of single-child folders collapses into one row ("src/components/pages").
 /**
@@ -120,16 +132,20 @@ export function fileTree(files) {
   // Sorted and joined once: folding only walks the result.
   /** @type {(node: Node<F>, prefix: string) => Settled<F>} */
   const settle = (node, prefix) => ({
-    dirs: [...node.dirs.entries()].sort(([a], [b]) => byName(a, b)).map(([name, child]) => {
-      let label = name, dir = child, path = prefix + name;
-      while (!dir.files.length && dir.dirs.size === 1) {
-        const [[n, c]] = dir.dirs.entries();
-        label += `/${n}`;
-        path += `/${n}`;
-        dir = c;
-      }
-      return { path, label, ...settle(dir, `${path}/`) };
-    }),
+    dirs: [...node.dirs.entries()]
+      .sort(([a], [b]) => byName(a, b))
+      .map(([name, child]) => {
+        let label = name,
+          dir = child,
+          path = prefix + name;
+        while (!dir.files.length && dir.dirs.size === 1) {
+          const [[n, c]] = dir.dirs.entries();
+          label += `/${n}`;
+          path += `/${n}`;
+          dir = c;
+        }
+        return { path, label, ...settle(dir, `${path}/`) };
+      }),
     files: node.files.sort((a, b) => byName(a.path, b.path)),
   });
   const tree = settle(root, "");
@@ -165,16 +181,26 @@ export const plain = (diff) => diff.hunks.map((h) => h.lines.map((l) => [{ text:
  * @returns {Promise<Token[][][] | null>}
  */
 export async function highlightDiff(diff, path) {
-  const jobs = diff.hunks.map((h) => () => Promise.all([
-    highlightLines(path, h.lines.filter((l) => l.type !== "ADDED").map((l) => l.text)),
-    highlightLines(path, h.lines.filter((l) => l.type !== "REMOVED").map((l) => l.text)),
-  ]));
+  const jobs = diff.hunks.map(
+    (h) => () =>
+      Promise.all([
+        highlightLines(
+          path,
+          h.lines.filter((l) => l.type !== "ADDED").map((l) => l.text),
+        ),
+        highlightLines(
+          path,
+          h.lines.filter((l) => l.type !== "REMOVED").map((l) => l.text),
+        ),
+      ]),
+  );
   const sides = await pool(jobs, 4);
   if (sides.some(([o, n]) => !o || !n)) return null;
   return diff.hunks.map((h, hi) => {
     const [oldTokens, newTokens] = sides[hi];
-    let oi = 0, ni = 0;
-    return h.lines.map((l) => l.type === "ADDED" ? newTokens[ni++] : l.type === "REMOVED" ? oldTokens[oi++] : (oi++, newTokens[ni++]));
+    let oi = 0,
+      ni = 0;
+    return h.lines.map((l) => (l.type === "ADDED" ? newTokens[ni++] : l.type === "REMOVED" ? oldTokens[oi++] : (oi++, newTokens[ni++])));
   });
 }
 
@@ -194,15 +220,18 @@ export function layoutRows(diff, tokens, showThread) {
   const pending = diff.threads.filter(showThread);
   const placed = new Set();
   /** @type {Map<number, T[]>} */
-  const old = new Map(), now = new Map(); // line number -> the threads on it, by side
+  const old = new Map(),
+    now = new Map(); // line number -> the threads on it, by side
   for (const th of pending) {
     if (th.line == null || th.orphaned) continue;
     const side = th.fileType === "FROM" ? old : now;
     side.set(th.line, [...(side.get(th.line) ?? []), th]);
   }
   /** @param {DiffLine} l @returns {T[]} */
-  const anchoredHere = (l) => !pending.length ? pending : [...(l.type !== "ADDED" && old.get(l.source) || []), ...(l.type !== "REMOVED" && now.get(l.destination) || [])]
-    .filter((th) => !placed.has(th.id));
+  const anchoredHere = (l) =>
+    !pending.length
+      ? pending
+      : [...((l.type !== "ADDED" && old.get(l.source)) || []), ...((l.type !== "REMOVED" && now.get(l.destination)) || [])].filter((th) => !placed.has(th.id));
   /** @type {Row<T>[]} */
   const body = [];
   for (const [hi, h] of diff.hunks.entries()) {
@@ -232,9 +261,13 @@ export function layoutRows(diff, tokens, showThread) {
 
 class Part extends View {
   /** @param {{ draw: (cx: Cx) => El }} props */
-  init(props) { this.draw = props.draw; }
+  init(props) {
+    this.draw = props.draw;
+  }
   /** @param {Cx} cx */
-  render(cx) { return this.draw(cx); }
+  render(cx) {
+    return this.draw(cx);
+  }
 }
 
 /**
@@ -249,17 +282,17 @@ export class DiffReview {
     /** @type {Map<string, DiffEntry>} */
     this.diffs = new Map();
     /** @type {string | null} */
-    this.hoverLine = null;    // key of the diff line under the pointer
+    this.hoverLine = null; // key of the diff line under the pointer
     /** @type {Map<string, { top: number, line: DiffLine }>} */
-    this.tops = new Map();    // drawn diff line -> { top, line }
+    this.tops = new Map(); // drawn diff line -> { top, line }
     /** @type {Record<string, import("gpui-kit").Entity>} */
     this.parts = null;
     this.scroll = ScrollHandle.new();
     this.treeScroll = ScrollHandle.new();
     /** @type {Map<Scroll, any>} */
-    this.drawn = new Map();   // scroll handle -> the stretch its rows were last drawn for
+    this.drawn = new Map(); // scroll handle -> the stretch its rows were last drawn for
     /** @type {Map<string, { before?: string, after?: string, error?: string }>} */
-    this.images = new Map();  // image path -> { before, after, error }: files under the app home
+    this.images = new Map(); // image path -> { before, after, error }: files under the app home
     /** @type {Map<string, number>} */
     this.heights = new Map(); // key of a row of unknown height (a card) -> its measured height
     /** @type {F[] | null} */
@@ -283,21 +316,33 @@ export class DiffReview {
   // What a source supplies (see the top of this file). The sources define each one they use.
 
   /** The whole window. @param {...any} _args @returns {El} */
-  render(..._args) { throw new Error("render: the source draws it"); }
+  render(..._args) {
+    throw new Error("render: the source draws it");
+  }
   /** The file tree. @param {Theme} _t @returns {El} */
-  fileList(_t) { throw new Error("fileList: the source draws it"); }
+  fileList(_t) {
+    throw new Error("fileList: the source draws it");
+  }
   /** The open file's diff. @param {Theme} _t @param {Cx} [_cx] @returns {El} */
-  diffView(_t, _cx) { throw new Error("diffView: the source draws it"); }
+  diffView(_t, _cx) {
+    throw new Error("diffView: the source draws it");
+  }
   /** One file's diff. @param {string} _path @returns {Promise<Diff>} */
-  fetchDiff(_path) { throw new Error("fetchDiff: the source loads it"); }
+  fetchDiff(_path) {
+    throw new Error("fetchDiff: the source loads it");
+  }
   /** An error as text. @param {unknown} e @returns {string} */
-  describe(e) { return String(e); }
+  describe(e) {
+    return String(e);
+  }
   /** After a diff arrived. @param {string} _path @param {Diff} _diff @param {Cx} _cx */
   onDiff(_path, _diff, _cx) {}
   /** The "+" on a diff line was clicked. @param {string} _key @param {DiffLine} _line @param {Cx} _cx */
   openComposer(_key, _line, _cx) {}
   /** What else, when it changes, redraws the window. @returns {unknown} */
-  liveKey() { return null; }
+  liveKey() {
+    return null;
+  }
 
   // The window in parts that redraw on their own (each has 50 ms, then Herdr interrupts it): the shell (bar and
   // comments), the file tree, the diff and the "+". Every state change goes through redraw().
@@ -308,16 +353,26 @@ export class DiffReview {
    */
   mount(cx) {
     /** @param {(t: Theme, cx: Cx) => El} draw */
-    const part = (draw) => cx.new(Part, { draw: (/** @type {Cx} */ cx) => {
-      this.t = colors();
-      this.mono = mono();
-      return draw(this.t, cx);
-    } });
+    const part = (draw) =>
+      cx.new(Part, {
+        draw: (/** @type {Cx} */ cx) => {
+          this.t = colors();
+          this.mono = mono();
+          return draw(this.t, cx);
+        },
+      });
     this.parts = {
       shell: part((_t, cx) => this.render(cx)),
       tree: part((t) => h_flex().size_full().child(this.fileList(t))),
-      diff: part((t, cx) => h_flex().id("diff-part").size_full()
-        .on_hover((h, cx) => { if (!h) this.hoverAt(null, cx); }).child(this.diffView(t, cx))),
+      diff: part((t, cx) =>
+        h_flex()
+          .id("diff-part")
+          .size_full()
+          .on_hover((h, cx) => {
+            if (!h) this.hoverAt(null, cx);
+          })
+          .child(this.diffView(t, cx)),
+      ),
       plus: part((t) => this.plus(t)),
     };
     return this.parts.shell;
@@ -357,7 +412,13 @@ export class DiffReview {
   // Goes last among the diff's rows, so it scrolls with them.
   /** @param {Theme} t @returns {El} */
   plusPart(t) {
-    return div().absolute().left(0).top(0).w(110).h(0).child(this.parts ? this.parts.plus : this.plus(t));
+    return div()
+      .absolute()
+      .left(0)
+      .top(0)
+      .w(110)
+      .h(0)
+      .child(this.parts ? this.parts.plus : this.plus(t));
   }
 
   // Long lists draw only the rows near the viewport; a spacer of the same height stands for each
@@ -369,7 +430,8 @@ export class DiffReview {
    * @returns {[number, number]}
    */
   stretch(scroll) {
-    const y = scroll.offset().y, seen = scroll.viewport_size().height || 1000;
+    const y = scroll.offset().y,
+      seen = scroll.viewport_size().height || 1000;
     return [Math.floor((y - 500) / 250) * 250, Math.ceil((y + seen + 500) / 250) * 250];
   }
 
@@ -390,21 +452,31 @@ export class DiffReview {
     this.children = new Map(); // a measured row's key -> its place among the drawn children
     /** @type {Map<string, { top: number, line: DiffLine }>} */
     const tops = new Map();
-    let top = 0, gap = 0;
-    const flush = () => { if (gap) out.push(div().h(gap)); gap = 0; };
+    let top = 0,
+      gap = 0;
+    const flush = () => {
+      if (gap) out.push(div().h(gap));
+      gap = 0;
+    };
     for (const r of rows) {
       const h = r.h ?? this.heights.get(r.key) ?? 100;
       if (r.h == null) {
         flush();
         this.children.set(r.key, out.length);
-        out.push(v_flex().id(`m-${r.key}`)
-          .on_hover((over, cx) => { if (over) this.hoverAt(null, cx); })
-          .on_size_change((size, cx) => {
-            const height = size.height / /** @type {number} */ (settings().zoom ?? 1);
-            if (Math.abs(height - (this.heights.get(r.key) ?? 100)) < 0.5) return;
-            this.heights.set(r.key, height);
-            this.redrawDiff(cx);
-          }).child(draw(r)));
+        out.push(
+          v_flex()
+            .id(`m-${r.key}`)
+            .on_hover((over, cx) => {
+              if (over) this.hoverAt(null, cx);
+            })
+            .on_size_change((size, cx) => {
+              const height = size.height / /** @type {number} */ (settings().zoom ?? 1);
+              if (Math.abs(height - (this.heights.get(r.key) ?? 100)) < 0.5) return;
+              this.heights.set(r.key, height);
+              this.redrawDiff(cx);
+            })
+            .child(draw(r)),
+        );
       } else if (top + h > from && top < to) {
         flush();
         if (r.line) tops.set(r.key, { top, line: r.line });
@@ -456,7 +528,10 @@ export class DiffReview {
       if (beat++ % 5 || !this.parts) return;
       const s = settings();
       const live = JSON.stringify([colors(), s.font, s.ui_font, s.zoom, this.error, Math.floor(Date.now() / 60000), this.liveKey()]);
-      if (live !== this.live) { this.live = live; this.redraw(cx); }
+      if (live !== this.live) {
+        this.live = live;
+        this.redraw(cx);
+      }
     });
   }
 
@@ -485,15 +560,43 @@ export class DiffReview {
   /** A round badge with a person's initials. @param {Theme} t @param {string} name @returns {El} */
   avatar(t, name) {
     const palette = [t.ansi6, t.ansi3, t.ansi5, t.ansi4, t.ansi2];
-    return div().size(20).flex_none().rounded_full().flex().items_center().justify_center()
-      .bg(palette[hash(name) % palette.length]).text_color(t.background).text_size(9).font_semibold().child(initials(name));
+    return div()
+      .size(20)
+      .flex_none()
+      .rounded_full()
+      .flex()
+      .items_center()
+      .justify_center()
+      .bg(palette[hash(name) % palette.length])
+      .text_color(t.background)
+      .text_size(9)
+      .font_semibold()
+      .child(initials(name));
   }
 
   /** The error under the bar, with a close button. @param {Theme} t @returns {El} */
   errorBar(t) {
-    return h_flex().px(12).py(6).gap(8).items_center().bg(tint(t.ansi1, 0.09)).border_b(1).border_color(t.border)
+    return h_flex()
+      .px(12)
+      .py(6)
+      .gap(8)
+      .items_center()
+      .bg(tint(t.ansi1, 0.09))
+      .border_b(1)
+      .border_color(t.border)
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(t.ansi1).child(this.error))
-      .child(iconButton("rv-error-close", "x", "Dismiss", (_e, cx) => { this.error = null; this.redraw(cx); }, { size: "sm" }));
+      .child(
+        iconButton(
+          "rv-error-close",
+          "x",
+          "Dismiss",
+          (_e, cx) => {
+            this.error = null;
+            this.redraw(cx);
+          },
+          { size: "sm" },
+        ),
+      );
   }
 
   // A scrolling column; its children keep their height (flex_shrink_0).
@@ -504,7 +607,14 @@ export class DiffReview {
    * @returns {El}
    */
   scrollArea(id, children, { scroll = null, pb = 0, p = 0 } = {}) {
-    return v_flex().id(id).absolute().inset_0().overflow_y_scroll().when(Boolean(scroll), (el) => el.track_scroll(scroll)).p(p).pb(pb || p)
+    return v_flex()
+      .id(id)
+      .absolute()
+      .inset_0()
+      .overflow_y_scroll()
+      .when(Boolean(scroll), (el) => el.track_scroll(scroll))
+      .p(p)
+      .pb(pb || p)
       .children(children.map((c) => c.flex_shrink_0()));
   }
 
@@ -516,7 +626,13 @@ export class DiffReview {
    * @returns {El}
    */
   scrollBox(id, children, opts) {
-    return div().flex_1().min_w(0).h_full().relative().child(this.scrollArea(id, children, opts)).child(Scrollbar.vertical(id).absolute().inset_0());
+    return div()
+      .flex_1()
+      .min_w(0)
+      .h_full()
+      .relative()
+      .child(this.scrollArea(id, children, opts))
+      .child(Scrollbar.vertical(id).absolute().inset_0());
   }
 
   // The file tree's rows: folders and the visible files, kept until the tree, the folds or the filter change.
@@ -528,16 +644,19 @@ export class DiffReview {
    */
   treeRows(visible) {
     const all = visible.size === (this.files ?? []).length;
-    const key = [...this.collapsed, all ? "all" : "some:", ...(all ? [] : visible)].join("|"), c = this.treeCache;
+    const key = [...this.collapsed, all ? "all" : "some:", ...(all ? [] : visible)].join("|"),
+      c = this.treeCache;
     if (c?.tree === this.tree && c.key === key) return c.rows;
     let rows = this.tree ? this.tree(this.collapsed) : [];
     if (!all) {
       /** @type {Set<string>} */
       const dirs = new Set();
       for (const path of visible) for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) dirs.add(path.slice(0, at));
-      rows = rows.filter((r) => r.kind === "dir" ? dirs.has(r.path) : visible.has(r.file.path));
+      rows = rows.filter((r) => (r.kind === "dir" ? dirs.has(r.path) : visible.has(r.file.path)));
     }
-    rows.forEach((r, i) => { r.i = i; });
+    rows.forEach((r, i) => {
+      r.i = i;
+    });
     this.treeCache = { key, tree: this.tree, rows };
     return rows;
   }
@@ -546,9 +665,22 @@ export class DiffReview {
   /** @param {Theme} t @param {DirRow} r @param {El} [b] a badge shown while folded @returns {El} */
   dirRow(t, r, b) {
     const open = !this.collapsed.has(r.path);
-    return h_flex().id(`rv-dir-${r.i}`).h(24).pl(4 + r.depth * 12).pr(8).gap(4).items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.body).text_color(t.muted)
+    return h_flex()
+      .id(`rv-dir-${r.i}`)
+      .h(24)
+      .pl(4 + r.depth * 12)
+      .pr(8)
+      .gap(4)
+      .items_center()
+      .rounded(RADIUS.control)
+      .cursor_pointer()
+      .text_size(TEXT.body)
+      .text_color(t.muted)
       .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { open ? this.collapsed.add(r.path) : this.collapsed.delete(r.path); this.redraw(cx); })
+      .on_click((_e, cx) => {
+        open ? this.collapsed.add(r.path) : this.collapsed.delete(r.path);
+        this.redraw(cx);
+      })
       .child(lucide(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: t.dim }))
       .child(div().flex_1().min_w(0).truncate().child(r.label))
       .when(Boolean(b) && !open, (el) => el.child(b));
@@ -561,32 +693,86 @@ export class DiffReview {
     const entry = this.images.get(path) ?? {};
     const type = (this.files ?? []).find((f) => f.path === path)?.type;
     /** @param {string} label @param {string | undefined} rel @param {boolean} expected */
-    const side = (label, rel, expected) => v_flex().flex_1().min_w(0).gap(6)
-      .child(div().text_size(TEXT.meta).text_color(t.dim).child(label.toUpperCase()))
-      .child(div().h(560).w_full().rounded(RADIUS.menu).border_1().border_color(t.border).bg(t.surface).flex().items_center().justify_center().overflow_hidden()
-        .child(rel ? image(rel).size_full() : div().text_color(t.dim).child(expected ? (entry.error ? "Unavailable" : "Loading…") : label === "Before" ? "Added here" : "Deleted here")));
-    return v_flex().p(12).gap(8)
-      .child(h_flex().gap(12)
-        .child(side("Before", entry.before, type !== "ADD"))
-        .child(side("After", entry.after, type !== "DELETE")))
+    const side = (label, rel, expected) =>
+      v_flex()
+        .flex_1()
+        .min_w(0)
+        .gap(6)
+        .child(div().text_size(TEXT.meta).text_color(t.dim).child(label.toUpperCase()))
+        .child(
+          div()
+            .h(560)
+            .w_full()
+            .rounded(RADIUS.menu)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(
+              rel
+                ? image(rel).size_full()
+                : div()
+                    .text_color(t.dim)
+                    .child(expected ? (entry.error ? "Unavailable" : "Loading…") : label === "Before" ? "Added here" : "Deleted here"),
+            ),
+        );
+    return v_flex()
+      .p(12)
+      .gap(8)
+      .child(
+        h_flex()
+          .gap(12)
+          .child(side("Before", entry.before, type !== "ADD"))
+          .child(side("After", entry.after, type !== "DELETE")),
+      )
       .when(Boolean(entry.error), (el) => el.child(div().text_color(t.ansi1).child(entry.error)));
   }
 
   /** @param {Theme} t @param {{ key: string, text: string }} r @returns {El} */
   hunkRow(t, r) {
-    return h_flex().id(`hk-${r.key}`).on_hover((h, cx) => { if (h) this.hoverAt(null, cx); }).h(24).items_center().px(12).bg(tint(t.accent, 0.06)).font_family(this.mono).text_size(TEXT.meta).text_color(t.dim).child(r.text);
+    return h_flex()
+      .id(`hk-${r.key}`)
+      .on_hover((h, cx) => {
+        if (h) this.hoverAt(null, cx);
+      })
+      .h(24)
+      .items_center()
+      .px(12)
+      .bg(tint(t.accent, 0.06))
+      .font_family(this.mono)
+      .text_size(TEXT.meta)
+      .text_color(t.dim)
+      .child(r.text);
   }
 
   /** @param {Theme} t @param {{ key: string, line: DiffLine, tokens: Token[] }} r @returns {El} */
   lineRow(t, r) {
-    const l = r.line, added = l.type === "ADDED", removed = l.type === "REMOVED";
+    const l = r.line,
+      added = l.type === "ADDED",
+      removed = l.type === "REMOVED";
     const tone = added ? t.ansi2 : removed ? t.ansi1 : t.dim;
     /** @param {number | null} n @param {number} width */
     const num = (n, width) => (n == null ? "" : String(n)).padStart(width);
-    const row = h_flex().id(`ln-${r.key}`).h(20).items_center().font_family(this.mono).overflow_hidden()
-      .on_hover((h, cx) => { if (h) this.hoverAt(r.key, cx); })
-      .child(div().w(104).flex_none().text_size(11.5).text_color(tone)
-        .child(`${num(added ? null : l.source, 5)}${num(removed ? null : l.destination, 6)}  ${added ? "+" : removed ? "−" : " "}`))
+    const row = h_flex()
+      .id(`ln-${r.key}`)
+      .h(20)
+      .items_center()
+      .font_family(this.mono)
+      .overflow_hidden()
+      .on_hover((h, cx) => {
+        if (h) this.hoverAt(r.key, cx);
+      })
+      .child(
+        div()
+          .w(104)
+          .flex_none()
+          .text_size(11.5)
+          .text_color(tone)
+          .child(`${num(added ? null : l.source, 5)}${num(removed ? null : l.destination, 6)}  ${added ? "+" : removed ? "−" : " "}`),
+      )
       .children(this.runs(t, r.tokens).map(([text, c]) => div().flex_none().text_size(12.5).text_color(c).child(text)));
     return added || removed ? row.bg(tint(tone, 0.1)) : row.hover((s) => s.bg(tint(t.accent, 0.07)));
   }
@@ -604,7 +790,9 @@ export class DiffReview {
     let room = 1000;
     for (const tok of tokens) {
       if (room <= 0) break;
-      const text = tok.text.slice(0, room).replace(/\t/g, "    "), c = /** @type {Color} */ (tokenColor(t, tok.kind) ?? t.foreground), last = out.at(-1);
+      const text = tok.text.slice(0, room).replace(/\t/g, "    "),
+        c = /** @type {Color} */ (tokenColor(t, tok.kind) ?? t.foreground),
+        last = out.at(-1);
       room -= text.length;
       if (last && (last[1] === c || !text.trim())) last[0] += text;
       else out.push([text, c]);
@@ -616,13 +804,28 @@ export class DiffReview {
   // redraws only this.
   /** @param {Theme} t @returns {El} */
   plus(t) {
-    const key = this.hoverLine, at = key && this.tops.get(key);
+    const key = this.hoverLine,
+      at = key && this.tops.get(key);
     if (!at) return div();
-    return div().absolute().left(84).top(at.top + 1).id("ln-add").size(18).rounded(RADIUS.control).bg(t.accent)
-      .text_color(t.accent_foreground ?? t.background).flex().items_center().justify_center().cursor_pointer().font_semibold()
-      .tooltip("Comment on this line").on_click((_e, cx) => {
+    return div()
+      .absolute()
+      .left(84)
+      .top(at.top + 1)
+      .id("ln-add")
+      .size(18)
+      .rounded(RADIUS.control)
+      .bg(t.accent)
+      .text_color(t.accent_foreground ?? t.background)
+      .flex()
+      .items_center()
+      .justify_center()
+      .cursor_pointer()
+      .font_semibold()
+      .tooltip("Comment on this line")
+      .on_click((_e, cx) => {
         const now = this.tops.get(key);
         if (now) this.openComposer(key, now.line, cx);
-      }).child(lucide("plus", { size: ICON.sm }));
+      })
+      .child(lucide("plus", { size: ICON.sm }));
   }
 }

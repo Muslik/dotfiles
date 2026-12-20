@@ -57,7 +57,8 @@ const COLORED_LINES = 4000;
 /** @type {Record<string, "danger" | "secondary" | "primary">} */
 const ANSWER = { danger: "danger", strong: "secondary", solid: "primary" };
 let asked = 0;
-const CONFLICTED = /^CONFLICT |could not apply|Merge conflict in /m, STASH_KEPT = /resulted in conflicts|safe in the stash/;
+const CONFLICTED = /^CONFLICT |could not apply|Merge conflict in /m,
+  STASH_KEPT = /resulted in conflicts|safe in the stash/;
 /** @param {string} path @param {string} root */
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 /** @type {Selection} */
@@ -65,13 +66,18 @@ const WIP = { kind: "wip" };
 
 class Part extends View {
   /** @param {{ draw: (cx: Cx) => El }} p */
-  init(p) { this.draw = p.draw; }
+  init(p) {
+    this.draw = p.draw;
+  }
   /** @param {Cx} cx */
-  render(cx) { return this.draw(cx); }
+  render(cx) {
+    return this.draw(cx);
+  }
 }
 
 // One checkout's git. Drawn in parts that redraw on their own (a render has 50 ms); every change goes through redraw().
-const LEFT = "git-panel.left", ROWS = "git-panel.rows"; // the sizes the person dragged to
+const LEFT = "git-panel.left",
+  ROWS = "git-panel.rows"; // the sizes the person dragged to
 
 /**
  * One checkout's git: changes, history, branches, conflicts and the commands with hooks or network.
@@ -104,31 +110,31 @@ export class GitPanel extends DiffReview {
     /** @type {Operation | null} */
     this.op = null;
     /** @type {Selection} */
-    this.sel = WIP;          // what the file list shows: wip | commit | compare
+    this.sel = WIP; // what the file list shows: wip | commit | compare
     /** @type {LogEntry[] | null} */
     this.commits = null;
     /** @type {Set<string>} */
     this.unpushed = new Set();
     this.all = false;
     /** @type {LookedAt | null} */
-    this.view = null;        // a branch looked at without checking it out: { name, ref }
+    this.view = null; // a branch looked at without checking it out: { name, ref }
     /** @type {Commit | null} */
-    this.commit = null;      // the selected commit's details
+    this.commit = null; // the selected commit's details
     /** @type {DiffEntry | null} */
-    this.entry = null;       // the open file's diff: { key, diff, tokens, rows, width }
+    this.entry = null; // the open file's diff: { key, diff, tokens, rows, width }
     /** @type {Map<string, Conflict>} */
     this.conflicts = new Map(); // path -> Conflict, kept while other files are looked at
     /** @type {Set<string>} */
-    this.met = new Set();    // conflicted paths seen in the operation in progress
+    this.met = new Set(); // conflicted paths seen in the operation in progress
     /** @type {Job | null} */
     this.job = null;
     /** @type {Dialog | null} */
     this.dialog = null;
-    this.holding = 0;        // steps of one action under way: the panel stays on this checkout
+    this.holding = 0; // steps of one action under way: the panel stays on this checkout
     /** @type {(() => Promise<unknown>)[]} */
-    this.edits = [];         // short edits under way, one after another
+    this.edits = []; // short edits under way, one after another
     /** @type {((cx: Cx) => unknown)[]} */
-    this.todo = [];          // what popups asked for
+    this.todo = []; // what popups asked for
     /** @type {Map<import("gpui-base").ScrollHandle, Map<string, number>>} */
     this.placed = new Map();
     // Set as it goes (by switchTo, loadHistory and the views), declared here.
@@ -185,11 +191,16 @@ export class GitPanel extends DiffReview {
     this.width = 1000;
     this.handle = cx.focus_handle();
     this.search = InputState.new({ placeholder: "Search · @author · path:src/…" });
-    this.search.on("change", () => { this.searchAt = Date.now() + 250; });
+    this.search.on("change", () => {
+      this.searchAt = Date.now() + 250;
+    });
     this.message = TextareaState.new({ placeholder: "Commit message" });
     this.message.on("change", (_e, cx) => {
       const filled = Boolean(this.message.value().trim());
-      if (filled !== this.filled) { this.filled = filled; this.redraw(cx); }
+      if (filled !== this.filled) {
+        this.filled = filled;
+        this.redraw(cx);
+      }
     });
     this.message.on("submit", (_e, cx) => this.commitStaged(cx, false));
     for (const input of [this.search, this.message]) this.watchTyping(input);
@@ -209,8 +220,12 @@ export class GitPanel extends DiffReview {
 
   /** Tracks whether `input` is being typed in, so the panel stays on this checkout. @param {TextState} input */
   watchTyping(input) {
-    input.on("focus", () => { this.typing = input; });
-    input.on("blur", () => { if (this.typing === input) this.typing = null; });
+    input.on("focus", () => {
+      this.typing = input;
+    });
+    input.on("blur", () => {
+      if (this.typing === input) this.typing = null;
+    });
   }
 
   /**
@@ -220,17 +235,20 @@ export class GitPanel extends DiffReview {
    */
   mount(cx) {
     /** @param {(t: Theme, cx: Cx) => El} draw */
-    const part = (draw) => cx.new(Part, { draw: (/** @type {Cx} */ cx) => {
-      this.t = colors();
-      this.mono = mono();
-      return draw(this.t, cx);
-    } });
+    const part = (draw) =>
+      cx.new(Part, {
+        draw: (/** @type {Cx} */ cx) => {
+          this.t = colors();
+          this.mono = mono();
+          return draw(this.t, cx);
+        },
+      });
     this.parts = {
       shell: part((t, cx) => this.render(t, cx)),
       history: part((t) => historyView(this, t)),
       files: part((t) => filesView(this, t)),
       form: part((t) => formView(this, t)),
-      diff: part((t) => this.openConflict() ? conflictView(this, t) : diffView(this, t)),
+      diff: part((t) => (this.openConflict() ? conflictView(this, t) : diffView(this, t))),
     };
     return this.parts.shell;
   }
@@ -244,10 +262,14 @@ export class GitPanel extends DiffReview {
   }
 
   /** @param {any} e an error or anything thrown @returns {string} */
-  describe(e) { return String(e?.message ?? e); }
+  describe(e) {
+    return String(e?.message ?? e);
+  }
 
   /** Runs `fn` as the panel's own task, on its next tick (a popup's tasks end when it closes). @param {(cx: Cx) => unknown} fn */
-  act(fn) { this.todo.push(fn); }
+  act(fn) {
+    this.todo.push(fn);
+  }
 
   // Menu items whose run(cx) goes as the panel's task, and does nothing once the panel left this checkout.
   /** @param {PanelItem[]} items @returns {import("../ui/menu.js").MenuItem[]} */
@@ -283,12 +305,18 @@ export class GitPanel extends DiffReview {
    */
   async hold(job) {
     this.holding++;
-    try { return await job(); } finally { this.holding--; }
+    try {
+      return await job();
+    } finally {
+      this.holding--;
+    }
   }
 
   // Free to show another checkout: nothing runs, nothing is being asked or written.
   /** @returns {boolean} */
-  free() { return !this.loading && !this.busy && !this.dialog && !this.typing && !this.holding && this.job?.state !== "running"; }
+  free() {
+    return !this.loading && !this.busy && !this.dialog && !this.typing && !this.holding && this.job?.state !== "running";
+  }
 
   /** The panel goes: stop watching, keep what was being written. */
   close() {
@@ -300,7 +328,9 @@ export class GitPanel extends DiffReview {
   }
 
   /** Whether short edits are under way. @returns {boolean} */
-  get busy() { return this.edits.length > 0; }
+  get busy() {
+    return this.edits.length > 0;
+  }
 
   /** @param {string} path */
   dropConflict(path) {
@@ -325,17 +355,36 @@ export class GitPanel extends DiffReview {
     cx.timer.every(80, (cx) => {
       for (const fn of this.todo.splice(0)) fn(cx);
       if (!this.shown()) return;
-      if (!this.pinned && takeFocus("git", this)) { this.followed = null; this.goWithTerminal(cx); this.handle.focus(); }
+      if (!this.pinned && takeFocus("git", this)) {
+        this.followed = null;
+        this.goWithTerminal(cx);
+        this.handle.focus();
+      }
       for (const [scroll, { was, part }] of this.drawn) if (this.stretch(scroll).join("|") !== was) cx.notify(this.parts[part]);
-      const now = Date.now(), s = this.historyScroll;
+      const now = Date.now(),
+        s = this.historyScroll;
       if (this.commits?.length && s.offset().y + s.viewport_size().height > s.content_size().height - 1200) this.loadMore(cx);
-      if (this.searchAt && now > this.searchAt) { this.searchAt = 0; this.loadHistory(cx); }
+      if (this.searchAt && now > this.searchAt) {
+        this.searchAt = 0;
+        this.loadHistory(cx);
+      }
       if (beat++ % 5) return;
       this.goWithTerminal(cx);
       if (!this.loading && !this.busy && now > (this.dueAt ?? 0)) this.refresh(cx);
       const set = settings();
-      const live = JSON.stringify([colors(), set.font, set.ui_font, set.zoom, Math.floor(now / 60000), this.workers().map((a) => a.address + a.status), this.job?.state === "running" && Math.floor(now / 1000)]);
-      if (live !== this.live) { this.live = live; this.redraw(cx); }
+      const live = JSON.stringify([
+        colors(),
+        set.font,
+        set.ui_font,
+        set.zoom,
+        Math.floor(now / 60000),
+        this.workers().map((a) => a.address + a.status),
+        this.job?.state === "running" && Math.floor(now / 1000),
+      ]);
+      if (live !== this.live) {
+        this.live = live;
+        this.redraw(cx);
+      }
     });
   }
 
@@ -343,28 +392,34 @@ export class GitPanel extends DiffReview {
   /** @param {Cx} cx */
   watchFiles(cx) {
     if (this.on) return;
-    const repo = this.repo, { root, dir } = repo;
+    const repo = this.repo,
+      { root, dir } = repo;
     this.watches = new Set();
-    for (const folder of inside(dir, root) ? [root] : [root, dir]) cx.spawn(async () => {
-      try {
-        while (!this.closed && this.repo === repo) {
-          const watch = watchFolder(folder);
-          this.watches.add(watch);
-          const changed = await watch;
-          this.watches.delete(watch);
-          // A burst of writes (an install, a build) costs one look; a slow repository is looked at less often.
-          if (changed.length) this.dueAt = Math.min(this.dueAt ?? Infinity, Math.max(Date.now() + 300, (this.lookedAt ?? 0) + 5 * (this.lookTook ?? 0)));
-        }
-      } catch {} // too many folders watched: the ten-second look remains
-    });
+    for (const folder of inside(dir, root) ? [root] : [root, dir])
+      cx.spawn(async () => {
+        try {
+          while (!this.closed && this.repo === repo) {
+            const watch = watchFolder(folder);
+            this.watches.add(watch);
+            const changed = await watch;
+            this.watches.delete(watch);
+            // A burst of writes (an install, a build) costs one look; a slow repository is looked at less often.
+            if (changed.length) this.dueAt = Math.min(this.dueAt ?? Infinity, Math.max(Date.now() + 300, (this.lookedAt ?? 0) + 5 * (this.lookTook ?? 0)));
+          }
+        } catch {} // too many folders watched: the ten-second look remains
+      });
   }
 
   // The sidebar is about the terminal in use: another one, or a cd, brings its checkout here, or says that its folder is
   // no repository. A checkout asked for by name stays until then. What was being written stays saved.
   /** @param {Cx} cx */
   goWithTerminal(cx) {
-    const asked = this.pinned ? null : shared(GIT_AT), named = asked && asked.at !== this.askedAt ? asked : null, from = this.source();
-    const on = named ? named.on : activeSpace()?.machine ?? null, cwd = named ? named.path : from?.cwd, place = `${activeSpace()?.machine ?? null}|${from?.cwd}`;
+    const asked = this.pinned ? null : shared(GIT_AT),
+      named = asked && asked.at !== this.askedAt ? asked : null,
+      from = this.source();
+    const on = named ? named.on : (activeSpace()?.machine ?? null),
+      cwd = named ? named.path : from?.cwd,
+      place = `${activeSpace()?.machine ?? null}|${from?.cwd}`;
     if (!cwd || (!named && place === this.followed) || !(this.repo || this.failedLook || !this.cwd) || !this.free()) return;
     this.followed = place;
     this.askedAt = asked?.at;
@@ -373,7 +428,11 @@ export class GitPanel extends DiffReview {
     cx.spawn(async (cx) => {
       const repo = await git.openRepo(cwd, on).catch(/** @returns {null} */ () => null);
       if (this.followed !== place || this.repo !== was || this.closed || (was && repo?.root === was.root && on === this.on)) return;
-      if (!this.free()) { this.followed = null; if (named) this.askedAt = null; return; }
+      if (!this.free()) {
+        this.followed = null;
+        if (named) this.askedAt = null;
+        return;
+      }
       this.switchTo(repo?.root ?? cwd, cx, on);
     });
   }
@@ -387,8 +446,35 @@ export class GitPanel extends DiffReview {
     this.logGen = (this.logGen ?? 0) + 1;
     this.diffGen = (this.diffGen ?? 0) + 1;
     this.met.clear();
-    Object.assign(this, { cwd, on, repo: null, noRepo: false, failedLook: false, status: null, op: null, sel: WIP, commit: null, commits: null, historyList: null, loadedQuery: "", unpushed: new Set(), files: null, tree: null, byPath: null,
-      selected: null, entry: null, saved: null, worktrees: null, amend: false, job: null, error: null, view: null, filled: false, place: null, diffOpen: false });
+    Object.assign(this, {
+      cwd,
+      on,
+      repo: null,
+      noRepo: false,
+      failedLook: false,
+      status: null,
+      op: null,
+      sel: WIP,
+      commit: null,
+      commits: null,
+      historyList: null,
+      loadedQuery: "",
+      unpushed: new Set(),
+      files: null,
+      tree: null,
+      byPath: null,
+      selected: null,
+      entry: null,
+      saved: null,
+      worktrees: null,
+      amend: false,
+      job: null,
+      error: null,
+      view: null,
+      filled: false,
+      place: null,
+      diffOpen: false,
+    });
     this.message.set_value("");
     this.search.set_value("");
     this.searchAt = 0;
@@ -409,7 +495,10 @@ export class GitPanel extends DiffReview {
           if (!repo) throw new Error(`${b.worktree} is gone`);
           while (this.loading || this.busy) await cx.sleep(30);
           if (repo.root !== this.repo?.root) this.switchTo(repo.root, cx);
-        } catch (e) { this.error = this.describe(e); this.redraw(cx); }
+        } catch (e) {
+          this.error = this.describe(e);
+          this.redraw(cx);
+        }
       });
       return;
     }
@@ -434,12 +523,17 @@ export class GitPanel extends DiffReview {
   }
 
   /** Looks at the checkout again. @param {Cx} cx */
-  refresh(cx, first = false) { cx.spawn((cx) => this.look(cx, first)); }
+  refresh(cx, first = false) {
+    cx.spawn((cx) => this.look(cx, first));
+  }
 
   /** @param {Cx} cx */
   async look(cx, first = false) {
     if (!this.cwd) return;
-    if (this.loading) { this.again = true; return; }
+    if (this.loading) {
+      this.again = true;
+      return;
+    }
     this.loading = true;
     const started = Date.now();
     this.dueAt = started + 10000;
@@ -448,17 +542,31 @@ export class GitPanel extends DiffReview {
         if (!this.repo) {
           this.repo = await git.openRepo(this.cwd, this.on);
           this.noRepo = !this.repo;
-          if (this.noRepo) { this.failedLook = true; this.error = null; return; }
+          if (this.noRepo) {
+            this.failedLook = true;
+            this.error = null;
+            return;
+          }
           first = true;
           this.restore(cx);
           this.watchFiles(cx);
         }
-        const [status, worktrees, refs] = await Promise.all([git.loadStatus(this.repo), git.worktreePaths(this.repo), this.all || this.view ? git.refsKey(this.repo) : ""]);
+        const [status, worktrees, refs] = await Promise.all([
+          git.loadStatus(this.repo),
+          git.worktreePaths(this.repo),
+          this.all || this.view ? git.refsKey(this.repo) : "",
+        ]);
         const op = await git.loadOperation(this.repo, status.branch);
         this.worktrees = worktrees;
         const conflicted = status.files.filter((f) => f.conflict);
-        if ((op?.key ?? null) !== (this.op?.key ?? null) || (!op && !conflicted.length)) { this.met.clear(); for (const path of [...this.conflicts.keys()]) this.dropConflict(path); }
-        if ((op || conflicted.length) && !this.op && !this.conflictMode()) { this.sel = WIP; this.view = null; }
+        if ((op?.key ?? null) !== (this.op?.key ?? null) || (!op && !conflicted.length)) {
+          this.met.clear();
+          for (const path of [...this.conflicts.keys()]) this.dropConflict(path);
+        }
+        if ((op || conflicted.length) && !this.op && !this.conflictMode()) {
+          this.sel = WIP;
+          this.view = null;
+        }
         for (const f of conflicted) this.met.add(f.path);
         if (conflicted.length && this.job?.state === "failed" && CONFLICTED.test(this.job.output)) this.job = null; // the conflicts say it, with a way on
         const place = [status.oid, status.branch, status.upstream, status.ahead, status.behind, refs].join("|");
@@ -466,14 +574,18 @@ export class GitPanel extends DiffReview {
         this.place = place;
         this.status = status;
         this.op = op;
-        if (this.view && this.sel.kind === "wip") this.files = null; // its first commit is on the way
+        if (this.view && this.sel.kind === "wip")
+          this.files = null; // its first commit is on the way
         else if (this.sel.kind === "wip") this.setFiles(status.files);
         else if (first) await this.loadSelection();
         if (moved || first) this.loadHistory(cx);
         await this.readDiff(cx);
         this.loadConflict(cx);
         this.relayDiff();
-        if (this.failedLook) { this.failedLook = false; this.error = null; }
+        if (this.failedLook) {
+          this.failedLook = false;
+          this.error = null;
+        }
       } catch (e) {
         this.failedLook = true;
         this.error = this.describe(e);
@@ -481,7 +593,10 @@ export class GitPanel extends DiffReview {
         this.loading = false;
         this.lookedAt = Date.now();
         this.lookTook = this.lookedAt - started;
-        if (this.again) { this.again = false; this.dueAt = 0; }
+        if (this.again) {
+          this.again = false;
+          this.dueAt = 0;
+        }
         this.redraw(cx);
       }
     }
@@ -492,7 +607,13 @@ export class GitPanel extends DiffReview {
     if (this.creating) return;
     this.creating = true;
     cx.spawn(async (cx) => {
-      try { await git.initRepo(this.cwd, this.on); } catch (e) { this.error = this.describe(e); } finally { this.creating = false; }
+      try {
+        await git.initRepo(this.cwd, this.on);
+      } catch (e) {
+        this.error = this.describe(e);
+      } finally {
+        this.creating = false;
+      }
       await this.look(cx, true);
     });
     this.redraw(cx);
@@ -501,16 +622,43 @@ export class GitPanel extends DiffReview {
   /** @param {Theme} t @returns {El} */
   noRepoView(t) {
     const atHome = !this.on && this.cwd === home();
-    return v_flex().flex_1().w_full().items_center().justify_center().gap(10).p(24)
+    return v_flex()
+      .flex_1()
+      .w_full()
+      .items_center()
+      .justify_center()
+      .gap(10)
+      .p(24)
       .child(icon("git-branch", { size: ICON.xl, color: t.dim }))
       .child(div().text_size(14).font_semibold().child("Not a git repository yet"))
       .child(div().max_w(460).truncate().font_family(this.mono).text_size(11.5).text_color(t.dim).child(this.cwd))
-      .when(atHome, (el) => el.child(div().max_w(420).text_center().whitespace_normal().text_color(t.ansi3).child("This is your home folder: everything in it would count as part of the repository.")))
-      .child(div().pt(6).child(button("gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), { kind: "primary", disabled: Boolean(this.creating), tip: "git init in this folder" })));
+      .when(atHome, (el) =>
+        el.child(
+          div()
+            .max_w(420)
+            .text_center()
+            .whitespace_normal()
+            .text_color(t.ansi3)
+            .child("This is your home folder: everything in it would count as part of the repository."),
+        ),
+      )
+      .child(
+        div()
+          .pt(6)
+          .child(
+            button("gp-init", this.creating ? "Creating…" : "Initialize repository", (_e, cx) => this.init(cx), {
+              kind: "primary",
+              disabled: Boolean(this.creating),
+              tip: "git init in this folder",
+            }),
+          ),
+      );
   }
 
   /** Whether a merge, rebase or the like is under way, or files are conflicted. @returns {boolean} */
-  conflictMode() { return Boolean(this.op) || Boolean(this.status?.files.some((f) => f.conflict)); }
+  conflictMode() {
+    return Boolean(this.op) || Boolean(this.status?.files.some((f) => f.conflict));
+  }
 
   /** @param {GitFile[]} files */
   setFiles(files) {
@@ -519,14 +667,20 @@ export class GitPanel extends DiffReview {
     this.byPath = new Map(files.map((f) => [f.path, f]));
     // The tree holds file objects: keep it only while the list is the same, with the new facts looked up by path.
     if (!same) this.tree = fileTree(files);
-    if (!this.byPath.has(this.selected)) this.selected = (files.find((f) => f.conflict) ?? this.tree(new Set()).find((r) => r.kind === "file")?.file)?.path ?? null;
+    if (!this.byPath.has(this.selected))
+      this.selected = (files.find((f) => f.conflict) ?? this.tree(new Set()).find((r) => r.kind === "file")?.file)?.path ?? null;
   }
 
   /** @param {Cx} cx */
   loadHistory(cx) {
     if (!this.repo) return;
-    const gen = this.logGen = (this.logGen ?? 0) + 1, query = this.search.value(), all = this.all, view = this.view, rev = view?.ref;
-    const count = query === this.loadedQuery && all === this.loadedAll && rev === this.loadedRev ? Math.max(git.PAGE, Math.min(this.commits?.length ?? 0, 2000)) : git.PAGE;
+    const gen = (this.logGen = (this.logGen ?? 0) + 1),
+      query = this.search.value(),
+      all = this.all,
+      view = this.view,
+      rev = view?.ref;
+    const count =
+      query === this.loadedQuery && all === this.loadedAll && rev === this.loadedRev ? Math.max(git.PAGE, Math.min(this.commits?.length ?? 0, 2000)) : git.PAGE;
     cx.spawn(async (cx) => {
       try {
         const [commits, unpushed] = await Promise.all([git.loadLog(this.repo, { query, all, rev, count }), git.unpushed(this.repo, rev)]);
@@ -534,7 +688,9 @@ export class GitPanel extends DiffReview {
         Object.assign(this, { commits, unpushed, loadedQuery: query, loadedAll: all, loadedRev: rev, ended: commits.length < count });
         this.layHistory();
         if (view && this.sel.kind === "wip" && commits.length) this.select({ kind: "commit", sha: commits[0].sha }, cx);
-      } catch (e) { if (gen === this.logGen) this.error = this.describe(e); }
+      } catch (e) {
+        if (gen === this.logGen) this.error = this.describe(e);
+      }
       this.redraw(cx);
     });
   }
@@ -553,7 +709,12 @@ export class GitPanel extends DiffReview {
         this.ended = more.length < git.PAGE;
         this.layHistory();
         this.redraw(cx);
-      } catch (e) { this.ended = true; this.error = this.describe(e); } finally { this.loadingMore = false; }
+      } catch (e) {
+        this.ended = true;
+        this.error = this.describe(e);
+      } finally {
+        this.loadingMore = false;
+      }
     });
   }
 
@@ -563,7 +724,9 @@ export class GitPanel extends DiffReview {
   }
 
   /** @returns {string} */
-  selKey() { return this.sel.kind === "wip" ? "wip" : `${this.sel.kind} ${this.sel.sha}`; }
+  selKey() {
+    return this.sel.kind === "wip" ? "wip" : `${this.sel.kind} ${this.sel.sha}`;
+  }
 
   /** @param {Selection} sel @param {Cx} cx @returns {void} */
   select(sel, cx) {
@@ -571,16 +734,28 @@ export class GitPanel extends DiffReview {
     this.commit = null;
     this.files = this.tree = this.entry = null;
     this.selected = null;
-    if (sel.kind === "wip") { this.setFiles(this.status?.files ?? []); this.loadDiff(cx); this.loadConflict(cx); return this.redraw(cx); }
+    if (sel.kind === "wip") {
+      this.setFiles(this.status?.files ?? []);
+      this.loadDiff(cx);
+      this.loadConflict(cx);
+      return this.redraw(cx);
+    }
     this.redraw(cx);
     cx.spawn(async (cx) => {
-      try { await this.loadSelection(); this.loadDiff(cx); } catch (e) { this.error = this.describe(e); }
+      try {
+        await this.loadSelection();
+        this.loadDiff(cx);
+      } catch (e) {
+        this.error = this.describe(e);
+      }
       this.redraw(cx);
     });
   }
 
   /** @param {string} sha @param {string} name @param {Cx} cx */
-  compare(sha, name, cx) { this.select({ kind: "compare", sha, name }, cx); }
+  compare(sha, name, cx) {
+    this.select({ kind: "compare", sha, name }, cx);
+  }
 
   async loadSelection() {
     const sel = this.sel;
@@ -599,42 +774,53 @@ export class GitPanel extends DiffReview {
   }
 
   /** The open file when it is a conflicted one, or null. @returns {GitFile | null} */
-  openConflict() { return this.sel.kind === "wip" && this.byPath?.get(this.selected)?.conflict ? this.byPath.get(this.selected) : null; }
+  openConflict() {
+    return this.sel.kind === "wip" && this.byPath?.get(this.selected)?.conflict ? this.byPath.get(this.selected) : null;
+  }
 
   /** @param {Cx} cx */
   loadConflict(cx) {
     const f = this.openConflict();
     if (!f) return;
     let c = this.conflicts.get(f.path);
-    if (!c) this.conflicts.set(f.path, c = new Conflict(this, f));
+    if (!c) this.conflicts.set(f.path, (c = new Conflict(this, f)));
     c.load(cx);
   }
 
   // The open file's diff. The old one stays on screen until a different one is there.
   /** @param {Cx} cx */
-  loadDiff(cx) { cx.spawn((cx) => this.readDiff(cx)); }
+  loadDiff(cx) {
+    cx.spawn((cx) => this.readDiff(cx));
+  }
 
   /** @param {Cx} cx */
   async readDiff(cx) {
-    const f = this.byPath?.get(this.selected), sel = this.sel;
-    if (!f || this.openConflict()) { if (!f) this.entry = null; return; }
-    const key = `${this.selKey()}\0${f.path}`, gen = this.diffGen = (this.diffGen ?? 0) + 1;
+    const f = this.byPath?.get(this.selected),
+      sel = this.sel;
+    if (!f || this.openConflict()) {
+      if (!f) this.entry = null;
+      return;
+    }
+    const key = `${this.selKey()}\0${f.path}`,
+      gen = (this.diffGen = (this.diffGen ?? 0) + 1);
     try {
-        const diff = sel.kind === "wip" ? await git.wipDiff(this.repo, /** @type {StatusFile} */ (f))
+      const diff =
+        sel.kind === "wip"
+          ? await git.wipDiff(this.repo, /** @type {StatusFile} */ (f))
           : await git.rangeDiff(this.repo, sel.kind === "compare" ? sel.sha : this.commit.from, sel.kind === "compare" ? null : this.commit.sha, f);
-        if (gen !== this.diffGen || (this.entry?.key === key && this.entry.diff?.text === diff.text)) return;
-        /** @type {DiffEntry} */
-        const entry = this.entry = { key, diff, tokens: plain(diff) };
+      if (gen !== this.diffGen || (this.entry?.key === key && this.entry.diff?.text === diff.text)) return;
+      /** @type {DiffEntry} */
+      const entry = (this.entry = { key, diff, tokens: plain(diff) });
+      this.layDiff();
+      this.redraw(cx);
+      if (!diff.hunks.length || diff.hunks.reduce((n, h) => n + h.lines.length, 0) > COLORED_LINES) return;
+      cx.spawn(async (cx) => {
+        const tokens = await highlightDiff(diff, f.path);
+        if (!tokens || this.entry !== entry) return;
+        entry.tokens = tokens;
         this.layDiff();
         this.redraw(cx);
-        if (!diff.hunks.length || diff.hunks.reduce((n, h) => n + h.lines.length, 0) > COLORED_LINES) return;
-        cx.spawn(async (cx) => {
-          const tokens = await highlightDiff(diff, f.path);
-          if (!tokens || this.entry !== entry) return;
-          entry.tokens = tokens;
-          this.layDiff();
-          this.redraw(cx);
-        });
+      });
     } catch (e) {
       if (gen === this.diffGen) this.entry = { key, error: this.describe(e) };
       this.redraw(cx);
@@ -653,37 +839,48 @@ export class GitPanel extends DiffReview {
   /** The file column's width, 0 when narrow. @returns {{ left: number }} */
   columns() {
     if (this.width < 700) return { left: 0 };
-    const own = this.drag?.kind === "left" ? this.drag.to : shared(LEFT) ?? Math.max(290, Math.min(420, this.width * 0.34));
+    const own = this.drag?.kind === "left" ? this.drag.to : (shared(LEFT) ?? Math.max(290, Math.min(420, this.width * 0.34)));
     return { left: Math.round(Math.max(260, Math.min(this.width - 360, own))) };
   }
 
   // The files' share of the column's height; the history has the rest.
   /** @returns {number} */
   filesShare() {
-    return Math.max(0.2, Math.min(0.85, this.drag?.kind === "rows" ? this.drag.to : shared(ROWS) ?? 0.5));
+    return Math.max(0.2, Math.min(0.85, this.drag?.kind === "rows" ? this.drag.to : (shared(ROWS) ?? 0.5)));
   }
 
   // A border to drag: between the column and the diff (left), between the files and the history (rows).
   /** @param {Theme} t @param {"left" | "rows"} kind @returns {El} */
   divider(t, kind) {
-    const flat = kind === "rows", on = this.drag?.kind === kind;
-    return div().id(`gp-${kind}`).flex_none().flex().items_center().justify_center()
-      .map((el) => flat ? el.w_full().h(7).cursor_row_resize() : el.h_full().w(7).cursor_col_resize())
-      
+    const flat = kind === "rows",
+      on = this.drag?.kind === kind;
+    return div()
+      .id(`gp-${kind}`)
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .map((el) => (flat ? el.w_full().h(7).cursor_row_resize() : el.h_full().w(7).cursor_col_resize()))
+
       .on_mouse_down("left", (e, cx) => {
         cx.stop_propagation();
         const from = flat ? this.filesShare() : this.columns().left;
         this.drag = { kind, at: flat ? e.position.y : e.position.x, from, to: from };
         this.redraw(cx);
       })
-      .child(div().map((el) => flat ? el.w_full().h(on ? 2 : 1) : el.h_full().w(on ? 2 : 1)).bg(on ? t.accent : t.border));
+      .child(
+        div()
+          .map((el) => (flat ? el.w_full().h(on ? 2 : 1) : el.h_full().w(on ? 2 : 1)))
+          .bg(on ? t.accent : t.border),
+      );
   }
 
   /** @param {import("gpui-kit").MouseMoveEvent} e @param {Cx} cx @returns {void} */
   dragging(e, cx) {
     if (!this.drag) return;
     if (e.pressed_button !== "left") return this.dropped(cx); // let go outside the window
-    const { kind, at, from } = this.drag, zoom = /** @type {number} */ (settings().zoom ?? 1);
+    const { kind, at, from } = this.drag,
+      zoom = /** @type {number} */ (settings().zoom ?? 1);
     this.drag.to = kind === "rows" ? from + (e.position.y - at) / zoom / Math.max(1, this.columnHeight ?? 800) : from + (e.position.x - at) / zoom;
     this.redraw(cx);
   }
@@ -691,7 +888,8 @@ export class GitPanel extends DiffReview {
   /** @param {Cx} cx */
   dropped(cx) {
     if (!this.drag) return;
-    const { kind } = this.drag, value = kind === "rows" ? this.filesShare() : this.columns().left;
+    const { kind } = this.drag,
+      value = kind === "rows" ? this.filesShare() : this.columns().left;
     this.drag = null;
     setShared(kind === "rows" ? ROWS : LEFT, value);
     this.relayDiff();
@@ -741,7 +939,11 @@ export class GitPanel extends DiffReview {
     if (this.edits.length > 1) return;
     cx.spawn(async (cx) => {
       while (this.edits.length) {
-        try { await this.edits[0](); } catch (e) { this.error = this.describe(e); }
+        try {
+          await this.edits[0]();
+        } catch (e) {
+          this.error = this.describe(e);
+        }
         if (this.edits.length === 1) {
           while (this.loading) await cx.sleep(20);
           const error = this.error;
@@ -756,19 +958,35 @@ export class GitPanel extends DiffReview {
 
   // During a merge or rebase a resolved file can only be staged again: unstaging it would leave it out of the commit.
   /** @param {GitFile} f @returns {boolean} */
-  canToggle(f) { return !f.conflict && !(f.submodule && this.conflictMode() && this.met.has(f.path)) && !(this.conflictMode() && this.met.has(f.path) && f.check === 1); }
+  canToggle(f) {
+    return !f.conflict && !(f.submodule && this.conflictMode() && this.met.has(f.path)) && !(this.conflictMode() && this.met.has(f.path) && f.check === 1);
+  }
 
   // Left to do before Continue. A submodule's choice is in the index; its folder may stand at another commit.
   /** @param {GitFile} f @returns {boolean} */
-  unsolved(f) { return Boolean(f.conflict) || (this.met.has(f.path) && f.check !== 1 && !f.submodule); }
+  unsolved(f) {
+    return Boolean(f.conflict) || (this.met.has(f.path) && f.check !== 1 && !f.submodule);
+  }
 
   /** @param {GitFile[]} files @param {Cx} cx */
   toggleStage(files, cx) {
     files = files.filter((f) => this.canToggle(f));
     if (!files.length) return;
     const add = files.some((f) => f.check !== 1);
-    this.edit(() => add ? git.stage(this.repo, files.filter((f) => f.check !== 1).map((f) => f.path))
-      : git.unstage(this.repo, files.map((f) => f.path), Boolean(this.status.oid)), cx);
+    this.edit(
+      () =>
+        add
+          ? git.stage(
+              this.repo,
+              files.filter((f) => f.check !== 1).map((f) => f.path),
+            )
+          : git.unstage(
+              this.repo,
+              files.map((f) => f.path),
+              Boolean(this.status.oid),
+            ),
+      cx,
+    );
   }
 
   /** @param {Hunk} h @param {"stage" | "unstage" | "revert"} what @param {Cx} cx */
@@ -778,20 +996,28 @@ export class GitPanel extends DiffReview {
     /** @param {Cx} cx */
     const go = (cx) => this.edit(() => job(this.repo, h), cx);
     if (what !== "revert") return go(cx);
-    this.ask({ title: "Revert this hunk?", body: "Its changes are removed from the file. This can't be undone.", buttons: [["Revert hunk", "danger", go]] }, cx);
+    this.ask(
+      { title: "Revert this hunk?", body: "Its changes are removed from the file. This can't be undone.", buttons: [["Revert hunk", "danger", go]] },
+      cx,
+    );
   }
 
   /** @param {GitFile[]} files @param {Cx} cx */
   askRevert(files, cx) {
-    const status = this.status, modules = files.filter((f) => f.submodule).length;
+    const status = this.status,
+      modules = files.filter((f) => f.submodule).length;
     files = files.filter((f) => !f.submodule);
-    const fresh = files.filter((f) => git.isNew(f) || !status.oid).length, n = files.length;
+    const fresh = files.filter((f) => git.isNew(f) || !status.oid).length,
+      n = files.length;
     if (!n) return notify({ title: "Submodules are reverted in their own folder", body: "Use git submodule update.", timeout: 3500 });
-    this.ask({
-      title: n === 1 ? `Revert ${files[0].path.split("/").at(-1)}?` : `Revert ${plural(n, "file")}?`,
-      body: `${n - fresh ? `${plural(n - fresh, "file")} back to the last commit. ` : ""}${fresh ? `${plural(fresh, "new file")} deleted. ` : ""}Staged changes are lost too.${modules ? " Submodules stay as they are." : ""} This can't be undone.`,
-      buttons: [["Revert", "danger", (cx) => this.edit(() => git.revertFiles(this.repo, /** @type {StatusFile[]} */ (files), status), cx)]],
-    }, cx);
+    this.ask(
+      {
+        title: n === 1 ? `Revert ${files[0].path.split("/").at(-1)}?` : `Revert ${plural(n, "file")}?`,
+        body: `${n - fresh ? `${plural(n - fresh, "file")} back to the last commit. ` : ""}${fresh ? `${plural(fresh, "new file")} deleted. ` : ""}Staged changes are lost too.${modules ? " Submodules stay as they are." : ""} This can't be undone.`,
+        buttons: [["Revert", "danger", (cx) => this.edit(() => git.revertFiles(this.repo, /** @type {StatusFile[]} */ (files), status), cx)]],
+      },
+      cx,
+    );
   }
 
   // ---- commands with hooks or network
@@ -800,7 +1026,7 @@ export class GitPanel extends DiffReview {
   /** @param {string} title @param {string[]} args @param {Cx} cx @returns {Promise<number | null>} */
   async git(title, args, cx, thenPush = false) {
     if (this.running()) return null;
-    const job = this.job = Object.assign(new Job(title, this.repo, args), { thenPush });
+    const job = (this.job = Object.assign(new Job(title, this.repo, args), { thenPush }));
     this.error = null;
     this.redraw(cx);
     try {
@@ -842,27 +1068,36 @@ export class GitPanel extends DiffReview {
   }
 
   /** Runs a git command in the background. @param {string} title @param {string[]} args @param {Cx} cx */
-  command(title, args, cx) { cx.spawn((cx) => this.git(title, args, cx)); }
+  command(title, args, cx) {
+    cx.spawn((cx) => this.git(title, args, cx));
+  }
 
   /** @returns {number} */
-  staged() { return git.stagedCount(this.status?.files ?? []); }
+  staged() {
+    return git.stagedCount(this.status?.files ?? []);
+  }
 
   /** @returns {boolean} */
-  canCommit() { return Boolean(this.repo && !this.conflictMode() && this.message.value().trim() && (this.staged() || this.amend) && this.job?.state !== "running"); }
+  canCommit() {
+    return Boolean(this.repo && !this.conflictMode() && this.message.value().trim() && (this.staged() || this.amend) && this.job?.state !== "running");
+  }
 
   /** @param {Cx} cx @param {boolean} push */
   commitStaged(cx, push) {
     if (!this.canCommit()) return;
-    const text = this.message.value().trim(), amend = this.amend;
-    cx.spawn((cx) => this.hold(async () => {
-      // Someone committed, or another branch was checked out: the last commit is not the one that was to be amended.
-      if (amend && await git.head(this.repo) !== amend) {
-        this.amend = false;
-        this.error = "The last commit changed since you chose Amend, so nothing was committed. Check the message and choose it again.";
-        return this.refresh(cx);
-      }
-      await this.git(amend ? "Amending the last commit" : "Committing", ["commit", ...(amend ? ["--amend"] : []), "-m", text], cx, push);
-    }));
+    const text = this.message.value().trim(),
+      amend = this.amend;
+    cx.spawn((cx) =>
+      this.hold(async () => {
+        // Someone committed, or another branch was checked out: the last commit is not the one that was to be amended.
+        if (amend && (await git.head(this.repo)) !== amend) {
+          this.amend = false;
+          this.error = "The last commit changed since you chose Amend, so nothing was committed. Check the message and choose it again.";
+          return this.refresh(cx);
+        }
+        await this.git(amend ? "Amending the last commit" : "Committing", ["commit", ...(amend ? ["--amend"] : []), "-m", text], cx, push);
+      }),
+    );
   }
 
   // Typed on while the hooks ran: that text is the next message.
@@ -892,24 +1127,38 @@ export class GitPanel extends DiffReview {
   }
 
   /** @param {Cx} cx */
-  push(cx) { cx.spawn((cx) => this.hold(() => this.pushNow(cx))); }
+  push(cx) {
+    cx.spawn((cx) => this.hold(() => this.pushNow(cx)));
+  }
 
   /** @param {Cx} cx */
   async pushNow(cx) {
-      try {
-        const plan = await git.pushPlan(this.repo, this.status), go = (/** @type {boolean} */ force) => this.git(force ? "Force pushing" : `Pushing to ${plan.name}`, plan.args(force), cx);
-        if (!plan.ahead) return notify({ title: "Nothing to push", body: `${plan.name} has every commit.`, timeout: 2500 });
-        if (!plan.behind) return await go(false);
-        this.ask({
+    try {
+      const plan = await git.pushPlan(this.repo, this.status),
+        go = (/** @type {boolean} */ force) => this.git(force ? "Force pushing" : `Pushing to ${plan.name}`, plan.args(force), cx);
+      if (!plan.ahead) return notify({ title: "Nothing to push", body: `${plan.name} has every commit.`, timeout: 2500 });
+      if (!plan.behind) return await go(false);
+      this.ask(
+        {
           title: `${plan.name} has ${plural(plan.behind, "commit")} you don't have`,
           body: "Pull to take them. Force push replaces them with your commits: right after amending or rebasing your own branch, wrong if someone else pushed. It refuses if the remote moved since your last fetch.",
-          buttons: [["Force push", "danger", (cx) => this.command("Force pushing", plan.args(true), cx)], ...(this.status.own ? [/** @type {Answer} */ (["Pull", "strong", (cx) => this.pull([], cx)])] : [])],
-        }, cx);
-      } catch (e) { this.error = this.describe(e); this.redraw(cx); }
+          buttons: [
+            ["Force push", "danger", (cx) => this.command("Force pushing", plan.args(true), cx)],
+            ...(this.status.own ? [/** @type {Answer} */ (["Pull", "strong", (cx) => this.pull([], cx)])] : []),
+          ],
+        },
+        cx,
+      );
+    } catch (e) {
+      this.error = this.describe(e);
+      this.redraw(cx);
+    }
   }
 
   /** @param {string[]} flags @param {Cx} cx */
-  pull(flags, cx) { this.withCleanTree("Pulling", ["pull", "--no-edit", ...flags], cx); }
+  pull(flags, cx) {
+    this.withCleanTree("Pulling", ["pull", "--no-edit", ...flags], cx);
+  }
 
   /** @param {"merge" | "rebase"} kind @param {string} name @param {Cx} cx */
   integrate(kind, name, cx) {
@@ -923,29 +1172,38 @@ export class GitPanel extends DiffReview {
   withCleanTree(title, args, cx) {
     const dirty = this.status.files.filter((f) => !f.untracked).length;
     if (!dirty) return this.command(title, args, cx);
-    this.ask({
-      title: `${plural(dirty, "uncommitted file")}`,
-      body: "Git can set these changes aside (stash) and put them back when it is done; what was staged comes back unstaged. Or commit them first.",
-      buttons: [["Stash and continue", "strong", (cx) => this.command(title, [args[0], "--autostash", ...args.slice(1)], cx)]],
-    }, cx);
+    this.ask(
+      {
+        title: `${plural(dirty, "uncommitted file")}`,
+        body: "Git can set these changes aside (stash) and put them back when it is done; what was staged comes back unstaged. Or commit them first.",
+        buttons: [["Stash and continue", "strong", (cx) => this.command(title, [args[0], "--autostash", ...args.slice(1)], cx)]],
+      },
+      cx,
+    );
   }
 
   /** @param {"continue" | "skip" | "abort"} what @param {Cx} cx @returns {void} */
   continueOp(what, cx) {
     const kind = this.op.kind;
     if (what !== "abort") return this.command(`${what === "skip" ? "Skipping the commit" : "Continuing"}`, [kind, `--${what}`], cx);
-    this.ask({ title: `Abort this ${kind}?`, body: "The branch goes back to where it was before. Conflicts resolved so far are lost.",
-      buttons: [["Abort", "danger", (cx) => this.command("Aborting", [kind, "--abort"], cx)]] }, cx);
+    this.ask(
+      {
+        title: `Abort this ${kind}?`,
+        body: "The branch goes back to where it was before. Conflicts resolved so far are lost.",
+        buttons: [["Abort", "danger", (cx) => this.command("Aborting", [kind, "--abort"], cx)]],
+      },
+      cx,
+    );
   }
 
   /** @param {Branch} b @param {Cx} cx */
   checkout(b, cx) {
     const own = b.name.slice(b.name.indexOf("/") + 1);
     cx.spawn(async (cx) => {
-      if (await this.git(`Checking out ${b.name}`, b.local ? ["switch", b.name] : ["switch", "-c", own, "--track", b.name], cx) === 0 && this.view) this.leaveView(cx);
+      if ((await this.git(`Checking out ${b.name}`, b.local ? ["switch", b.name] : ["switch", "-c", own, "--track", b.name], cx)) === 0 && this.view)
+        this.leaveView(cx);
     });
   }
-
 
   // In this checkout, and not in another one that lies inside it.
   /** @param {string} cwd @returns {boolean} */
@@ -963,23 +1221,31 @@ export class GitPanel extends DiffReview {
   ask({ title, body = "", input = null, buttons }, cx) {
     this.dialog?.close?.();
     /** @type {Dialog} */
-    const d = this.dialog = { title, body, buttons, error: null, input: null, repo: this.repo, close: null };
+    const d = (this.dialog = { title, body, buttons, error: null, input: null, repo: this.repo, close: null });
     const lines = body ? body.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0) : 0;
     openDialog(`git-ask-${this.id}-${++asked}`, ({ close }) => this.dialogView(d, close), {
       width: 420,
       height: 16 + 32 + 22 + (lines ? 10 + lines * 18 : 0) + (input ? 10 + CONTROL.field : 0) + 14 + CONTROL.md,
-      setup: input && (() => {
-        const state = d.input = InputState.new({ value: input.value ?? "", placeholder: input.placeholder ?? "" });
-        state.on("submit", (_e, cx) => this.answer(buttons[0], cx));
-        state.on("change", (_e, cx) => { d.error = null; cx?.notify(); });
-        state.focus();
-        return state;
-      }),
+      setup:
+        input &&
+        (() => {
+          const state = (d.input = InputState.new({ value: input.value ?? "", placeholder: input.placeholder ?? "" }));
+          state.on("submit", (_e, cx) => this.answer(buttons[0], cx));
+          state.on("change", (_e, cx) => {
+            d.error = null;
+            cx?.notify();
+          });
+          state.focus();
+          return state;
+        }),
       onClose: () => {
         d.input?.release();
         if (this.dialog !== d) return;
         this.dialog = null;
-        this.act((cx) => { this.handle.focus(); this.redraw(cx); });
+        this.act((cx) => {
+          this.handle.focus();
+          this.redraw(cx);
+        });
       },
     });
     this.redraw(cx);
@@ -991,16 +1257,27 @@ export class GitPanel extends DiffReview {
     const d = this.dialog;
     if (!d) return;
     if (!this.still(d.repo)) return this.closeDialog(cx);
-    if (!d.input) { this.closeDialog(cx); return this.act(fn); }
+    if (!d.input) {
+      this.closeDialog(cx);
+      return this.act(fn);
+    }
     const value = d.input.value().trim();
     if (!value) return;
     cx.spawn(async (cx) => {
       try {
-        if (!await git.validBranch(this.repo, value)) throw new Error("Not a valid branch name");
-      } catch (e) { d.error = this.describe(e); return cx.notify(); }
+        if (!(await git.validBranch(this.repo, value))) throw new Error("Not a valid branch name");
+      } catch (e) {
+        d.error = this.describe(e);
+        return cx.notify();
+      }
       this.closeDialog(cx);
       this.act(async (cx) => {
-        try { await fn(cx, value); } catch (e) { this.error = this.describe(e); this.redraw(cx); }
+        try {
+          await fn(cx, value);
+        } catch (e) {
+          this.error = this.describe(e);
+          this.redraw(cx);
+        }
       });
     });
   }
@@ -1011,69 +1288,158 @@ export class GitPanel extends DiffReview {
     if (!d) return;
     this.dialog = null;
     d.close?.();
-    this.act((cx) => { this.handle.focus(); this.redraw(cx); });
+    this.act((cx) => {
+      this.handle.focus();
+      this.redraw(cx);
+    });
   }
 
   /** @param {string} from @param {Cx} cx */
   askBranch(from, cx) {
     const at = /^[0-9a-f]{40,}$/.test(from) ? from.slice(0, 7) : from;
-    this.ask({ title: "New branch", body: `Starts at ${at} and is checked out.`, input: { placeholder: "Branch name" },
-      buttons: [["Create", "solid", (cx, name) => this.command(`Creating ${name}`, ["switch", "--no-track", "-c", name, from], cx)]] }, cx);
+    this.ask(
+      {
+        title: "New branch",
+        body: `Starts at ${at} and is checked out.`,
+        input: { placeholder: "Branch name" },
+        buttons: [["Create", "solid", (cx, name) => this.command(`Creating ${name}`, ["switch", "--no-track", "-c", name, from], cx)]],
+      },
+      cx,
+    );
   }
 
   /** @param {string} name @param {Cx} cx */
   askRename(name, cx) {
-    this.ask({ title: `Rename ${name}`, body: "Only the local branch. Its remote branch keeps the old name.", input: { value: name },
-      buttons: [["Rename", "solid", async (cx, next) => { await git.renameBranch(this.repo, name, next); this.refresh(cx); }]] }, cx);
+    this.ask(
+      {
+        title: `Rename ${name}`,
+        body: "Only the local branch. Its remote branch keeps the old name.",
+        input: { value: name },
+        buttons: [
+          [
+            "Rename",
+            "solid",
+            async (cx, next) => {
+              await git.renameBranch(this.repo, name, next);
+              this.refresh(cx);
+            },
+          ],
+        ],
+      },
+      cx,
+    );
   }
 
   /** @param {Branch} b @param {Cx} cx */
   askDelete(b, cx) {
-    this.ask({ title: `Delete ${b.name}?`, body: "Only the local branch.", buttons: [["Delete", "danger", (cx) => cx.spawn(async (cx) => {
-      try { await git.deleteBranch(this.repo, b.name, false); notify({ title: `Deleted ${b.name}`, timeout: 2500 }); this.refresh(cx); } catch (e) {
-        if (!/not fully merged/.test(/** @type {any} */ (e).message)) { this.error = this.describe(e); return this.redraw(cx); }
-        this.ask({ title: `${b.name} isn't fully merged`, body: `Its commits may be in no other branch, and deleting it loses them. The last one is ${b.sha.slice(0, 7)}.`,
-          buttons: [["Delete anyway", "danger", (cx) => this.edit(() => git.deleteBranch(this.repo, b.name, true), cx)]] }, cx);
-      }
-    })]] }, cx);
+    this.ask(
+      {
+        title: `Delete ${b.name}?`,
+        body: "Only the local branch.",
+        buttons: [
+          [
+            "Delete",
+            "danger",
+            (cx) =>
+              cx.spawn(async (cx) => {
+                try {
+                  await git.deleteBranch(this.repo, b.name, false);
+                  notify({ title: `Deleted ${b.name}`, timeout: 2500 });
+                  this.refresh(cx);
+                } catch (e) {
+                  if (!/not fully merged/.test(/** @type {any} */ (e).message)) {
+                    this.error = this.describe(e);
+                    return this.redraw(cx);
+                  }
+                  this.ask(
+                    {
+                      title: `${b.name} isn't fully merged`,
+                      body: `Its commits may be in no other branch, and deleting it loses them. The last one is ${b.sha.slice(0, 7)}.`,
+                      buttons: [["Delete anyway", "danger", (cx) => this.edit(() => git.deleteBranch(this.repo, b.name, true), cx)]],
+                    },
+                    cx,
+                  );
+                }
+              }),
+          ],
+        ],
+      },
+      cx,
+    );
   }
 
   /** @param {{ sha: string, subject: string }} c @param {Cx} cx */
   askReset(c, cx) {
     const go = (/** @type {string} */ mode) => (/** @type {Cx} */ cx) => this.edit(() => git.resetTo(this.repo, c.sha, mode), cx);
-    this.ask({ title: `Reset ${this.status.branch ?? "HEAD"} to ${c.sha.slice(0, 7)}?`,
-      body: `“${c.subject}” becomes the last commit. What happens to the commits after it:\nSoft: their changes stay, staged.\nMixed: their changes stay, unstaged.\nHard: their changes and everything uncommitted are lost.`,
-      buttons: [["Hard", "danger", go("hard")], ["Mixed", "strong", go("mixed")], ["Soft", "strong", go("soft")]] }, cx);
+    this.ask(
+      {
+        title: `Reset ${this.status.branch ?? "HEAD"} to ${c.sha.slice(0, 7)}?`,
+        body: `“${c.subject}” becomes the last commit. What happens to the commits after it:\nSoft: their changes stay, staged.\nMixed: their changes stay, unstaged.\nHard: their changes and everything uncommitted are lost.`,
+        buttons: [
+          ["Hard", "danger", go("hard")],
+          ["Mixed", "strong", go("mixed")],
+          ["Soft", "strong", go("soft")],
+        ],
+      },
+      cx,
+    );
   }
 
   /** @param {{ sha: string, parents: string[], subject: string }} c @param {string} key @param {any} [e] a right-click */
   commitMenu(c, key, e) {
-    const busy = this.conflictMode(), merge = c.parents.length > 1, short = c.sha.slice(0, 7);
-    this.menu(key, [
-      { label: "Compare with working tree", disabled: busy, run: (cx) => this.compare(c.sha, short, cx) },
-      { label: "New branch from here…", disabled: busy, run: (cx) => this.askBranch(c.sha, cx) },
-      { label: "Checkout commit", hint: "detached", disabled: busy, run: (cx) => this.command(`Checking out ${short}`, ["switch", "--detach", c.sha], cx) },
-      { label: "Cherry-pick to current branch", separated: true, disabled: busy || merge, run: (cx) => this.command(`Cherry-picking ${short}`, ["cherry-pick", c.sha], cx) },
-      { label: "Revert commit", disabled: busy || merge, run: (cx) => this.command(`Reverting ${short}`, ["revert", "--no-edit", c.sha], cx) },
-      { label: "Reset current branch to here…", danger: true, disabled: busy, run: (cx) => this.askReset(c, cx) },
-      { label: "Copy hash", separated: true, hint: short, run: (cx) => cx.write_to_clipboard(c.sha) },
-      { label: "Open on remote", run: (cx) => cx.spawn(async (cx) => {
-        const url = await git.commitUrl(this.repo, c.sha);
-        if (url) cx.open_url(url); else notify({ title: "No web page known for this remote", level: "warning", timeout: 3000 });
-      }) },
-    ], { e });
+    const busy = this.conflictMode(),
+      merge = c.parents.length > 1,
+      short = c.sha.slice(0, 7);
+    this.menu(
+      key,
+      [
+        { label: "Compare with working tree", disabled: busy, run: (cx) => this.compare(c.sha, short, cx) },
+        { label: "New branch from here…", disabled: busy, run: (cx) => this.askBranch(c.sha, cx) },
+        { label: "Checkout commit", hint: "detached", disabled: busy, run: (cx) => this.command(`Checking out ${short}`, ["switch", "--detach", c.sha], cx) },
+        {
+          label: "Cherry-pick to current branch",
+          separated: true,
+          disabled: busy || merge,
+          run: (cx) => this.command(`Cherry-picking ${short}`, ["cherry-pick", c.sha], cx),
+        },
+        { label: "Revert commit", disabled: busy || merge, run: (cx) => this.command(`Reverting ${short}`, ["revert", "--no-edit", c.sha], cx) },
+        { label: "Reset current branch to here…", danger: true, disabled: busy, run: (cx) => this.askReset(c, cx) },
+        { label: "Copy hash", separated: true, hint: short, run: (cx) => cx.write_to_clipboard(c.sha) },
+        {
+          label: "Open on remote",
+          run: (cx) =>
+            cx.spawn(async (cx) => {
+              const url = await git.commitUrl(this.repo, c.sha);
+              if (url) cx.open_url(url);
+              else notify({ title: "No web page known for this remote", level: "warning", timeout: 3000 });
+            }),
+        },
+      ],
+      { e },
+    );
   }
 
   /** @param {GitFile} f @param {any} e a right-click */
   fileMenu(f, e) {
-    const wip = this.sel.kind === "wip", gone = f.type === "DELETE";
-    this.menu(`file-${this.id}-${f.path}`, [
-      ...(wip && this.canToggle(f) ? [{ label: f.check === 1 ? "Unstage" : "Stage", run: (/** @type {Cx} */ cx) => this.toggleStage([f], cx) }] : []),
-      { label: "Open in editor", disabled: gone, run: () => this.openFile(f.path) },
-      { label: "History of this file", run: (cx) => { this.search.set_value(/\s/.test(f.path) ? `path:"${f.path}"` : `path:${f.path}`); this.searchAt = 1; } },
-      { label: "Copy path", run: (cx) => cx.write_to_clipboard(f.path) },
-      ...(wip && !f.conflict ? [{ label: "Revert file…", danger: true, separated: true, run: (/** @type {Cx} */ cx) => this.askRevert([f], cx) }] : []),
-    ], { e });
+    const wip = this.sel.kind === "wip",
+      gone = f.type === "DELETE";
+    this.menu(
+      `file-${this.id}-${f.path}`,
+      [
+        ...(wip && this.canToggle(f) ? [{ label: f.check === 1 ? "Unstage" : "Stage", run: (/** @type {Cx} */ cx) => this.toggleStage([f], cx) }] : []),
+        { label: "Open in editor", disabled: gone, run: () => this.openFile(f.path) },
+        {
+          label: "History of this file",
+          run: (cx) => {
+            this.search.set_value(/\s/.test(f.path) ? `path:"${f.path}"` : `path:${f.path}`);
+            this.searchAt = 1;
+          },
+        },
+        { label: "Copy path", run: (cx) => cx.write_to_clipboard(f.path) },
+        ...(wip && !f.conflict ? [{ label: "Revert file…", danger: true, separated: true, run: (/** @type {Cx} */ cx) => this.askRevert([f], cx) }] : []),
+      ],
+      { e },
+    );
   }
 
   // In git's own editor, as a terminal below.
@@ -1092,14 +1458,17 @@ export class GitPanel extends DiffReview {
 
   /** @param {Cx} cx */
   askAgent(cx) {
-    const agent = this.workers().find(takesMessages), files = this.status.files.filter((f) => f.conflict).map((f) => `- ${f.path} (${f.why})`);
+    const agent = this.workers().find(takesMessages),
+      files = this.status.files.filter((f) => f.conflict).map((f) => `- ${f.path} (${f.why})`);
     if (!agent) return notify({ title: "No free agent in this worktree", body: "Start one in a terminal of this folder.", level: "warning", timeout: 3500 });
     const text = `${this.op?.title ?? "There are git conflicts"}: resolve the conflicts in these files.\n${files.join("\n")}\n\nKeep the intent of both sides. Remove every conflict marker and \`git add\` each resolved file. Don't run \`git ${this.op?.kind ?? "stash"} --continue\`, commit or push: I will check the result first.`;
     cx.spawn(async (cx) => {
       try {
         await send(agent.address, text);
         notify({ title: `Sent to ${agent.program?.name ?? "the agent"}`, timeout: 2500 });
-      } catch (e) { this.error = (e instanceof Error && e.message) || "Couldn't reach the agent"; }
+      } catch (e) {
+        this.error = (e instanceof Error && e.message) || "Couldn't reach the agent";
+      }
       this.redraw(cx);
     });
   }
@@ -1107,16 +1476,24 @@ export class GitPanel extends DiffReview {
   // ---- kept between checkouts
 
   /** @returns {string} */
-  stateKey() { return `git-panel.${this.on ?? ""}:${this.repo.root}`; }
+  stateKey() {
+    return `git-panel.${this.on ?? ""}:${this.repo.root}`;
+  }
 
   // The message being written, half-resolved files and a running command outlive the panel. Another panel on the same
   // checkout may have saved its own: only what changed here is written.
   keep() {
     if (!this.repo || !this.status || checking()) return; // before the first look nothing was loaded to compare with
-    const op = this.op?.key ?? null, open = [...this.conflicts.values()], message = this.message.value();
+    const op = this.op?.key ?? null,
+      open = [...this.conflicts.values()],
+      message = this.message.value();
     /** @type {Draft[]} */
-    const unopened = this.saved?.op === op ? (this.saved?.drafts ?? []).filter((d) => !this.conflicts.get(d.path)?.state && (!this.status || this.byPath?.get(d.path)?.conflict)) : [];
-    const drafts = [...open.map((c) => c.draft()).filter(Boolean), ...unopened], job = this.job?.saved() ?? null;
+    const unopened =
+      this.saved?.op === op
+        ? (this.saved?.drafts ?? []).filter((d) => !this.conflicts.get(d.path)?.state && (!this.status || this.byPath?.get(d.path)?.conflict))
+        : [];
+    const drafts = [...open.map((c) => c.draft()).filter(Boolean), ...unopened],
+      job = this.job?.saved() ?? null;
     /** @type {SavedState | null} */
     const state = message.trim() || drafts.length || job ? { message, drafts, op, job } : null;
     if (JSON.stringify(this.saved ?? null) === JSON.stringify(state)) return;
@@ -1126,18 +1503,22 @@ export class GitPanel extends DiffReview {
 
   /** @param {Cx} cx */
   restore(cx) {
-    const state = this.saved = /** @type {SavedState | null} */ (shared(this.stateKey())) ?? null;
+    const state = (this.saved = /** @type {SavedState | null} */ (shared(this.stateKey())) ?? null);
     if (!state) return;
     this.message.set_value(state.message ?? "");
     this.filled = Boolean(state.message?.trim());
     if (!state.job) return;
-    const job = this.job = Job.attach(state.job, this.repo);
+    const job = (this.job = Job.attach(state.job, this.repo));
     cx.spawn((cx) => this.follow(job, cx));
   }
 
   branchMenu() {
-    togglePopover(`branches-${this.id}`, ({ close, state }) => state.render(colors(), close),
-      { width: 420, height: HEIGHT, placement: "below-start", setup: (cx) => new BranchPopup(cx, this) });
+    togglePopover(`branches-${this.id}`, ({ close, state }) => state.render(colors(), close), {
+      width: 420,
+      height: HEIGHT,
+      placement: "below-start",
+      setup: (cx) => new BranchPopup(cx, this),
+    });
   }
 
   // ---- keys
@@ -1169,15 +1550,20 @@ export class GitPanel extends DiffReview {
     if (e.key === "escape") {
       if (this.dialog) this.closeDialog(cx);
       else if (this.typing) this.handle.focus();
-      else if (this.diffOpen && this.width < 700) { this.diffOpen = false; this.redraw(cx); } else return;
+      else if (this.diffOpen && this.width < 700) {
+        this.diffOpen = false;
+        this.redraw(cx);
+      } else return;
       return cx.stop_propagation();
     }
     if (this.typing || this.dialog || e.modifiers.control || e.modifiers.alt || e.modifiers.platform) return;
     const f = this.byPath?.get(this.selected);
     if (e.key === "j" || e.key === "down") this.step(1, cx);
     else if (e.key === "k" || e.key === "up") this.step(-1, cx);
-    else if (e.key === "tab") { this.area = this.area === "files" ? "history" : "files"; this.redraw(cx); }
-    else if (e.key === "space" && this.sel.kind === "wip" && f) this.toggleStage([f], cx);
+    else if (e.key === "tab") {
+      this.area = this.area === "files" ? "history" : "files";
+      this.redraw(cx);
+    } else if (e.key === "space" && this.sel.kind === "wip" && f) this.toggleStage([f], cx);
     else if (e.key === "c" && this.sel.kind === "wip") this.message.focus();
     else if (e.key === "/") this.search.focus();
     else return;
@@ -1188,31 +1574,57 @@ export class GitPanel extends DiffReview {
 
   /** @param {Theme} t @param {Cx} cx @returns {El} */
   render(t, cx) {
-    const { left } = this.columns(), narrow = this.width < 700, solving = this.conflictMode();
-    const files = v_flex().min_h(0).w_full().map((el) => solving ? el.flex_1() : el.h(`${Math.round(this.filesShare() * 1000) / 10}%`).flex_none()).child(div().flex_1().min_h(0).w_full().child(this.parts.files)).when(this.sel.kind === "wip" && !this.view, (el) => el.child(div().flex_none().w_full().child(this.parts.form)));
+    const { left } = this.columns(),
+      narrow = this.width < 700,
+      solving = this.conflictMode();
+    const files = v_flex()
+      .min_h(0)
+      .w_full()
+      .map((el) => (solving ? el.flex_1() : el.h(`${Math.round(this.filesShare() * 1000) / 10}%`).flex_none()))
+      .child(div().flex_1().min_h(0).w_full().child(this.parts.files))
+      .when(this.sel.kind === "wip" && !this.view, (el) => el.child(div().flex_none().w_full().child(this.parts.form)));
     // What is being committed on top, the history under it.
-    const column = v_flex().id("gp-column").h_full().min_w(0)
-      .on_size_change((/** @type {import("gpui-kit").Size} */ size) => { this.columnHeight = size.height / /** @type {number} */ (settings().zoom ?? 1); })
-      .child(files).when(!solving, (el) => el.child(this.divider(t, "rows")).child(div().flex_1().min_h(0).w_full().child(this.parts.history)));
+    const column = v_flex()
+      .id("gp-column")
+      .h_full()
+      .min_w(0)
+      .on_size_change((/** @type {import("gpui-kit").Size} */ size) => {
+        this.columnHeight = size.height / /** @type {number} */ (settings().zoom ?? 1);
+      })
+      .child(files)
+      .when(!solving, (el) => el.child(this.divider(t, "rows")).child(div().flex_1().min_h(0).w_full().child(this.parts.history)));
     const diff = div().flex_1().min_w(0).h_full().child(this.parts.diff);
     const body = h_flex().flex_1().min_h(0).w_full().items_start();
     let content;
     if (this.noRepo && !this.repo) content = this.noRepoView(t);
-    else if (!this.status) content = div().flex_1().child(this.error ? "" : this.cwd ? loading("Loading…") : div().p(16).text_color(t.dim).child("No folder"));
+    else if (!this.status)
+      content = div()
+        .flex_1()
+        .child(this.error ? "" : this.cwd ? loading("Loading…") : div().p(16).text_color(t.dim).child("No folder"));
     else if (narrow) {
-      content = this.diffOpen && this.selected ? body.child(diff)
-        : body.child(column.flex_1());
+      content = this.diffOpen && this.selected ? body.child(diff) : body.child(column.flex_1());
     } else content = body.child(column.w(left).flex_none()).child(this.divider(t, "left")).child(diff);
-    return v_flex().id("git-panel").size_full().min_h(0).relative().overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
+    return v_flex()
+      .id("git-panel")
+      .size_full()
+      .min_h(0)
+      .relative()
+      .overflow_hidden()
+      .bg(t.background)
+      .text_color(t.foreground)
+      .text_size(12.5)
       .on_size_change((size, cx) => {
-        const width = size.width / /** @type {number} */ (settings().zoom ?? 1), kind = (/** @type {number} */ w) => [w < 700, Math.round(w / 20)].join();
+        const width = size.width / /** @type {number} */ (settings().zoom ?? 1),
+          kind = (/** @type {number} */ w) => [w < 700, Math.round(w / 20)].join();
         if (kind(width) === kind(this.width)) return;
         this.width = width;
         this.relayDiff();
         this.redraw(cx);
       })
-      .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .on_window_mouse_move((e, cx) => this.dragging(e, cx)).on_window_mouse_up("left", (_e, cx) => this.dropped(cx))
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => this.key(e, cx))
+      .on_window_mouse_move((e, cx) => this.dragging(e, cx))
+      .on_window_mouse_up("left", (_e, cx) => this.dropped(cx))
       .when(Boolean(this.repo) || !this.noRepo, (el) => el.child(this.topBar(t)))
       .when(Boolean(this.view), (el) => el.child(this.viewBar(t)))
       .when(solving, (el) => el.child(this.opBar(t)))
@@ -1223,77 +1635,315 @@ export class GitPanel extends DiffReview {
 
   /** @param {Theme} t @returns {El} */
   topBar(t) {
-    const s = this.status, running = this.job?.state === "running", off = !s || running || this.conflictMode() || Boolean(this.view), tight = this.width < 820;
+    const s = this.status,
+      running = this.job?.state === "running",
+      off = !s || running || this.conflictMode() || Boolean(this.view),
+      tight = this.width < 820;
     const unpushed = git.syncCounts(s, this.unpushed.size).ahead;
     const canPush = Boolean(s?.oid && s.branch && (!s.own || s.ahead));
-    return h_flex().h(40).px(10).gap(tight ? 2 : 4).items_center().flex_none().border_b(1).border_color(t.border)
+    return h_flex()
+      .h(40)
+      .px(10)
+      .gap(tight ? 2 : 4)
+      .items_center()
+      .flex_none()
+      .border_b(1)
+      .border_color(t.border)
       .when(this.width >= 1000 && Boolean(this.repo), (el) => el.child(div().px(4).flex_none().text_color(t.muted).child(this.repo.name)))
-      .child(anchor(h_flex().id("gp-branch").h(CONTROL.md).px(9).gap(6).min_w(0).max_w(340).items_center().rounded(RADIUS.control).bg(t.raised).border_1().border_color(t.input).text_size(TEXT.body).cursor_pointer().hover((x) => x.bg(t.hover))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => { if (s) this.branchMenu(); })
-        .child(icon("git-branch", { color: t.muted }))
-        .child(div().min_w(0).truncate().child(this.view ? this.view.name : s ? s.branch ?? (this.op?.head ? `${this.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`) : "…"))
-        .child(icon("chevron-down", { size: ICON.sm, color: t.dim })), `branches-${this.id}`))
-      .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) => el.child(div().px(5).flex_none().text_size(TEXT.meta).text_color(t.dim).tooltip(`${s.ahead} to push, ${s.behind} to pull (${s.upstream})`).child(`↑${s.ahead} ↓${s.behind}`)))
+      .child(
+        anchor(
+          h_flex()
+            .id("gp-branch")
+            .h(CONTROL.md)
+            .px(9)
+            .gap(6)
+            .min_w(0)
+            .max_w(340)
+            .items_center()
+            .rounded(RADIUS.control)
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.input)
+            .text_size(TEXT.body)
+            .cursor_pointer()
+            .hover((x) => x.bg(t.hover))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click(() => {
+              if (s) this.branchMenu();
+            })
+            .child(icon("git-branch", { color: t.muted }))
+            .child(
+              div()
+                .min_w(0)
+                .truncate()
+                .child(
+                  this.view ? this.view.name : s ? (s.branch ?? (this.op?.head ? `${this.op.head} · rebasing` : `detached ${s.oid?.slice(0, 7) ?? ""}`)) : "…",
+                ),
+            )
+            .child(icon("chevron-down", { size: ICON.sm, color: t.dim })),
+          `branches-${this.id}`,
+        ),
+      )
+      .when(Boolean(!this.view && (s?.ahead || s?.behind)), (el) =>
+        el.child(
+          div()
+            .px(5)
+            .flex_none()
+            .text_size(TEXT.meta)
+            .text_color(t.dim)
+            .tooltip(`${s.ahead} to push, ${s.behind} to pull (${s.upstream})`)
+            .child(`↑${s.ahead} ↓${s.behind}`),
+        ),
+      )
       .child(div().flex_1())
       .child(button("gp-fetch", "Fetch", (_e, cx) => this.command("Fetching", ["fetch", "--prune"], cx), { kind: "ghost", disabled: off }))
-      .child(h_flex().flex_none().child(button("gp-pull", s?.behind ? `Pull ${s.behind}` : "Pull", (_e, cx) => this.pull([], cx), { disabled: off || !s?.upstream, kind: s?.behind ? "secondary" : "ghost" }))
-        .child(iconButton("gp-pull-more", "chevron-down", "Pull options", () => this.menu(`pull-${this.id}`, [
-          { label: "Pull and merge", run: (cx) => this.pull(["--no-rebase"], cx) },
-          { label: "Pull and rebase", run: (cx) => this.pull(["--rebase"], cx) },
-          { label: "Pull, fast-forward only", run: (cx) => this.pull(["--ff-only"], cx) },
-        ]), { disabled: off || !s?.upstream, popover: `pull-${this.id}` })))
-      .child(button("gp-push", unpushed ? `Push ${unpushed}` : "Push", (_e, cx) => this.push(cx), { disabled: off || !canPush, kind: canPush && !off ? "secondary" : "ghost" }));
+      .child(
+        h_flex()
+          .flex_none()
+          .child(
+            button("gp-pull", s?.behind ? `Pull ${s.behind}` : "Pull", (_e, cx) => this.pull([], cx), {
+              disabled: off || !s?.upstream,
+              kind: s?.behind ? "secondary" : "ghost",
+            }),
+          )
+          .child(
+            iconButton(
+              "gp-pull-more",
+              "chevron-down",
+              "Pull options",
+              () =>
+                this.menu(`pull-${this.id}`, [
+                  { label: "Pull and merge", run: (cx) => this.pull(["--no-rebase"], cx) },
+                  { label: "Pull and rebase", run: (cx) => this.pull(["--rebase"], cx) },
+                  { label: "Pull, fast-forward only", run: (cx) => this.pull(["--ff-only"], cx) },
+                ]),
+              { disabled: off || !s?.upstream, popover: `pull-${this.id}` },
+            ),
+          ),
+      )
+      .child(
+        button("gp-push", unpushed ? `Push ${unpushed}` : "Push", (_e, cx) => this.push(cx), {
+          disabled: off || !canPush,
+          kind: canPush && !off ? "secondary" : "ghost",
+        }),
+      );
   }
 
   /** @param {Theme} t @returns {El} */
   viewBar(t) {
-    const b = this.view.branch, own = b.twin ?? b, here = this.status?.branch ?? "a detached commit";
-    return h_flex().h(34).px(12).gap(8).items_center().flex_none().bg(tint(t.accent, 0.07)).border_b(1).border_color(t.border).text_size(TEXT.body)
+    const b = this.view.branch,
+      own = b.twin ?? b,
+      here = this.status?.branch ?? "a detached commit";
+    return h_flex()
+      .h(34)
+      .px(12)
+      .gap(8)
+      .items_center()
+      .flex_none()
+      .bg(tint(t.accent, 0.07))
+      .border_b(1)
+      .border_color(t.border)
+      .text_size(TEXT.body)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`Only looking: ${here} is still checked out here`))
-      .child(button("gv-checkout", "Checkout", (_e, cx) => this.checkout(own, cx), { size: "sm", disabled: this.job?.state === "running" || Boolean(own.worktree), tip: own.worktree ? "Already checked out in a worktree" : `Switch this folder to ${own.name}` }))
+      .child(
+        button("gv-checkout", "Checkout", (_e, cx) => this.checkout(own, cx), {
+          size: "sm",
+          disabled: this.job?.state === "running" || Boolean(own.worktree),
+          tip: own.worktree ? "Already checked out in a worktree" : `Switch this folder to ${own.name}`,
+        }),
+      )
       .child(button("gv-back", `Back to ${here}`, (_e, cx) => this.leaveView(cx), { kind: "ghost", size: "sm" }));
   }
 
   /** @param {Theme} t @returns {El} */
   opBar(t) {
-    const open = this.status.files.filter((f) => this.unsolved(f)), left = open.length, met = this.met.size, op = this.op, running = this.job?.state === "running";
-    return h_flex().min_h(40).py(6).px(12).gap(8).items_center().flex_none().flex_wrap().bg(tint(t.ansi3, 0.08)).border_b(1).border_color(t.border)
-      .child(div().size(8).flex_none().rounded(4).bg(left ? t.ansi3 : t.ansi2))
-      .child(div().min_w(0).truncate().child(op?.title ?? "Conflicts in the working tree"))
-      .child(div().flex_none().text_color(t.muted).child([op?.steps && `commit ${op.step} of ${op.steps}`, met ? `${met - left} of ${plural(met, "file")} resolved` : "no conflicts"].filter(Boolean).join(" · ")))
+    const open = this.status.files.filter((f) => this.unsolved(f)),
+      left = open.length,
+      met = this.met.size,
+      op = this.op,
+      running = this.job?.state === "running";
+    return h_flex()
+      .min_h(40)
+      .py(6)
+      .px(12)
+      .gap(8)
+      .items_center()
+      .flex_none()
+      .flex_wrap()
+      .bg(tint(t.ansi3, 0.08))
+      .border_b(1)
+      .border_color(t.border)
+      .child(
+        div()
+          .size(8)
+          .flex_none()
+          .rounded(4)
+          .bg(left ? t.ansi3 : t.ansi2),
+      )
+      .child(
+        div()
+          .min_w(0)
+          .truncate()
+          .child(op?.title ?? "Conflicts in the working tree"),
+      )
+      .child(
+        div()
+          .flex_none()
+          .text_color(t.muted)
+          .child(
+            [op?.steps && `commit ${op.step} of ${op.steps}`, met ? `${met - left} of ${plural(met, "file")} resolved` : "no conflicts"]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+      )
       .child(div().flex_1())
-      .when(Boolean(op) && op?.kind !== "merge", (el) => el.child(button("gp-skip", "Skip commit", (_e, cx) => this.continueOp("skip", cx), { kind: "ghost", disabled: running })))
-      .when(Boolean(op), (el) => el.child(button("gp-abort", "Abort", (_e, cx) => this.continueOp("abort", cx), { kind: "danger", disabled: running }))
-        .child(button("gp-continue", "Continue", (_e, cx) => this.continueOp("continue", cx), { kind: "primary", disabled: running || left > 0, tip: left ? "Resolve and stage every file first" : undefined })));
+      .when(Boolean(op) && op?.kind !== "merge", (el) =>
+        el.child(button("gp-skip", "Skip commit", (_e, cx) => this.continueOp("skip", cx), { kind: "ghost", disabled: running })),
+      )
+      .when(Boolean(op), (el) =>
+        el.child(button("gp-abort", "Abort", (_e, cx) => this.continueOp("abort", cx), { kind: "danger", disabled: running })).child(
+          button("gp-continue", "Continue", (_e, cx) => this.continueOp("continue", cx), {
+            kind: "primary",
+            disabled: running || left > 0,
+            tip: left ? "Resolve and stage every file first" : undefined,
+          }),
+        ),
+      );
   }
 
   /** @param {Theme} t @returns {El} */
   jobBar(t) {
-    const j = this.job, running = j.state === "running", took = Math.floor((Date.now() - j.started) / 1000), open = !running || this.showOutput;
+    const j = this.job,
+      running = j.state === "running",
+      took = Math.floor((Date.now() - j.started) / 1000),
+      open = !running || this.showOutput;
     const lines = j.output.split("\n").slice(-200);
-    return v_flex().flex_none().border_b(1).border_color(t.border).bg(running ? t.surface : tint(t.ansi1, 0.07))
-      .child(h_flex().h(34).px(12).gap(8).items_center()
-        .child(running ? icon("loader-circle", { size: ICON.sm, color: t.muted }).spin(900) : div().size(8).rounded(4).bg(t.ansi1))
-        .child(div().flex_1().min_w(0).truncate().child(running ? `${j.cancelled ? "Cancelling" : j.title}…${took > 2 ? `  ${took}s` : ""}` : `${j.title}: ${j.state}`))
-        .when(running, (el) => el.child(button("gj-out", this.showOutput ? "Hide output" : "Output", (_e, cx) => { this.showOutput = !this.showOutput; this.redraw(cx); }, { kind: "ghost", size: "sm" }))
-          .child(button("gj-term", "Open terminal", () => run("terminal.peek", { terminal: j.address }), { kind: "ghost", size: "sm", disabled: !j.address, tip: "To answer a prompt, such as a passphrase" }))
-          .child(button("gj-cancel", "Cancel", (_e, cx) => { cx.spawn((/** @type {Cx} */ cx) => j.cancel(cx)); this.redraw(cx); }, { kind: "ghost", size: "sm", disabled: j.cancelled || !j.address })))
-        .when(!running, (el) => el.child(button("gj-copy", "Copy output", (_e, cx) => cx.write_to_clipboard(j.output), { kind: "ghost", size: "sm" }))
-          .child(iconButton("gj-close", "x", "Dismiss", (_e, cx) => { this.job = null; this.redraw(cx); }, { size: "sm" }))))
-      .when(open && Boolean(j.output), (el) => el.child(v_flex().id("gj-text").max_h(190).overflow_y_scroll().px(12).pb(8).font_family(this.mono).text_size(TEXT.meta).text_color(t.muted)
-        .children(lines.map((l) => div().flex_shrink_0().whitespace_normal().child(l || " ")))));
+    return v_flex()
+      .flex_none()
+      .border_b(1)
+      .border_color(t.border)
+      .bg(running ? t.surface : tint(t.ansi1, 0.07))
+      .child(
+        h_flex()
+          .h(34)
+          .px(12)
+          .gap(8)
+          .items_center()
+          .child(running ? icon("loader-circle", { size: ICON.sm, color: t.muted }).spin(900) : div().size(8).rounded(4).bg(t.ansi1))
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .child(running ? `${j.cancelled ? "Cancelling" : j.title}…${took > 2 ? `  ${took}s` : ""}` : `${j.title}: ${j.state}`),
+          )
+          .when(running, (el) =>
+            el
+              .child(
+                button(
+                  "gj-out",
+                  this.showOutput ? "Hide output" : "Output",
+                  (_e, cx) => {
+                    this.showOutput = !this.showOutput;
+                    this.redraw(cx);
+                  },
+                  { kind: "ghost", size: "sm" },
+                ),
+              )
+              .child(
+                button("gj-term", "Open terminal", () => run("terminal.peek", { terminal: j.address }), {
+                  kind: "ghost",
+                  size: "sm",
+                  disabled: !j.address,
+                  tip: "To answer a prompt, such as a passphrase",
+                }),
+              )
+              .child(
+                button(
+                  "gj-cancel",
+                  "Cancel",
+                  (_e, cx) => {
+                    cx.spawn((/** @type {Cx} */ cx) => j.cancel(cx));
+                    this.redraw(cx);
+                  },
+                  { kind: "ghost", size: "sm", disabled: j.cancelled || !j.address },
+                ),
+              ),
+          )
+          .when(!running, (el) =>
+            el.child(button("gj-copy", "Copy output", (_e, cx) => cx.write_to_clipboard(j.output), { kind: "ghost", size: "sm" })).child(
+              iconButton(
+                "gj-close",
+                "x",
+                "Dismiss",
+                (_e, cx) => {
+                  this.job = null;
+                  this.redraw(cx);
+                },
+                { size: "sm" },
+              ),
+            ),
+          ),
+      )
+      .when(open && Boolean(j.output), (el) =>
+        el.child(
+          v_flex()
+            .id("gj-text")
+            .max_h(190)
+            .overflow_y_scroll()
+            .px(12)
+            .pb(8)
+            .font_family(this.mono)
+            .text_size(TEXT.meta)
+            .text_color(t.muted)
+            .children(
+              lines.map((l) =>
+                div()
+                  .flex_shrink_0()
+                  .whitespace_normal()
+                  .child(l || " "),
+              ),
+            ),
+        ),
+      );
   }
 
   /** @param {Dialog} d @param {() => void} close @returns {El} */
   dialogView(d, close) {
     d.close = close;
     const t = colors();
-    return v_flex().id("gd").size_full().p(16).gap(10).bg(t.popover).rounded(RADIUS.dialog).text_color(t.foreground).text_size(TEXT.body)
-      .child(div().text_size(TEXT.title + 0.5).font_semibold().whitespace_normal().child(d.title))
-      .when(Boolean(d.body), (el) => el.child(v_flex().gap(3).text_color(t.muted).children(d.body.split("\n").map((l) => div().whitespace_normal().child(l)))))
+    return v_flex()
+      .id("gd")
+      .size_full()
+      .p(16)
+      .gap(10)
+      .bg(t.popover)
+      .rounded(RADIUS.dialog)
+      .text_color(t.foreground)
+      .text_size(TEXT.body)
+      .child(
+        div()
+          .text_size(TEXT.title + 0.5)
+          .font_semibold()
+          .whitespace_normal()
+          .child(d.title),
+      )
+      .when(Boolean(d.body), (el) =>
+        el.child(
+          v_flex()
+            .gap(3)
+            .text_color(t.muted)
+            .children(d.body.split("\n").map((l) => div().whitespace_normal().child(l))),
+        ),
+      )
       .when(Boolean(d.input), (el) => el.child(field("gd-input", Input.new(d.input).w_full().text_color(t.foreground), { focused: true, invalid: d.error })))
       .child(div().flex_1())
-      .child(h_flex().gap(8).justify_end().child(button("gd-cancel", "Cancel", () => this.closeDialog(), { kind: "ghost" }))
-        .children(d.buttons.map((b, i) => button(`gd-${i}`, b[0], (_e, cx) => this.answer(b, cx), { kind: ANSWER[b[1]] }))));
+      .child(
+        h_flex()
+          .gap(8)
+          .justify_end()
+          .child(button("gd-cancel", "Cancel", () => this.closeDialog(), { kind: "ghost" }))
+          .children(d.buttons.map((b, i) => button(`gd-${i}`, b[0], (_e, cx) => this.answer(b, cx), { kind: ANSWER[b[1]] }))),
+      );
   }
 }

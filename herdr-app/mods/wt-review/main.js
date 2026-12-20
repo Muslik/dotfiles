@@ -27,13 +27,21 @@ class WtReview extends View {
     this.note = "";
     // The pane's git is made now: its state can't be made while drawing. The review shown draws it.
     if (this.tab) {
-      this.git = new GitPanel(cx, { cwd: this.source()?.cwd, on: this.remote(), source: () => this.source(), shown: () => true,
-        onRedraw: (cx) => this.now?.review.redraw(cx), diffWidth: () => this.now?.review.gitDiffWidth ?? 600 });
+      this.git = new GitPanel(cx, {
+        cwd: this.source()?.cwd,
+        on: this.remote(),
+        source: () => this.source(),
+        shown: () => true,
+        onRedraw: (cx) => this.now?.review.redraw(cx),
+        diffWidth: () => this.now?.review.gitDiffWidth ?? 600,
+      });
       this.git.mount(cx);
       this.git.message.set_auto_grow(3, 10);
     }
     if (checking()) return;
-    cx.spawn(async () => { for (;;) if ((await nextCommand()) === "focus") this.now?.review.handle.focus(); });
+    cx.spawn(async () => {
+      for (;;) if ((await nextCommand()) === "focus") this.now?.review.handle.focus();
+    });
     cx.timer.every(200, (cx) => {
       if (window()?.visible === false || !this.showing()) return;
       // The Git key and a worktree's Git button: this pane with its History open.
@@ -51,11 +59,17 @@ class WtReview extends View {
 
   // ↑↓ stay true without a Fetch button: a quiet fetch every five minutes while this pane's tab is shown.
   fetchNow(cx) {
-    const g = this.git, tab = spaces().find((s) => s.active)?.tabs.find((tb) => tb.active)?.id;
+    const g = this.git,
+      tab = spaces()
+        .find((s) => s.active)
+        ?.tabs.find((tb) => tb.active)?.id;
     if (!g?.repo || window()?.visible === false || tab !== this.tab || this.fetching || Date.now() - (this.fetchedAt ?? 0) < 300000 || !g.free()) return;
     this.fetching = true;
     cx.spawn(async (cx) => {
-      try { await quietFetch(g.repo); g.refresh(cx); } catch {} // no network, no remote, a key that asks: the next try
+      try {
+        await quietFetch(g.repo);
+        g.refresh(cx);
+      } catch {} // no network, no remote, a key that asks: the next try
       this.fetching = false;
       this.fetchedAt = Date.now();
     });
@@ -73,18 +87,27 @@ class WtReview extends View {
     return spaces().find((s) => s.tabs.some((tb) => tb.id === this.tab))?.machine ?? null;
   }
 
-  showing() { return this.tab ? true : sideShown() === "changes"; }
+  showing() {
+    return this.tab ? true : sideShown() === "changes";
+  }
 
   follow(cx) {
-    const cwd = this.source()?.cwd ?? null, remote = Boolean(this.remote()), place = `${remote}|${cwd}`;
+    const cwd = this.source()?.cwd ?? null,
+      remote = Boolean(this.remote()),
+      place = `${remote}|${cwd}`;
     // A folder without a repository is looked at again: one may have been made.
     if (this.looking || (place === this.place && (this.now || Date.now() - this.lookedAt < 5000))) return;
     this.place = place;
     this.lookedAt = Date.now();
     this.looking = true;
     cx.spawn(async (cx) => {
-      let co = null, why = !cwd ? "No terminal in this tab" : remote ? "Changes are shown for folders of this computer only" : `${cwd} is not in a git repository`;
-      try { if (cwd && !remote) co = await checkoutOf(cwd); } catch (e) { why = String(e?.message ?? e); }
+      let co = null,
+        why = !cwd ? "No terminal in this tab" : remote ? "Changes are shown for folders of this computer only" : `${cwd} is not in a git repository`;
+      try {
+        if (cwd && !remote) co = await checkoutOf(cwd);
+      } catch (e) {
+        why = String(e?.message ?? e);
+      }
       this.looking = false;
       this.note = co ? "" : why;
       this.show(co?.root ?? null, cx);
@@ -104,7 +127,11 @@ class WtReview extends View {
       next.review.git = this.git ?? null;
       this.reviews.delete(root);
       this.reviews.set(root, next);
-      for (const [key, { review }] of [...this.reviews].slice(0, -KEPT)) if (!review.busy) { this.reviews.delete(key); review.close(); }
+      for (const [key, { review }] of [...this.reviews].slice(0, -KEPT))
+        if (!review.busy) {
+          this.reviews.delete(key);
+          review.close();
+        }
     }
     cx.notify();
   }
@@ -115,13 +142,23 @@ class WtReview extends View {
   }
 
   changesView(t) {
-    return div().flex_1().min_h(0).size_full().bg(t.background).when(Boolean(this.now), (el) => el.child(this.now.view))
+    return div()
+      .flex_1()
+      .min_h(0)
+      .size_full()
+      .bg(t.background)
+      .when(Boolean(this.now), (el) => el.child(this.now.view))
       .when(!this.now, (el) => el.p(16).text_size(12.5).text_color(t.dim).child(this.note));
   }
 
   // In a window, presses stay here: only the bar above drags it.
   paneView(t) {
-    return div().id("wr-pane").size_full().min_h(0).flex().bg(t.background)
+    return div()
+      .id("wr-pane")
+      .size_full()
+      .min_h(0)
+      .flex()
+      .bg(t.background)
       .when(Boolean(props()?.floating), (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()))
       .child(this.changesView(t));
   }
@@ -136,20 +173,40 @@ class WtReview extends View {
           await initRepo(p.cwd, p.on);
           openSide("git");
           closeOverlay(p.overlay);
-        } catch (e) { this.making = false; this.failed = String(e?.message ?? e); cx.notify(); }
+        } catch (e) {
+          this.making = false;
+          this.failed = String(e?.message ?? e);
+          cx.notify();
+        }
       });
     };
     const short = !p.on && p.cwd.startsWith(home()) ? `~${p.cwd.slice(home().length)}` : p.cwd;
-    return v_flex().w_full().p(12).gap(8).bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
+    return v_flex()
+      .w_full()
+      .p(12)
+      .gap(8)
+      .bg(t.popover)
+      .text_color(t.foreground)
+      .text_size(TEXT.body)
       .child(div().font_semibold().child("Not a git repository yet"))
       .child(div().truncate().text_size(TEXT.meta).text_color(t.dim).tooltip(p.cwd).child(short))
-      .when(short === "~", (el) => el.child(div().whitespace_normal().text_size(TEXT.meta).text_color(t.ansi3).child("Your home folder: everything in it would count as part of the repository.")))
+      .when(short === "~", (el) =>
+        el.child(
+          div().whitespace_normal().text_size(TEXT.meta).text_color(t.ansi3).child("Your home folder: everything in it would count as part of the repository."),
+        ),
+      )
       .when(Boolean(this.failed), (el) => el.child(div().whitespace_normal().text_size(TEXT.meta).text_color(t.ansi1).child(this.failed)))
-      .child(button("gi-make", this.making ? "Creating…" : "Initialize repository", (_e, cx) => make(cx), { kind: "primary", disabled: Boolean(this.making) }).justify_center());
+      .child(
+        button("gi-make", this.making ? "Creating…" : "Initialize repository", (_e, cx) => make(cx), {
+          kind: "primary",
+          disabled: Boolean(this.making),
+        }).justify_center(),
+      );
   }
 
   render(cx) {
-    const t = colors(), p = props() ?? {};
+    const t = colors(),
+      p = props() ?? {};
     if (p.view === "init") return this.initView(t, p);
     if (p.view) return div();
     if (this.tab) return this.paneView(t);

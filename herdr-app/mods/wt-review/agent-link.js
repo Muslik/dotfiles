@@ -25,7 +25,8 @@ function item(c) {
 }
 
 export function message(list, branch) {
-  const fixes = list.filter((c) => c.kind !== "ask"), asks = list.filter((c) => c.kind === "ask");
+  const fixes = list.filter((c) => c.kind !== "ask"),
+    asks = list.filter((c) => c.kind === "ask");
   const order = (xs) => [...xs.filter((c) => c.path), ...xs.filter((c) => !c.path)];
   const parts = [`Ревью изменений${branch ? ` в ветке ${branch}` : ""}. Номера — для ответа.`];
   if (fixes.length) parts.push(`## Исправь\n\n${order(fixes).map(item).join("\n\n")}`);
@@ -59,7 +60,10 @@ export function parseReview(block) {
   const marks = [...body.matchAll(/(?:^|[;,]\s*|\s)#(\d+)\b/g)];
   marks.forEach((m, i) => {
     const end = i + 1 < marks.length ? marks[i + 1].index : body.length;
-    const rest = body.slice(m.index + m[0].length, end).replace(/^[\s:.\-—–]+/, "").replace(/[;,\s]+$/, "");
+    const rest = body
+      .slice(m.index + m[0].length, end)
+      .replace(/^[\s:.\-—–]+/, "")
+      .replace(/[;,\s]+$/, "");
     const v = /^(not fixed|not-fixed|unfixed|fixed|answer|done)\b[\s:—–-]*(.*)$/is.exec(rest);
     const verdict = !v ? "answer" : /^not|^unfixed/i.test(v[1]) ? "not fixed" : /^answer/i.test(v[1]) ? "answer" : "fixed";
     out[m[1]] = { verdict, text: (v ? v[2] : rest).trim() };
@@ -93,30 +97,47 @@ export function reviewPrompt({ root, scope, rules, diff, focus }) {
     focus ? `What the person asks of this review:\n\n${focus}` : "",
     "Answer with ONLY a JSON array and nothing else:",
     '[{"path": "<file path as in the diff>", "line": <line number in the NEW version>, "severity": "blocker" | "major" | "minor" | "nit", "kind": "fix" | "ask", "text": "<what is wrong and how to fix it, in Russian, short>"}]',
-    "kind \"ask\" is a question to the author instead of a change. Return [] if nothing is worth saying. Only real problems: bugs, broken project rules, missing tests, risky changes.",
+    'kind "ask" is a question to the author instead of a change. Return [] if nothing is worth saying. Only real problems: bugs, broken project rules, missing tests, risky changes.',
     `DIFF${cut ? " (truncated)" : ""}:\n${cut ? diff.slice(0, 250000) : diff}`,
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 // Suggestions from whatever the reviewer printed: a JSON array, fenced or not, or loose objects.
 export function parseSuggestions(output) {
   const text = String(output ?? "").replace(/```(?:json)?/gi, "");
   let list = null;
-  const start = text.indexOf("["), end = text.lastIndexOf("]");
+  const start = text.indexOf("["),
+    end = text.lastIndexOf("]");
   if (start >= 0 && end > start) {
-    try { list = JSON.parse(text.slice(start, end + 1)); } catch { list = null; }
+    try {
+      list = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      list = null;
+    }
   }
   if (!Array.isArray(list)) {
-    list = [...text.matchAll(/\{[^{}]*\}/g)].map((m) => { try { return JSON.parse(m[0]); } catch { return null; } }).filter(Boolean);
+    list = [...text.matchAll(/\{[^{}]*\}/g)]
+      .map((m) => {
+        try {
+          return JSON.parse(m[0]);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
   }
   const SEVERITY = ["blocker", "major", "minor", "nit"];
-  return list.filter((x) => x && typeof x.text === "string" && x.text.trim()).map((x) => ({
-    path: typeof x.path === "string" && x.path.trim() ? x.path.trim().replace(/^[ab]\//, "") : null,
-    line: Number.isFinite(Number(x.line)) && Number(x.line) > 0 ? Math.round(Number(x.line)) : null,
-    severity: SEVERITY.includes(String(x.severity).toLowerCase()) ? String(x.severity).toLowerCase() : "minor",
-    kind: x.kind === "ask" ? "ask" : "fix",
-    text: x.text.trim(),
-  }));
+  return list
+    .filter((x) => x && typeof x.text === "string" && x.text.trim())
+    .map((x) => ({
+      path: typeof x.path === "string" && x.path.trim() ? x.path.trim().replace(/^[ab]\//, "") : null,
+      line: Number.isFinite(Number(x.line)) && Number(x.line) > 0 ? Math.round(Number(x.line)) : null,
+      severity: SEVERITY.includes(String(x.severity).toLowerCase()) ? String(x.severity).toLowerCase() : "minor",
+      kind: x.kind === "ask" ? "ask" : "fix",
+      text: x.text.trim(),
+    }));
 }
 
 export async function runReviewer(root, argv, prompt) {
@@ -129,8 +150,13 @@ export async function runReviewer(root, argv, prompt) {
 // agent at work. The thread so far goes with each follow-up.
 
 export function askPrompt({ root, c, thread }) {
-  const at = !c.path ? "the change as a whole" : `${c.path}${c.line ? `:${c.line}` : ""}${c.oldLine ? ` (a removed line, ${c.oldLine} in the old version)` : ""}`;
-  const before = thread.slice(0, -1).map((q) => `Q: ${q.question}\nA: ${q.answer ?? q.error ?? ""}`).join("\n\n");
+  const at = !c.path
+    ? "the change as a whole"
+    : `${c.path}${c.line ? `:${c.line}` : ""}${c.oldLine ? ` (a removed line, ${c.oldLine} in the old version)` : ""}`;
+  const before = thread
+    .slice(0, -1)
+    .map((q) => `Q: ${q.question}\nA: ${q.answer ?? q.error ?? ""}`)
+    .join("\n\n");
   return [
     `You answer a question asked while reviewing the uncommitted changes in ${root}. Read files and run read-only git commands for context; change nothing.`,
     `About: ${at}`,
@@ -138,7 +164,9 @@ export function askPrompt({ root, c, thread }) {
     before ? `Earlier in this thread:\n\n${before}` : "",
     `Question: ${thread.at(-1).question}`,
     "Answer briefly, in Markdown, in the language of the question.",
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export async function runAsk(root, argv, prompt) {

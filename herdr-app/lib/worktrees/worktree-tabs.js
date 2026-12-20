@@ -45,12 +45,15 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * @param {any} cx the tab row's
  */
 export function watchTabs(cx) {
-  cx.spawn(async () => { for (;;) command(await nextCommand()); });
+  cx.spawn(async () => {
+    for (;;) command(await nextCommand());
+  });
   /** @type {{ space: string, path: string, active: string, tabs: string[] } | null} */
   let before = null;
   cx.timer.every(200, () => {
     if (!window()) return;
-    const all = spaces(), last = { ...(shared("worktrees.last") ?? {}) };
+    const all = spaces(),
+      last = { ...(shared("worktrees.last") ?? {}) };
     /** @type {Record<string, string>} tab → its checkout */
     const homes = {};
     /** @type {Record<string, string>} space → the checkout it shows */
@@ -61,17 +64,26 @@ export function watchTabs(cx) {
       for (const [id, path] of places.home) homes[id] = path;
       shown[space.id] = places.current;
     }
-    const space = all.find((s) => s.active), active = space?.tabs.find((tb) => tb.active)?.id;
+    const space = all.find((s) => s.active),
+      active = space?.tabs.find((tb) => tb.active)?.id;
     if (before && before.space === space?.id && before.path !== homes[active] && !space.tabs.some((tb) => tb.id === before.active)) {
-      const left = before.tabs.filter((id) => homes[id] === before.path), from = before.tabs.indexOf(before.active);
+      const left = before.tabs.filter((id) => homes[id] === before.path),
+        from = before.tabs.indexOf(before.active);
       const next = left.find((id) => before.tabs.indexOf(id) > from) ?? left.at(-1);
-      if (next) { before = { ...before, active: next }; run("tab.select", { id: next }); return; }
+      if (next) {
+        before = { ...before, active: next };
+        run("tab.select", { id: next });
+        return;
+      }
     }
     if (homes[active]) last[homes[active]] = active;
     for (const [path, id] of Object.entries(last)) if (!(id in homes)) delete last[path];
     if (!same(shared("worktrees.homes"), homes)) setShared("worktrees.homes", homes);
     if (!same(shared("worktrees.shown"), shown)) setShared("worktrees.shown", shown);
     if (!same(shared("worktrees.last"), last)) setShared("worktrees.last", last);
-    before = space && homes[active] ? { space: space.id, path: homes[active], active, tabs: space.tabs.filter((tb) => homes[tb.id] === homes[active]).map((tb) => tb.id) } : null;
+    before =
+      space && homes[active]
+        ? { space: space.id, path: homes[active], active, tabs: space.tabs.filter((tb) => homes[tb.id] === homes[active]).map((tb) => tb.id) }
+        : null;
   });
 }

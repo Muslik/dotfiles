@@ -16,23 +16,54 @@ import { keyOf } from "./lib/worktrees/worktrees-git.js";
 import { services } from "./lib/config/workbench.js";
 import { git } from "./lib/clients/git.js";
 
-const caption = (t, text, aside) => h_flex().mb(6).items_center().child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child(text)).when(Boolean(aside), (el) => el.child(aside));
+const caption = (t, text, aside) =>
+  h_flex()
+    .mb(6)
+    .items_center()
+    .child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child(text))
+    .when(Boolean(aside), (el) => el.child(aside));
 
-const suggestions = (t, id, items, onPick) => v_flex().id(`${id}-wheel`).on_scroll_wheel((_e, cx) => cx.stop_propagation())
-  .child(v_flex().id(id).max_h(260).overflow_y_scroll().p(4).rounded(RADIUS.menu).border_1().border_color(t.input).bg(t.popover).shadow_lg()
-    .children(items.length ? items.map((it, n) => row(`${id}-${n}`, { icon: it.icon, title: it.mono ? div().font_family(mono()).child(it.label) : it.label, meta: it.hint, onClick: (_e, cx) => onPick(it, cx) }).flex_shrink_0())
-      : [div().px(8).py(6).text_size(TEXT.body).text_color(t.dim).child("Nothing matches")]));
+const suggestions = (t, id, items, onPick) =>
+  v_flex()
+    .id(`${id}-wheel`)
+    .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+    .child(
+      v_flex()
+        .id(id)
+        .max_h(260)
+        .overflow_y_scroll()
+        .p(4)
+        .rounded(RADIUS.menu)
+        .border_1()
+        .border_color(t.input)
+        .bg(t.popover)
+        .shadow_lg()
+        .children(
+          items.length
+            ? items.map((it, n) =>
+                row(`${id}-${n}`, {
+                  icon: it.icon,
+                  title: it.mono ? div().font_family(mono()).child(it.label) : it.label,
+                  meta: it.hint,
+                  onClick: (_e, cx) => onPick(it, cx),
+                }).flex_shrink_0(),
+              )
+            : [div().px(8).py(6).text_size(TEXT.body).text_color(t.dim).child("Nothing matches")],
+        ),
+    );
 
 const inside = (path, root) => Boolean(path) && (path === root || path.startsWith(`${root}/`));
 
 // Spaces whose terminals are in a git repository, with that repository's main checkout.
 function spaceRepos() {
   const index = shared("worktrees.index") ?? {};
-  return spaces().map((s) => {
-    const cwd = panes().find((p) => p.cwd && s.tabs.some((tb) => tb.id === p.tab))?.cwd;
-    const main = Object.keys(index).find((m) => index[m].some((w) => inside(cwd, w.path)));
-    return main ? { space: s, main, repo: main.split("/").at(-1) } : null;
-  }).filter(Boolean);
+  return spaces()
+    .map((s) => {
+      const cwd = panes().find((p) => p.cwd && s.tabs.some((tb) => tb.id === p.tab))?.cwd;
+      const main = Object.keys(index).find((m) => index[m].some((w) => inside(cwd, w.path)));
+      return main ? { space: s, main, repo: main.split("/").at(-1) } : null;
+    })
+    .filter(Boolean);
 }
 
 // Add worktree: where (space), how (method), from what (a Jira task, an existing branch, a new name),
@@ -44,12 +75,12 @@ export class AddWorktree {
     this.repos = spaceRepos();
     this.target = this.repos.find((r) => r.space.id === p.space) ?? this.repos.find((r) => r.main === p.main) ?? this.repos[0] ?? null;
     this.source = "jira";
-    this.opened = null;            // which suggestion list is open: base | branch
+    this.opened = null; // which suggestion list is open: base | branch
     this.saved = {};
     this.method = "git";
-    this.refs = null;              // base candidates: local and origin/* branches
-    this.base = null;              // picked base (must come from refs)
-    this.existing = null;          // picked existing branch
+    this.refs = null; // base candidates: local and origin/* branches
+    this.base = null; // picked base (must come from refs)
+    this.existing = null; // picked existing branch
     this.tasks = null;
     this.taskError = null;
     this.error = null;
@@ -58,14 +89,23 @@ export class AddWorktree {
     this.branchSearch = InputState.new({ placeholder: "Search branches" });
     this.taskSearch = InputState.new({ placeholder: "Search my Jira tasks" });
     this.nameInput = InputState.new({ placeholder: "branch name" });
-    for (const [state, which] of [[this.baseInput, "base"], [this.branchSearch, "branch"], [this.taskSearch, "task"], [this.nameInput, null]]) {
+    for (const [state, which] of [
+      [this.baseInput, "base"],
+      [this.branchSearch, "branch"],
+      [this.taskSearch, "task"],
+      [this.nameInput, null],
+    ]) {
       state.on("change", (_e, cx) => {
         if (which === "base" && this.baseInput.value() !== this.base) this.base = null;
         if (which === "branch" && this.branchSearch.value() !== this.existing) this.existing = null;
         if (which && which !== "task") this.opened = which;
         cx.notify();
       });
-      if (which && which !== "task") state.on("focus", (_e, cx) => { this.opened = which; cx.notify(); });
+      if (which && which !== "task")
+        state.on("focus", (_e, cx) => {
+          this.opened = which;
+          cx.notify();
+        });
     }
     this.picker = this.movePane ? null : new AgentPicker(cx);
     cx.spawn(async (cx) => {
@@ -85,7 +125,10 @@ export class AddWorktree {
       git(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin"], { cwd: main }),
       git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], { cwd: main }),
     ]).catch(() => [null, null]);
-    this.refs = (refs?.stdout ?? "").split("\n").map((s) => s.trim()).filter((s) => s && s !== "origin" && s !== "origin/HEAD");
+    this.refs = (refs?.stdout ?? "")
+      .split("\n")
+      .map((s) => s.trim())
+      .filter((s) => s && s !== "origin" && s !== "origin/HEAD");
     const remembered = this.saved.repos?.[main]?.base;
     const fallback = (head?.stdout ?? "").trim().replace(/^origin\//, "") || "master";
     this.setBase([remembered, fallback, `origin/${fallback}`].find((b) => b && this.refs.includes(b)) ?? null);
@@ -100,8 +143,14 @@ export class AddWorktree {
     try {
       const server = services().jira;
       const token = await readJiraToken(server);
-      if (!token) { this.taskError = "Connect Jira on the task board first"; return; }
-      this.tasks = await jira(server, token).search("(assignee = currentUser() OR Reviewer = currentUser()) AND statusCategory != Done ORDER BY updated DESC", 100);
+      if (!token) {
+        this.taskError = "Connect Jira on the task board first";
+        return;
+      }
+      this.tasks = await jira(server, token).search(
+        "(assignee = currentUser() OR Reviewer = currentUser()) AND statusCategory != Done ORDER BY updated DESC",
+        100,
+      );
     } catch (e) {
       this.taskError = String(e?.message ?? e);
     }
@@ -113,8 +162,13 @@ export class AddWorktree {
 
   render(t, cx) {
     const c = colors();
-    if (this.pendingReload) { this.pendingReload = false; this.reload(cx); }
-    const m = methodOf(this.saved, this.method), methods = methodsOf(this.saved), star = defaultMethodId(this.saved);
+    if (this.pendingReload) {
+      this.pendingReload = false;
+      this.reload(cx);
+    }
+    const m = methodOf(this.saved, this.method),
+      methods = methodsOf(this.saved),
+      star = defaultMethodId(this.saved);
     const taken = new Set((shared("worktrees.index")?.[this.target?.main] ?? []).map((w) => w.branch));
     const filter = (q, names) => names.filter((n) => !q || n.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
     const branchIcon = () => icon("git-branch", { color: t.dim });
@@ -122,60 +176,227 @@ export class AddWorktree {
     const nameBad = this.source !== "branch" && name ? nameError(m, name) : null;
     const input = (state) => Input.new(state).w_full().text_color(t.foreground);
 
-    const sourceBody = this.source === "branch"
-      ? v_flex().relative().child(field("wa-existing", input(this.branchSearch), { monospace: true }))
-        .when(this.opened === "branch" && !this.existing, (el) => el.child(suggestions(t, "wa-existing-list",
-          filter(this.branchSearch.value().trim(), (this.refs ?? []).map((r) => r.replace(/^origin\//, "")).filter((r, i, all) => all.indexOf(r) === i && !taken.has(r)))
-            .map((r) => ({ id: r, label: r, mono: true, icon: branchIcon() })),
-          (it, cx) => { this.existing = it.id; this.branchSearch.set_value(it.id); this.opened = null; cx.notify(); }).mt(4)))
-      : v_flex().gap(8)
-        .when(this.source === "jira", (el) => {
-          const q = this.taskSearch.value().trim().toLowerCase();
-          const shown = (this.tasks ?? []).filter((x) => !q || x.key.toLowerCase().includes(q) || x.summary.toLowerCase().includes(q)).slice(0, 6);
-          return el.child(field("wa-task", input(this.taskSearch), { icon: "search" }))
-            .child(this.taskError ? failure(this.taskError, { retryLabel: "Retry", retry: (_e, cx) => { this.taskError = null; this.tasks = null; cx.notify(); cx.spawn(async (cx) => { await this.loadTasks(); cx.notify(); }); } })
-              : this.tasks === null ? loading("Loading your tasks…")
-              : suggestions(t, "wa-tasks", shown.map((x) => ({ id: x.key, label: x.summary, hint: x.status,
-                icon: div().w(84).flex_none().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).child(x.key) })),
-              (it, cx) => { const task = this.tasks.find((x) => x.key === it.id); this.nameInput.set_value(`${task.key}-${slug(task.summary)}`); cx.notify(); }));
-        })
-        .child(v_flex().child(caption(t, "Branch name", m.pattern ? div().text_size(TEXT.meta).text_color(t.dim).child(m.patternHint || m.pattern) : null))
-          .child(field("wa-name", input(this.nameInput), { monospace: true, invalid: nameBad })));
+    const sourceBody =
+      this.source === "branch"
+        ? v_flex()
+            .relative()
+            .child(field("wa-existing", input(this.branchSearch), { monospace: true }))
+            .when(this.opened === "branch" && !this.existing, (el) =>
+              el.child(
+                suggestions(
+                  t,
+                  "wa-existing-list",
+                  filter(
+                    this.branchSearch.value().trim(),
+                    (this.refs ?? []).map((r) => r.replace(/^origin\//, "")).filter((r, i, all) => all.indexOf(r) === i && !taken.has(r)),
+                  ).map((r) => ({ id: r, label: r, mono: true, icon: branchIcon() })),
+                  (it, cx) => {
+                    this.existing = it.id;
+                    this.branchSearch.set_value(it.id);
+                    this.opened = null;
+                    cx.notify();
+                  },
+                ).mt(4),
+              ),
+            )
+        : v_flex()
+            .gap(8)
+            .when(this.source === "jira", (el) => {
+              const q = this.taskSearch.value().trim().toLowerCase();
+              const shown = (this.tasks ?? []).filter((x) => !q || x.key.toLowerCase().includes(q) || x.summary.toLowerCase().includes(q)).slice(0, 6);
+              return el.child(field("wa-task", input(this.taskSearch), { icon: "search" })).child(
+                this.taskError
+                  ? failure(this.taskError, {
+                      retryLabel: "Retry",
+                      retry: (_e, cx) => {
+                        this.taskError = null;
+                        this.tasks = null;
+                        cx.notify();
+                        cx.spawn(async (cx) => {
+                          await this.loadTasks();
+                          cx.notify();
+                        });
+                      },
+                    })
+                  : this.tasks === null
+                    ? loading("Loading your tasks…")
+                    : suggestions(
+                        t,
+                        "wa-tasks",
+                        shown.map((x) => ({
+                          id: x.key,
+                          label: x.summary,
+                          hint: x.status,
+                          icon: div().w(84).flex_none().font_family(mono()).text_size(TEXT.meta).text_color(t.muted).child(x.key),
+                        })),
+                        (it, cx) => {
+                          const task = this.tasks.find((x) => x.key === it.id);
+                          this.nameInput.set_value(`${task.key}-${slug(task.summary)}`);
+                          cx.notify();
+                        },
+                      ),
+              );
+            })
+            .child(
+              v_flex()
+                .child(
+                  caption(
+                    t,
+                    "Branch name",
+                    m.pattern
+                      ? div()
+                          .text_size(TEXT.meta)
+                          .text_color(t.dim)
+                          .child(m.patternHint || m.pattern)
+                      : null,
+                  ),
+                )
+                .child(field("wa-name", input(this.nameInput), { monospace: true, invalid: nameBad })),
+            );
 
-    const baseRow = v_flex().relative()
+    const baseRow = v_flex()
+      .relative()
       .child(caption(t, "Base — an existing branch"))
       .child(field("wa-base", input(this.baseInput), { monospace: true, invalid: !this.base && this.refs !== null ? "pick one" : null }))
-      .when(this.opened === "base" && !this.base, (el) => el.child(suggestions(t, "wa-base-list",
-        filter(this.baseInput.value().trim(), this.refs ?? []).map((r) => ({ id: r, label: r, mono: true, icon: branchIcon() })),
-        (it, cx) => { this.setBase(it.id); this.opened = null; cx.notify(); }).mt(4)));
+      .when(this.opened === "base" && !this.base, (el) =>
+        el.child(
+          suggestions(
+            t,
+            "wa-base-list",
+            filter(this.baseInput.value().trim(), this.refs ?? []).map((r) => ({ id: r, label: r, mono: true, icon: branchIcon() })),
+            (it, cx) => {
+              this.setBase(it.id);
+              this.opened = null;
+              cx.notify();
+            },
+          ).mt(4),
+        ),
+      );
 
-    return v_flex().size_full().p(18).gap(14)
-      .on_key_down((e, cx) => { if (e.keystroke === "cmd-enter") { cx.stop_propagation(); this.create(cx); } })
-      .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(15).font_semibold().child(this.movePane ? "Move to a new worktree" : "Add worktree"))
-        .child(iconButton("wa-settings", "settings", "Workbench settings", () => this.openSettings())))
-      .child(v_flex().id("wa-body").flex_1().min_h(0).overflow_y_scroll().gap(14).children([
-        h_flex().gap(10).items_start()
-          .child(v_flex().flex_1().child(caption(t, "Space"))
-            .child(select("wa-space", this.target ? this.target.space.name : "No git space",
-              () => openMenu("wa-space-menu", this.repos.map((r) => ({ label: r.space.name, hint: r.repo, checked: r.space.id === this.target?.space.id,
-                onSelect: () => { this.target = r; this.pendingReload = true; } })), { placement: "below-start", width: 360 }),
-              { popover: "wa-space-menu", placeholder: !this.target })))
-          .child(v_flex().w(200).child(caption(t, "Method"))
-            .child(select("wa-method", m.name,
-              () => openMenu("wa-method-menu", methods.map((x) => ({ label: x.name, checked: x.id === this.method,
-                hint: [x.id === star && "default", x.builtIn && "built-in"].filter(Boolean).join(" · ") || undefined, onSelect: () => { this.method = x.id; } })),
-              { placement: "below-start", width: 240 }),
-              { popover: "wa-method-menu" }))),
-        v_flex().gap(8).child(caption(t, "Create from"))
-          .child(tabs("wa-src", [{ value: "jira", label: "Jira" }, { value: "branch", label: "Existing branch" }, { value: "name", label: "Name" }], this.source, (v, cx) => { this.source = v; this.opened = null; cx.notify(); }))
-          .child(sourceBody),
-        ...(this.source !== "branch" ? [baseRow] : []),
-        ...(this.picker ? [this.picker.render(t, "wa-agent")] : []),
-      ].map((el) => el.flex_shrink_0())))
+    return v_flex()
+      .size_full()
+      .p(18)
+      .gap(14)
+      .on_key_down((e, cx) => {
+        if (e.keystroke === "cmd-enter") {
+          cx.stop_propagation();
+          this.create(cx);
+        }
+      })
+      .child(
+        h_flex()
+          .flex_none()
+          .items_center()
+          .child(
+            div()
+              .flex_1()
+              .text_size(15)
+              .font_semibold()
+              .child(this.movePane ? "Move to a new worktree" : "Add worktree"),
+          )
+          .child(iconButton("wa-settings", "settings", "Workbench settings", () => this.openSettings())),
+      )
+      .child(
+        v_flex()
+          .id("wa-body")
+          .flex_1()
+          .min_h(0)
+          .overflow_y_scroll()
+          .gap(14)
+          .children(
+            [
+              h_flex()
+                .gap(10)
+                .items_start()
+                .child(
+                  v_flex()
+                    .flex_1()
+                    .child(caption(t, "Space"))
+                    .child(
+                      select(
+                        "wa-space",
+                        this.target ? this.target.space.name : "No git space",
+                        () =>
+                          openMenu(
+                            "wa-space-menu",
+                            this.repos.map((r) => ({
+                              label: r.space.name,
+                              hint: r.repo,
+                              checked: r.space.id === this.target?.space.id,
+                              onSelect: () => {
+                                this.target = r;
+                                this.pendingReload = true;
+                              },
+                            })),
+                            { placement: "below-start", width: 360 },
+                          ),
+                        { popover: "wa-space-menu", placeholder: !this.target },
+                      ),
+                    ),
+                )
+                .child(
+                  v_flex()
+                    .w(200)
+                    .child(caption(t, "Method"))
+                    .child(
+                      select(
+                        "wa-method",
+                        m.name,
+                        () =>
+                          openMenu(
+                            "wa-method-menu",
+                            methods.map((x) => ({
+                              label: x.name,
+                              checked: x.id === this.method,
+                              hint: [x.id === star && "default", x.builtIn && "built-in"].filter(Boolean).join(" · ") || undefined,
+                              onSelect: () => {
+                                this.method = x.id;
+                              },
+                            })),
+                            { placement: "below-start", width: 240 },
+                          ),
+                        { popover: "wa-method-menu" },
+                      ),
+                    ),
+                ),
+              v_flex()
+                .gap(8)
+                .child(caption(t, "Create from"))
+                .child(
+                  tabs(
+                    "wa-src",
+                    [
+                      { value: "jira", label: "Jira" },
+                      { value: "branch", label: "Existing branch" },
+                      { value: "name", label: "Name" },
+                    ],
+                    this.source,
+                    (v, cx) => {
+                      this.source = v;
+                      this.opened = null;
+                      cx.notify();
+                    },
+                  ),
+                )
+                .child(sourceBody),
+              ...(this.source !== "branch" ? [baseRow] : []),
+              ...(this.picker ? [this.picker.render(t, "wa-agent")] : []),
+            ].map((el) => el.flex_shrink_0()),
+          ),
+      )
       .when(Boolean(this.error), (el) => el.child(div().flex_none().text_size(TEXT.body).text_color(c.blocked).child(this.error)))
-      .child(h_flex().flex_none().gap(8).justify_end()
-        .child(button("wa-cancel", "Cancel", () => this.close(), { kind: "ghost" }))
-        .child(button("wa-create", this.creating ? "Creating…" : this.movePane ? "Create & move  ⌘↵" : "Create worktree  ⌘↵", (_e, cx) => this.create(cx), { kind: "primary" })));
+      .child(
+        h_flex()
+          .flex_none()
+          .gap(8)
+          .justify_end()
+          .child(button("wa-cancel", "Cancel", () => this.close(), { kind: "ghost" }))
+          .child(
+            button("wa-create", this.creating ? "Creating…" : this.movePane ? "Create & move  ⌘↵" : "Create worktree  ⌘↵", (_e, cx) => this.create(cx), {
+              kind: "primary",
+            }),
+          ),
+      );
   }
 
   openSettings() {
@@ -186,14 +407,25 @@ export class AddWorktree {
     this.base = null;
     this.existing = null;
     this.branchSearch.set_value("");
-    cx.spawn(async (cx) => { await this.loadRefs(); cx.notify(); });
+    cx.spawn(async (cx) => {
+      await this.loadRefs();
+      cx.notify();
+    });
   }
 
   create(cx) {
     if (this.creating) return;
-    const m = methodOf(this.saved, this.method), target = this.target;
-    if (this.picker && this.picker.agents === null) { this.error = "Agents are still loading"; cx.notify(); return; }
-    const fail = (text) => { this.error = text; cx.notify(); };
+    const m = methodOf(this.saved, this.method),
+      target = this.target;
+    if (this.picker && this.picker.agents === null) {
+      this.error = "Agents are still loading";
+      cx.notify();
+      return;
+    }
+    const fail = (text) => {
+      this.error = text;
+      cx.notify();
+    };
     if (!target) return fail("Pick a space in a git repository");
     const existing = this.source === "branch";
     const branch = existing ? this.existing : this.nameInput.value().trim();
@@ -207,7 +439,10 @@ export class AddWorktree {
     const argv = this.movePane ? null : this.picker.argv();
     if (argv?.error) return fail(argv.error);
     // Saved first: Claude's WorktreeCreate hook reads this repository's method and base from it.
-    const remember = updateJson("worktrees.json", (d) => ({ ...d, repos: { ...(d.repos ?? {}), [target.main]: { ...(d.repos?.[target.main] ?? {}), method: m.id, ...(base ? { base } : {}) } } })).catch(() => {});
+    const remember = updateJson("worktrees.json", (d) => ({
+      ...d,
+      repos: { ...(d.repos ?? {}), [target.main]: { ...(d.repos?.[target.main] ?? {}), method: m.id, ...(base ? { base } : {}) } },
+    })).catch(() => {});
     const pane = this.movePane;
     this.creating = true;
     this.error = null;

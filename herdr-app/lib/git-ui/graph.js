@@ -29,7 +29,9 @@ export function layLanes(commits) {
       if (col < 0) col = lanes.length;
       lanes[col] = { sha: c.sha, color: paint++ };
     }
-    const color = lanes[col].color, above = lanes.slice(), next = lanes.map((l) => (l?.sha === c.sha ? null : l));
+    const color = lanes[col].color,
+      above = lanes.slice(),
+      next = lanes.map((l) => (l?.sha === c.sha ? null : l));
     const into = above.flatMap((l, i) => (l?.sha === c.sha && !(isTip && i === col) ? [/** @type {Line} */ ([i, l.color])] : []));
     const out = c.parents.map((sha, n) => {
       let at = next.findIndex((l) => l?.sha === sha);
@@ -55,17 +57,32 @@ export function layLanes(commits) {
  * @returns {any} the element
  */
 export function graphCell(t, row, height) {
-  const palette = [t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi4, t.ansi2], color = (/** @type {number} */ n) => palette[n % palette.length];
-  const x = (/** @type {number} */ lane) => Math.min(lane, MAX - 1) * LANE + LANE / 2, mid = height / 2, width = row.count * LANE + 2;
+  const palette = [t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi4, t.ansi2],
+    color = (/** @type {number} */ n) => palette[n % palette.length];
+  const x = (/** @type {number} */ lane) => Math.min(lane, MAX - 1) * LANE + LANE / 2,
+    mid = height / 2,
+    width = row.count * LANE + 2;
   /** @param {number} x1 @param {number} y1 @param {number} x2 @param {number} y2 @param {number} c */
   const stroke = (x1, y1, x2, y2, c) => {
     const b = PathBuilder.stroke(1.5).move_to(x1, y1);
     const path = (x1 === x2 ? b.line_to(x2, y2) : b.cubic_bezier_to(x2, y2, x1, (y1 + y2) / 2, x2, (y1 + y2) / 2)).build();
     return window.paint_path(path, color(c)).absolute().inset_0();
   };
-  return div().relative().w(width).h(height).flex_none()
+  return div()
+    .relative()
+    .w(width)
+    .h(height)
+    .flex_none()
     .children(row.through.map(([i, c]) => stroke(x(i), 0, x(i), height, c)))
     .children(row.into.map(([i, c]) => stroke(x(i), 0, x(row.col), mid, c)))
     .children(row.out.map(([i, c]) => stroke(x(row.col), mid, x(i), height, c)))
-    .child(div().absolute().left(x(row.col) - 4).top(mid - 4).size(8).rounded(4).bg(color(row.color)));
+    .child(
+      div()
+        .absolute()
+        .left(x(row.col) - 4)
+        .top(mid - 4)
+        .size(8)
+        .rounded(4)
+        .bg(color(row.color)),
+    );
 }

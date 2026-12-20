@@ -106,7 +106,7 @@ export class Scanner {
     const exeOf = commands(comm);
     const ports = listeners(listen).map((p) => ({ ...p, cwd: dirOf.get(p.pid) ?? null, ...describe(exeOf.get(p.pid), argsOf.get(p.pid), p.cmd) }));
     await this.resolve([...ports.map((p) => p.cwd), ...spaceDirs]);
-    return ports.map((p) => ({ ...p, root: p.cwd ? this.roots.get(p.cwd) ?? null : null })).sort((a, b) => a.port - b.port);
+    return ports.map((p) => ({ ...p, root: p.cwd ? (this.roots.get(p.cwd) ?? null) : null })).sort((a, b) => a.port - b.port);
   }
 
   async resolve(dirs) {

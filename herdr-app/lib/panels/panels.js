@@ -29,31 +29,39 @@ export const activeSpace = () => spaces().find((s) => s.active);
 // The terminal the sidebar is about: the focused one of the shown tab, the last focused while the sidebar has the
 // keyboard, else an agent's, else any.
 const LAST = "panels.last"; // { tab: pane }, one for every mod: each has its own copy of this file
-const inTab = () => { const tab = activeSpace()?.tabs.find((tb) => tb.active)?.id; return { tab, here: panes().filter((p) => p.tab === tab && p.terminal && p.cwd) }; };
+const inTab = () => {
+  const tab = activeSpace()?.tabs.find((tb) => tb.active)?.id;
+  return { tab, here: panes().filter((p) => p.tab === tab && p.terminal && p.cwd) };
+};
 /** @param {string} tab @param {string} pane */
-const remember = (tab, pane) => { if (shared(LAST)?.[tab] !== pane) setShared(LAST, { ...shared(LAST), [tab]: pane }); };
+const remember = (tab, pane) => {
+  if (shared(LAST)?.[tab] !== pane) setShared(LAST, { ...shared(LAST), [tab]: pane });
+};
 
 /** Remembers the shown tab's focused terminal. Called all the time by the headless copy of `panels`, and before the sidebar takes the keyboard. */
 export function noteTerminal() {
-  const { tab, here } = inTab(), focused = here.find((p) => p.focused);
+  const { tab, here } = inTab(),
+    focused = here.find((p) => p.focused);
   if (focused) remember(tab, focused.pane);
 }
 
 /** The terminal the sidebar is about (see above), or undefined. @returns {PaneInfo | undefined} */
 export function gitSource() {
-  const { tab, here } = inTab(), withAgent = new Set(agents().map((a) => a.pane));
+  const { tab, here } = inTab(),
+    withAgent = new Set(agents().map((a) => a.pane));
   return here.find((p) => p.focused) ?? here.find((p) => p.pane === shared(LAST)?.[tab]) ?? here.find((p) => withAgent.has(p.pane)) ?? here[0];
 }
 
 // ---- the sidebar
 
 /** @type {(n: LayoutNode | null | undefined, id: string) => LayoutNode | null} */
-const node = (n, id) => !n ? null : n.id === id ? n : (n.children ?? []).reduce((/** @type {LayoutNode | null} */ found, c) => found ?? node(c, id), null);
+const node = (n, id) => (!n ? null : n.id === id ? n : (n.children ?? []).reduce((/** @type {LayoutNode | null} */ found, c) => found ?? node(c, id), null));
 
 /** The id of the panel in view, or null. @returns {string | null} */
 export function sideShown() {
-  const root = /** @type {LayoutNode} */ (layout()), panel = node(root, "panel");
-  return panel && !panel.hidden ? PANELS.find((p) => p.block === node(root, "panel-body")?.active)?.id ?? null : null;
+  const root = /** @type {LayoutNode} */ (layout()),
+    panel = node(root, "panel");
+  return panel && !panel.hidden ? (PANELS.find((p) => p.block === node(root, "panel-body")?.active)?.id ?? null) : null;
 }
 
 /** Whether a panel is in view: a tab's in the sidebar, a global one in its own column. @param {string} id @returns {boolean} */
@@ -101,14 +109,16 @@ export function closeSide() {
  * @returns {boolean}
  */
 export function takeFocus(id, panel) {
-  const asked = shared(FOCUS), seen = /** @type {{ focusedAt?: number }} */ (panel);
+  const asked = shared(FOCUS),
+    seen = /** @type {{ focusedAt?: number }} */ (panel);
   if (asked?.id !== id || asked.at === seen.focusedAt) return false;
   seen.focusedAt = asked.at;
   return Date.now() - asked.at < 2000;
 }
 
 // Almost the whole width, a strip of the terminal left, and back to the width it had. room: the width of both.
-const STRIP = 300, USUAL = 460;
+const STRIP = 300,
+  USUAL = 460;
 /** The sidebar's width, px. @returns {number} */
 export const sideWidth = () => node(/** @type {LayoutNode} */ (layout()), "panel")?.size?.px ?? USUAL;
 const WIDE = "panels.wide"; // { px: widened to, back: the width before }
@@ -133,7 +143,8 @@ export async function openById(id) {
   if (sideShown() === id) return closeSide();
   if ((id === "tasks" || id === "pr") && shared("contexts.of")?.[activeSpace()?.id] === "personal")
     return notify({ title: `${panelList().find((p) => p.id === id).name} is for Work spaces`, body: "Switch to a Work space to open it.", timeout: 4000 });
-  const from = id === "git" ? gitSource() : null, on = activeSpace()?.machine ?? null;
+  const from = id === "git" ? gitSource() : null,
+    on = activeSpace()?.machine ?? null;
   if (from) {
     const r = await git(["rev-parse", "--git-dir"], { cwd: from.cwd, on }).catch(/** @returns {null} */ () => null);
     if (r && r.code !== 0 && /not a git repository/i.test(r.stderr))
@@ -149,10 +160,16 @@ export const GIT_AT = "panels.git";
 /** Opens the Git panel on checkout `path`, in the tab of a terminal standing in it if there is one. @param {string} path */
 export function gitAt(path) {
   // A worktree can lie inside another checkout: a terminal belongs to the innermost one.
-  const all = [path, ...Object.values(shared("worktrees.index") ?? {}).flat().map((w) => w.path)];
+  const all = [
+    path,
+    ...Object.values(shared("worktrees.index") ?? {})
+      .flat()
+      .map((w) => w.path),
+  ];
   /** @param {string} cwd */
   const home = (cwd) => all.filter((w) => cwd === w || cwd.startsWith(`${w}/`)).sort((a, b) => b.length - a.length)[0];
-  const p = panes().find((x) => x.terminal && x.cwd && home(x.cwd) === path), space = p && spaces().find((s) => s.tabs.some((tb) => tb.id === p.tab));
+  const p = panes().find((x) => x.terminal && x.cwd && home(x.cwd) === path),
+    space = p && spaces().find((s) => s.tabs.some((tb) => tb.id === p.tab));
   if (space) {
     askFocus("git", p.tab); // before the switch, so that the tab doesn't first get what it had
     run("space.select", { id: space.id });
@@ -173,7 +190,8 @@ export const placeOf = (space) => shared("panels.places")?.[space?.id] ?? { repo
 
 // The width of the sheet (the tab row's), published by my-sheet-tabs. Below NARROW a tab's panel and the Agents column
 // don't both fit: opening a tab's panel puts the column aside, closing it brings the column back.
-export const ROOM = "panels.room", NARROW = 1100;
+export const ROOM = "panels.room",
+  NARROW = 1100;
 const ASIDE = "panels.aside"; // { ids: the global panels put aside, to come back; at: the last change of the columns }
 const SETTLE = 800; // ms the layout gets to follow before the tab row corrects it
 const narrow = () => (shared(ROOM) ?? Infinity) < NARROW;
@@ -241,8 +259,8 @@ export const reviewLabel = (item) => (item.tag === "diff" ? "\u25C6 Diff" : "\u2
 // agent's terminal (once: again shows that pane; an agent without a pane of its own gets a window). A code review: the
 // agent's worktree in Changes. A page or PR: the browser. An agent that waits: the agent. focus: also show that tab.
 export const REVIEW_PANES = "inbox.panes"; // { [review id]: its pane }
-/** @type {Map<string, number>} */
-const opening = (/** @type {any} */ (globalThis).reviewOpening ??= new Map()); // review id -> when its pane was asked for
+const kept = /** @type {{ reviewOpening?: Map<string, number> }} */ (globalThis);
+const opening = (kept.reviewOpening ??= new Map()); // review id -> when its pane was asked for
 /**
  * Opens what waits for the person where it is answered (see above).
  * @param {InboxItem} [item] the first native review, else the first waiting item
@@ -252,7 +270,10 @@ const opening = (/** @type {any} */ (globalThis).reviewOpening ??= new Map()); /
 export function openReview(item = waiting().find((i) => i.kind === "review" && i.native) ?? waiting()[0], { focus = true } = {}) {
   if (!item) return;
   if (item.kind !== "review") return item.terminal && run("agent.focus", { terminal: item.terminal });
-  if (item.worktree && item.terminal) { run("agent.focus", { terminal: item.terminal }); return openSide("changes"); }
+  if (item.worktree && item.terminal) {
+    run("agent.focus", { terminal: item.terminal });
+    return openSide("changes");
+  }
   if (!item.native) return item.url && exec("open", [item.url]).catch(/** @returns {null} */ () => null);
   const known = (shared(REVIEW_PANES) ?? {})[item.id];
   if (known && panes().some((p) => p.pane === known)) {
@@ -266,7 +287,15 @@ export function openReview(item = waiting().find((i) => i.kind === "review" && i
     if (focus) run("agent.focus", { terminal: item.terminal });
     return run("pane.focus", { pane: there });
   }
-  if (!host) return openOverlay({ kind: "window", key: `plan-reader-${item.id}`, mod: "agent-history", props: { view: "reader", id: item.id }, width: 0.8, height: 0.85 });
+  if (!host)
+    return openOverlay({
+      kind: "window",
+      key: `plan-reader-${item.id}`,
+      mod: "agent-history",
+      props: { view: "reader", id: item.id },
+      width: 0.8,
+      height: 0.85,
+    });
   // The reader in the new pane writes down its pane (reviewPane); until then a second open waits for it.
   if (Date.now() - (opening.get(item.id) ?? 0) < 3000) return;
   opening.set(item.id, Date.now());
@@ -281,9 +310,11 @@ export function openReview(item = waiting().find((i) => i.kind === "review" && i
  * @returns {string | null}
  */
 export function reviewPane(id, tab) {
-  const all = shared(REVIEW_PANES) ?? {}, mine = all[id];
+  const all = shared(REVIEW_PANES) ?? {},
+    mine = all[id];
   if (mine && panes().some((p) => p.pane === mine)) return mine;
-  const taken = new Set(Object.values(all)), free = panes().filter((p) => p.mod === "agent-history" && p.tab === tab && !taken.has(p.pane));
+  const taken = new Set(Object.values(all)),
+    free = panes().filter((p) => p.mod === "agent-history" && p.tab === tab && !taken.has(p.pane));
   if (free.length !== 1) return null;
   setShared(REVIEW_PANES, { ...all, [id]: free[0].pane });
   opening.delete(id);
@@ -305,10 +336,13 @@ export const tabPanes = (tab) => panes().filter((p) => p.tab === tab);
 /** Switches a tab between Split and Stack. @param {string | null} [tab] */
 export function toggleStack(tab = tabNow()) {
   if (!tab) return;
-  const on = !stacked(tab), next = { ...(shared(STACK) ?? {}) };
-  if (on) next[tab] = true; else delete next[tab];
+  const on = !stacked(tab),
+    next = { ...(shared(STACK) ?? {}) };
+  if (on) next[tab] = true;
+  else delete next[tab];
   setShared(STACK, next);
-  const list = tabPanes(tab), zoomed = list.find((p) => p.zoomed);
+  const list = tabPanes(tab),
+    zoomed = list.find((p) => p.zoomed);
   if (on && !zoomed && list.length > 1) run("pane.zoom", { pane: (list.find((p) => p.focused) ?? list[0]).pane });
   if (!on && zoomed) run("pane.zoom", { pane: zoomed.pane });
 }
@@ -317,7 +351,10 @@ export function toggleStack(tab = tabNow()) {
 export function stackStep(by, tab = tabNow()) {
   const list = tabPanes(tab);
   if (list.length < 2) return;
-  const at = Math.max(0, list.findIndex((p) => p.zoomed));
+  const at = Math.max(
+    0,
+    list.findIndex((p) => p.zoomed),
+  );
   showInStack(list[(at + by + list.length) % list.length].pane);
 }
 
@@ -335,28 +372,40 @@ export function showInStack(pane) {
 // given the focus comes to the front. seen: Map tab -> the panes it had last time. Closed tabs leave the list.
 /** @param {Map<string, Set<string>>} seen tab -> the panes it had last time */
 export function keepStacks(seen) {
-  const map = shared(STACK) ?? {}, tabs = new Set(spaces().flatMap((s) => s.tabs.map((tb) => tb.id)));
+  const map = shared(STACK) ?? {},
+    tabs = new Set(spaces().flatMap((s) => s.tabs.map((tb) => tb.id)));
   for (const tab of Object.keys(map)) {
     if (!tabs.has(tab)) continue;
-    const list = tabPanes(tab), known = seen.get(tab);
+    const list = tabPanes(tab),
+      known = seen.get(tab);
     seen.set(tab, new Set(list.map((p) => p.pane)));
     if (list.length < 2) continue;
-    const zoomed = list.find((p) => p.zoomed), fresh = known && list.find((p) => !known.has(p.pane)), focus = list.find((p) => p.focused);
+    const zoomed = list.find((p) => p.zoomed),
+      fresh = known && list.find((p) => !known.has(p.pane)),
+      focus = list.find((p) => p.focused);
     if (fresh && zoomed?.pane !== fresh.pane) showInStack(fresh.pane);
     // Focus went to a pane behind the front one (a click in Needs you, pane.go, an agent picked): it comes forward.
     else if (focus && zoomed && focus.pane !== zoomed.pane) showInStack(focus.pane);
     else if (!zoomed) run("pane.zoom", { pane: (focus ?? list[0]).pane });
   }
-  if (Object.keys(map).some((tab) => !tabs.has(tab))) setShared(STACK, Object.fromEntries(Object.keys(map).filter((tab) => tabs.has(tab)).map((tab) => [tab, true])));
+  if (Object.keys(map).some((tab) => !tabs.has(tab)))
+    setShared(
+      STACK,
+      Object.fromEntries(
+        Object.keys(map)
+          .filter((tab) => tabs.has(tab))
+          .map((tab) => [tab, true]),
+      ),
+    );
 }
 
 // ---- mod panes we open (a review, Changes): what they are, so the header can float one as a window and put it back.
 // Herdr doesn't tell a pane's props, so the opener writes them down (PANE_ASKED) and the headless copy of panels pairs
 // them with the pane that appears (PANE_MODS).
 
-export const PANE_MODS = "panes.mods";     // { [pane]: { mod, props, tab, title } }
-const PANE_ASKED = "panes.asked";          // [{ mod, props, tab, title, at }]
-export const FLOATS = "panes.floats";      // { [window key]: { mod, props, tab, title } }
+export const PANE_MODS = "panes.mods"; // { [pane]: { mod, props, tab, title } }
+const PANE_ASKED = "panes.asked"; // [{ mod, props, tab, title, at }]
+export const FLOATS = "panes.floats"; // { [window key]: { mod, props, tab, title } }
 
 /**
  * Opens mod `mod` as a pane beside `host` and writes down what it shows (claimPanes pairs it with the pane).
@@ -377,9 +426,11 @@ export function splitMod(host, mod, modProps, { title = mod, direction = "right"
 /** The headless copy, often: a new mod pane takes the oldest matching ask of its tab; gone panes leave the list. */
 export function claimPanes() {
   const known = /** @type {Record<string, PaneMod>} */ (shared(PANE_MODS) ?? {});
-  const all = panes(), live = new Set(all.map((p) => p.pane));
+  const all = panes(),
+    live = new Set(all.map((p) => p.pane));
   /** @type {PaneAsk[]} */
-  let asked = (shared(PANE_ASKED) ?? []).filter((a) => Date.now() - a.at < 15000), changed = false;
+  let asked = (shared(PANE_ASKED) ?? []).filter((a) => Date.now() - a.at < 15000),
+    changed = false;
   /** @type {Record<string, PaneMod>} */
   const next = Object.fromEntries(Object.entries(known).filter(([pane]) => live.has(pane)));
   if (Object.keys(next).length !== Object.keys(known).length) changed = true;
@@ -393,7 +444,10 @@ export function claimPanes() {
     if (info.title && !p.name) run("pane.rename", { pane: p.pane, name: info.title });
     changed = true;
   }
-  if (changed) { setShared(PANE_MODS, next); setShared(PANE_ASKED, asked); }
+  if (changed) {
+    setShared(PANE_MODS, next);
+    setShared(PANE_ASKED, asked);
+  }
 }
 
 /** @param {PaneMod} info */
@@ -406,10 +460,20 @@ export function floatPane(pane) {
   const key = floatKey(info);
   setShared(FLOATS, { ...(shared(FLOATS) ?? {}), [key]: info });
   run("pane.close", { pane });
-  openOverlay({ kind: "window", key, keep: true, width: 560, height: 720, layout: { type: "column", children: [
-    { type: "block", size: { px: 30 }, content: { mod: "float", props: { key } } },
-    { type: "block", content: { mod: info.mod, props: { ...info.props, floating: true } } },
-  ] } });
+  openOverlay({
+    kind: "window",
+    key,
+    keep: true,
+    width: 560,
+    height: 720,
+    layout: {
+      type: "column",
+      children: [
+        { type: "block", size: { px: 30 }, content: { mod: "float", props: { key } } },
+        { type: "block", content: { mod: info.mod, props: { ...info.props, floating: true } } },
+      ],
+    },
+  });
 }
 
 /** A floating mod back into its tab, right of the tab's first terminal (the tab gone: the tab in view). @param {string} key */
@@ -438,7 +502,9 @@ export const WORK_VIEW = "panes.work"; // { [tab]: "changes" | "git" }: "git" as
 /** What the tab's Changes pane shows. @param {string | null} [tab] @returns {"changes" | "git"} */
 export const workView = (tab = tabNow()) => (shared(WORK_VIEW) ?? {})[tab] ?? "changes";
 /** @param {string} tab @param {"changes" | "git"} view */
-export function setWorkView(tab, view) { setShared(WORK_VIEW, { ...(shared(WORK_VIEW) ?? {}), [tab]: view }); }
+export function setWorkView(tab, view) {
+  setShared(WORK_VIEW, { ...(shared(WORK_VIEW) ?? {}), [tab]: view });
+}
 
 /** The tab's Changes pane, or null. @param {string | null} [tab] @returns {PaneInfo | null} */
 export function workPane(tab = tabNow()) {

@@ -30,7 +30,10 @@ class Handoff {
     this.session = session;
     this.how = "summary";
     this.picker = new AgentPicker(cx, { agentsOnly: true, allowCommand: false, placeholder: "What to do next (optional)" });
-    cx.spawn(async (cx) => { this.folder = await folderOf(session, owner.folder()); cx.notify(); });
+    cx.spawn(async (cx) => {
+      this.folder = await folderOf(session, owner.folder());
+      cx.notify();
+    });
   }
 
   go(cx, close) {
@@ -53,21 +56,100 @@ class Handoff {
   }
 
   render(close) {
-    const t = colors(), s = this.session, label = (text) => div().text_size(TEXT.meta).text_color(t.dim).child(text), folder = this.folder ?? "", at = folder.startsWith(home()) ? `~${folder.slice(home().length)}` : folder;
-    return v_flex().id("ad-handoff").size_full().p(16).gap(12).bg(t.popover).rounded(RADIUS.dialog).text_color(t.foreground).text_size(TEXT.body)
-      .child(v_flex().gap(6).child(div().text_size(TEXT.title + 0.5).font_semibold().child("Hand off to another agent"))
-        .child(div().whitespace_normal().text_color(t.muted).child("A new session goes on from here. This one stays as it is.")))
-      .child(h_flex().px(10).h(HEIGHT.field).gap(8).items_center().rounded(RADIUS.control).border_1().border_color(t.border).bg(t.raised).child(div().min_w(0).truncate().child(s.title)).child(div().flex_none().text_color(t.dim).child(NAMES[s.agent])))
-      .child(v_flex().id("ad-body").flex_1().min_h(0).overflow_y_scroll().gap(12)
-        .child(this.picker.render(t, "ad"))
-        .child(v_flex().gap(6).child(label("What it gets"))
-          .child(h_flex().child(segments("ad-how", [{ value: "summary", label: "Short summary" }, ...(s.log ? [{ value: "full", label: "Full transcript" }] : [])], this.how, (v, cx) => { this.how = v; cx.notify(); })))
-          .child(div().whitespace_normal().text_size(TEXT.meta).text_color(this.how === "full" ? t.ansi3 : t.dim).child(this.how === "full" ? "It is asked to read the whole log first. That takes longer and uses more of your limits."
-            : "The first prompt, the latest turns, the files changed now and the path to the log.")))
-        .child(v_flex().gap(4).child(label("Starts in")).child(div().truncate().text_color(t.muted).child(at || "…"))))
+    const t = colors(),
+      s = this.session,
+      label = (text) => div().text_size(TEXT.meta).text_color(t.dim).child(text),
+      folder = this.folder ?? "",
+      at = folder.startsWith(home()) ? `~${folder.slice(home().length)}` : folder;
+    return v_flex()
+      .id("ad-handoff")
+      .size_full()
+      .p(16)
+      .gap(12)
+      .bg(t.popover)
+      .rounded(RADIUS.dialog)
+      .text_color(t.foreground)
+      .text_size(TEXT.body)
+      .child(
+        v_flex()
+          .gap(6)
+          .child(
+            div()
+              .text_size(TEXT.title + 0.5)
+              .font_semibold()
+              .child("Hand off to another agent"),
+          )
+          .child(div().whitespace_normal().text_color(t.muted).child("A new session goes on from here. This one stays as it is.")),
+      )
+      .child(
+        h_flex()
+          .px(10)
+          .h(HEIGHT.field)
+          .gap(8)
+          .items_center()
+          .rounded(RADIUS.control)
+          .border_1()
+          .border_color(t.border)
+          .bg(t.raised)
+          .child(div().min_w(0).truncate().child(s.title))
+          .child(div().flex_none().text_color(t.dim).child(NAMES[s.agent])),
+      )
+      .child(
+        v_flex()
+          .id("ad-body")
+          .flex_1()
+          .min_h(0)
+          .overflow_y_scroll()
+          .gap(12)
+          .child(this.picker.render(t, "ad"))
+          .child(
+            v_flex()
+              .gap(6)
+              .child(label("What it gets"))
+              .child(
+                h_flex().child(
+                  segments(
+                    "ad-how",
+                    [{ value: "summary", label: "Short summary" }, ...(s.log ? [{ value: "full", label: "Full transcript" }] : [])],
+                    this.how,
+                    (v, cx) => {
+                      this.how = v;
+                      cx.notify();
+                    },
+                  ),
+                ),
+              )
+              .child(
+                div()
+                  .whitespace_normal()
+                  .text_size(TEXT.meta)
+                  .text_color(this.how === "full" ? t.ansi3 : t.dim)
+                  .child(
+                    this.how === "full"
+                      ? "It is asked to read the whole log first. That takes longer and uses more of your limits."
+                      : "The first prompt, the latest turns, the files changed now and the path to the log.",
+                  ),
+              ),
+          )
+          .child(
+            v_flex()
+              .gap(4)
+              .child(label("Starts in"))
+              .child(
+                div()
+                  .truncate()
+                  .text_color(t.muted)
+                  .child(at || "…"),
+              ),
+          ),
+      )
       .when(Boolean(this.error), (el) => el.child(div().whitespace_normal().text_color(t.blocked).child(this.error)))
-      .child(h_flex().gap(8).justify_end()
-        .child(button("ad-cancel", "Cancel", () => close(), { kind: "ghost" }))
-        .child(button("ad-go", this.busy ? "Starting…" : "Start session", (_e, cx) => this.go(cx, close), { kind: "primary", disabled: Boolean(this.busy) })));
+      .child(
+        h_flex()
+          .gap(8)
+          .justify_end()
+          .child(button("ad-cancel", "Cancel", () => close(), { kind: "ghost" }))
+          .child(button("ad-go", this.busy ? "Starting…" : "Start session", (_e, cx) => this.go(cx, close), { kind: "primary", disabled: Boolean(this.busy) })),
+      );
   }
 }

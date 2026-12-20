@@ -65,12 +65,27 @@ export class Job {
     return live.get(saved.address);
   }
   /** What to keep while it runs, or null once it ended. @returns {SavedJob | null} */
-  saved() { return this.state === "running" && this.address ? { title: this.title, args: this.args, address: this.address, started: this.started, thenPush: this.thenPush } : null; }
+  saved() {
+    return this.state === "running" && this.address
+      ? { title: this.title, args: this.args, address: this.address, started: this.started, thenPush: this.thenPush }
+      : null;
+  }
 
   /** Starts the command. @returns {Promise<void>} */
   async start() {
     const machine = this.repo.on ? ["--on", this.repo.on] : [];
-    const r = await hc(["run", "--bg", "--json", "--no-notify", "--no-parent", ...machine, "--cwd", this.repo.root, "--", ...await command(this.args, this.repo.on)]);
+    const r = await hc([
+      "run",
+      "--bg",
+      "--json",
+      "--no-notify",
+      "--no-parent",
+      ...machine,
+      "--cwd",
+      this.repo.root,
+      "--",
+      ...(await command(this.args, this.repo.on)),
+    ]);
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
     this.address = JSON.parse(r.stdout).address;
     live.set(this.address, this);
@@ -100,7 +115,13 @@ export class Job {
       /** @type {{ reason?: string, exit_code?: number | null, signal?: unknown }} */
       let w = null;
       // One failed look doesn't mean git stopped: an offline machine or a busy core answers again later.
-      try { w = JSON.parse(r.stdout); missed = 0; } catch { if (++missed > 10) throw new Error(`Lost sight of the command, it may still be running: ${r.stderr.trim()}`); await cx.sleep(1000); }
+      try {
+        w = JSON.parse(r.stdout);
+        missed = 0;
+      } catch {
+        if (++missed > 10) throw new Error(`Lost sight of the command, it may still be running: ${r.stderr.trim()}`);
+        await cx.sleep(1000);
+      }
       if (w?.reason === "exit" || w?.exit_code != null || w?.signal != null) {
         this.state = w.exit_code === 0 ? "done" : this.cancelled ? "cancelled" : "failed";
         this.code = w.exit_code ?? 1;

@@ -17,7 +17,8 @@ const TASKS = "tasks.json";
 const RECENT = 14 * 86400;
 
 function workTasks() {
-  const now = Date.now() / 1000, keys = new Set();
+  const now = Date.now() / 1000,
+    keys = new Set();
   for (const list of Object.values(shared("worktrees.index") ?? {}))
     for (const w of list) if (!w.main && now - (w.at ?? 0) < RECENT && keyOf(w.branch)) keys.add(keyOf(w.branch));
   return [...keys];
@@ -53,12 +54,20 @@ export class LoopWatch {
   }
 
   async look(keys) {
-    const api = this.api, me = (await api.me()).id, links = shared(LOOP_LINKS) ?? {};
+    const api = this.api,
+      me = (await api.me()).id,
+      links = shared(LOOP_LINKS) ?? {};
     const notes = (await readJson(TASKS)).data.tasks ?? {};
-    const out = { ...(shared(LOOP_KEY) ?? {}) }, firstSeen = {}, views = [];
+    const out = { ...(shared(LOOP_KEY) ?? {}) },
+      firstSeen = {},
+      views = [];
     for (const key of keys) {
-      const note = notes[key] ?? {}, hidden = new Set(note.hidden ?? []);
-      const hand = (note.links ?? []).map(classify).filter((l) => l?.kind === "loop").map((l) => l.id);
+      const note = notes[key] ?? {},
+        hidden = new Set(note.hidden ?? []);
+      const hand = (note.links ?? [])
+        .map(classify)
+        .filter((l) => l?.kind === "loop")
+        .map((l) => l.id);
       const found = rootsOf(await api.search(key).catch(() => null));
       const from = new Map();
       for (const r of hand) from.set(r, "added");
@@ -80,30 +89,44 @@ export class LoopWatch {
       threads.sort((a, b) => b.unread - a.unread || b.at - a.at);
       out[key] = { threads, unread: threads.reduce((n, th) => n + th.unread, 0), at: Date.now() };
     }
-    if (Object.keys(firstSeen).length) await updateJson(TASKS, (d) => {
-      for (const [key, roots] of Object.entries(firstSeen)) {
-        const t = ((d.tasks ??= {})[key] ??= {});
-        t.loop = { ...roots, ...(t.loop ?? {}) };
-      }
-      return d;
-    }).catch(() => null);
+    if (Object.keys(firstSeen).length)
+      await updateJson(TASKS, (d) => {
+        for (const [key, roots] of Object.entries(firstSeen)) {
+          const t = ((d.tasks ??= {})[key] ??= {});
+          t.loop = { ...roots, ...(t.loop ?? {}) };
+        }
+        return d;
+      }).catch(() => null);
     if (JSON.stringify(out) !== JSON.stringify(shared(LOOP_KEY) ?? {})) setShared(LOOP_KEY, out);
     const r = loopNews(this.told ?? new Set(), views, this.told === null);
     this.told = r.told;
     for (const p of r.news.slice(0, 3)) {
-      const v = views.find((x) => x.root === p.root), th = out[v.key]?.threads.find((x) => x.root === p.root);
+      const v = views.find((x) => x.root === p.root),
+        th = out[v.key]?.threads.find((x) => x.root === p.root);
       const pane = panes().find((x) => keyOf(x.branch) === v.key && x.terminal);
-      notify({ title: `${v.key} · ${th?.names?.[p.user] ?? "someone"} in Loop`, body: preview(p.text), level: "info",
-        action: pane ? { name: "pane.focus", args: { pane: pane.pane } } : undefined });
+      notify({
+        title: `${v.key} · ${th?.names?.[p.user] ?? "someone"} in Loop`,
+        body: preview(p.text),
+        level: "info",
+        action: pane ? { name: "pane.focus", args: { pane: pane.pane } } : undefined,
+      });
     }
   }
 }
 
 // Read up to a time, hide, or after any change: ask the watcher to look at that task again.
 export async function markRead(key, root, at) {
-  await updateJson(TASKS, (d) => { const t = ((d.tasks ??= {})[key] ??= {}); t.loop = { ...(t.loop ?? {}), [root]: at }; return d; });
+  await updateJson(TASKS, (d) => {
+    const t = ((d.tasks ??= {})[key] ??= {});
+    t.loop = { ...(t.loop ?? {}), [root]: at };
+    return d;
+  });
 }
 
 export async function hideThread(key, root) {
-  await updateJson(TASKS, (d) => { const t = ((d.tasks ??= {})[key] ??= {}); t.hidden = [...new Set([...(t.hidden ?? []), root])]; return d; });
+  await updateJson(TASKS, (d) => {
+    const t = ((d.tasks ??= {})[key] ??= {});
+    t.hidden = [...new Set([...(t.hidden ?? []), root])];
+    return d;
+  });
 }

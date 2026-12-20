@@ -11,8 +11,17 @@ import { button, iconButton, loading, pill, segments } from "./lib/ui/controls.j
 // row), folded to a line until opened. "Older" reads the whole archive. A round opens the decision: the feedback the
 // agent got and the document it was about.
 
-const WEEK = 7 * 86400000, FRESH = 60000;
-const WORD = { approved: "Approved", "approved-with-notes": "Approved", lgtm: "Approved", denied: "Changes", feedback: "Feedback", annotated: "Feedback", dismissed: "Closed" };
+const WEEK = 7 * 86400000,
+  FRESH = 60000;
+const WORD = {
+  approved: "Approved",
+  "approved-with-notes": "Approved",
+  lgtm: "Approved",
+  denied: "Changes",
+  feedback: "Feedback",
+  annotated: "Feedback",
+  dismissed: "Closed",
+};
 const SURFACE = { plan: "plan", review: "diff", "annotate-last": "msg", "annotate-folder": "folder", "annotate-bundle": "files" };
 
 const age = (at) => {
@@ -45,14 +54,21 @@ export class Decided {
 
   // Read again when the waiting list changed (a decision was just made) or a minute went by.
   refresh(cx, key, force = false) {
-    if (this.loading) { if (force) this.again = true; return; }
+    if (this.loading) {
+      if (force) this.again = true;
+      return;
+    }
     if (!force && key === this.key && Date.now() - this.loadedAt < FRESH) return;
     this.loading = true;
     this.key = key;
     cx.spawn(async (cx) => {
       do {
         this.again = false;
-        try { this.groups = groupDecisions(await history(this.older ? 0 : Date.now() - WEEK)); } catch { this.groups = this.groups ?? []; }
+        try {
+          this.groups = groupDecisions(await history(this.older ? 0 : Date.now() - WEEK));
+        } catch {
+          this.groups = this.groups ?? [];
+        }
       } while (this.again);
       this.loadedAt = Date.now();
       this.loading = false;
@@ -61,7 +77,7 @@ export class Decided {
   }
 
   show(entry, n, total, cx) {
-    const o = this.open = { entry, n, total, part: "feedback", text: null, doc: null };
+    const o = (this.open = { entry, n, total, part: "feedback", text: null, doc: null });
     cx.spawn(async (cx) => {
       const record = entry.record ? await fs.readFile(entry.record, "utf8").catch(() => null) : null;
       const doc = entry.document ? await fs.readFile(entry.document, "utf8").catch(() => null) : null;
@@ -77,26 +93,75 @@ export class Decided {
   }
 
   row(t, g) {
-    const last = g.rounds[0], n = g.rounds.length, open = this.expanded.has(g.key);
-    const meta = [g.project, SURFACE[g.surface] ?? "md", n > 1 ? plural(n, "round") : last.notes ? plural(last.notes, "note") : null].filter(Boolean).join(" · ");
-    return h_flex().id(`dc-${g.key}`).flex_shrink_0().mx(6).px(10).py(6).gap(8).items_center().rounded(7).cursor_pointer()
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
+    const last = g.rounds[0],
+      n = g.rounds.length,
+      open = this.expanded.has(g.key);
+    const meta = [g.project, SURFACE[g.surface] ?? "md", n > 1 ? plural(n, "round") : last.notes ? plural(last.notes, "note") : null]
+      .filter(Boolean)
+      .join(" · ");
+    return h_flex()
+      .id(`dc-${g.key}`)
+      .flex_shrink_0()
+      .mx(6)
+      .px(10)
+      .py(6)
+      .gap(8)
+      .items_center()
+      .rounded(7)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
         if (n === 1) this.show(last, 1, 1, cx);
-        else if (open) this.expanded.delete(g.key); else this.expanded.add(g.key);
+        else if (open) this.expanded.delete(g.key);
+        else this.expanded.add(g.key);
         cx.notify();
       })
       .child(icon(open ? "chevron-down" : "chevron-right", { size: ICON.sm, color: n > 1 ? t.dim : tint(t.background, 0) }))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().text_size(TEXT.title).text_color(t.foreground).child(g.title))
-        .child(div().truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(meta)))
-      .child(v_flex().flex_none().items_end().gap(3).child(this.pill(last)).child(div().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(age(last.at))));
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .gap(1)
+          .child(div().truncate().text_size(TEXT.title).text_color(t.foreground).child(g.title))
+          .child(div().truncate().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(meta)),
+      )
+      .child(
+        v_flex()
+          .flex_none()
+          .items_end()
+          .gap(3)
+          .child(this.pill(last))
+          .child(div().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(age(last.at))),
+      );
   }
 
   round(t, g, d, i) {
     const n = g.rounds.length - i;
-    return h_flex().id(`dc-r-${d.id}`).flex_shrink_0().ml(30).mr(6).px(10).py(4).gap(8).items_center().rounded(7).cursor_pointer()
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.show(d, n, g.rounds.length, cx); cx.notify(); })
-      .child(div().flex_1().min_w(0).truncate().text_size(TEXT.body).text_color(t.muted).child([`Round ${n}`, d.notes ? plural(d.notes, "note") : null].filter(Boolean).join(" · ")))
+    return h_flex()
+      .id(`dc-r-${d.id}`)
+      .flex_shrink_0()
+      .ml(30)
+      .mr(6)
+      .px(10)
+      .py(4)
+      .gap(8)
+      .items_center()
+      .rounded(7)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        this.show(d, n, g.rounds.length, cx);
+        cx.notify();
+      })
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .text_size(TEXT.body)
+          .text_color(t.muted)
+          .child([`Round ${n}`, d.notes ? plural(d.notes, "note") : null].filter(Boolean).join(" · ")),
+      )
       .child(this.pill(d))
       .child(div().w(44).flex_none().text_right().font_family(mono()).text_size(TEXT.meta).text_color(t.dim).child(age(d.at)));
   }
@@ -104,29 +169,126 @@ export class Decided {
   // The section under the waiting items: one line until unfolded.
   section(t) {
     if (!this.groups) return [];
-    const head = h_flex().id("dc-head").flex_shrink_0().mx(6).mt(12).px(10).py(5).gap(8).items_center().rounded(7).cursor_pointer()
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.folded = !this.folded; localStorage.setItem("decided.folded", String(this.folded)); cx.notify(); })
+    const head = h_flex()
+      .id("dc-head")
+      .flex_shrink_0()
+      .mx(6)
+      .mt(12)
+      .px(10)
+      .py(5)
+      .gap(8)
+      .items_center()
+      .rounded(7)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        this.folded = !this.folded;
+        localStorage.setItem("decided.folded", String(this.folded));
+        cx.notify();
+      })
       .child(icon(this.folded ? "chevron-right" : "chevron-down", { size: ICON.sm, color: t.dim }))
-      .child(div().flex_1().text_size(TEXT.body).font_medium().text_color(t.muted).child(`Decided · ${plural(this.groups.length, "document")}${this.older ? "" : " this week"}`));
+      .child(
+        div()
+          .flex_1()
+          .text_size(TEXT.body)
+          .font_medium()
+          .text_color(t.muted)
+          .child(`Decided · ${plural(this.groups.length, "document")}${this.older ? "" : " this week"}`),
+      );
     if (this.folded) return [head];
-    const older = div().flex_shrink_0().mx(6).px(4).py(2).child(button("dc-older", this.older ? "Only this week" : "Older…", (_e, cx) => { this.older = !this.older; this.refresh(cx, this.key, true); cx.notify(); }, { kind: "ghost", size: "sm" }));
+    const older = div()
+      .flex_shrink_0()
+      .mx(6)
+      .px(4)
+      .py(2)
+      .child(
+        button(
+          "dc-older",
+          this.older ? "Only this week" : "Older…",
+          (_e, cx) => {
+            this.older = !this.older;
+            this.refresh(cx, this.key, true);
+            cx.notify();
+          },
+          { kind: "ghost", size: "sm" },
+        ),
+      );
     return [head, ...this.groups.flatMap((g) => [this.row(t, g), ...(this.expanded.has(g.key) ? g.rounds.map((d, i) => this.round(t, g, d, i)) : [])]), older];
   }
 
   // One decision, in place of the list.
   view(t) {
-    const o = this.open, d = o.entry;
+    const o = this.open,
+      d = o.entry;
     const text = o.part === "document" ? o.doc : o.text;
-    return v_flex().id("decided").size_full().min_h(0)
-      .child(h_flex().flex_none().px(8).py(8).gap(6).items_center().border_b(1).border_color(t.border)
-        .child(iconButton("dc-back", "arrow-left", "Back to the Inbox", (_e, cx) => { this.open = null; cx.notify(); }))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(d.title))
-        .child(this.pill(d)))
-      .child(h_flex().flex_none().px(12).py(6).gap(4).items_center().border_b(1).border_color(t.border)
-        .child(segments("dc-tab", [{ value: "feedback", label: "Feedback" }, ...(o.doc != null ? [{ value: "document", label: "Document" }] : [])], o.part, (v, cx) => { o.part = v; cx.notify(); }))
-        .child(div().flex_1()).child(div().font_family(mono()).text_size(TEXT.meta).text_color(t.dim)
-          .child([d.project, o.total > 1 ? `round ${o.n} of ${o.total}` : null, age(d.at)].filter(Boolean).join(" · "))))
-      .child(div().flex_1().min_h(0).relative().child(div().id("dc-scroll").absolute().inset_0().overflow_y_scroll().px(20).py(14).font_family("Geist").text_size(14)
-        .child(text == null ? loading("Loading…") : TextView.markdown(`dc-md-${d.id}-${o.part}`, text).selectable(true))));
+    return v_flex()
+      .id("decided")
+      .size_full()
+      .min_h(0)
+      .child(
+        h_flex()
+          .flex_none()
+          .px(8)
+          .py(8)
+          .gap(6)
+          .items_center()
+          .border_b(1)
+          .border_color(t.border)
+          .child(
+            iconButton("dc-back", "arrow-left", "Back to the Inbox", (_e, cx) => {
+              this.open = null;
+              cx.notify();
+            }),
+          )
+          .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(d.title))
+          .child(this.pill(d)),
+      )
+      .child(
+        h_flex()
+          .flex_none()
+          .px(12)
+          .py(6)
+          .gap(4)
+          .items_center()
+          .border_b(1)
+          .border_color(t.border)
+          .child(
+            segments(
+              "dc-tab",
+              [{ value: "feedback", label: "Feedback" }, ...(o.doc != null ? [{ value: "document", label: "Document" }] : [])],
+              o.part,
+              (v, cx) => {
+                o.part = v;
+                cx.notify();
+              },
+            ),
+          )
+          .child(div().flex_1())
+          .child(
+            div()
+              .font_family(mono())
+              .text_size(TEXT.meta)
+              .text_color(t.dim)
+              .child([d.project, o.total > 1 ? `round ${o.n} of ${o.total}` : null, age(d.at)].filter(Boolean).join(" · ")),
+          ),
+      )
+      .child(
+        div()
+          .flex_1()
+          .min_h(0)
+          .relative()
+          .child(
+            div()
+              .id("dc-scroll")
+              .absolute()
+              .inset_0()
+              .overflow_y_scroll()
+              .px(20)
+              .py(14)
+              .font_family("Geist")
+              .text_size(14)
+              .child(text == null ? loading("Loading…") : TextView.markdown(`dc-md-${d.id}-${o.part}`, text).selectable(true)),
+          ),
+      );
   }
 }

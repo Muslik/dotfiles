@@ -32,7 +32,10 @@ const BUSY = new Set(["working", "blocked"]);
 const SHELL = ["sh", "-c", 'exec "${SHELL:-zsh}" -l'];
 
 /** worktrees.json, or {} when it is missing or unreadable. @returns {Promise<import("../config/workbench-config.js").SavedMethods>} */
-export const loadSaved = () => readTextFile(`${appHome()}/worktrees.json`).then((s) => JSON.parse(s)).catch(() => ({}));
+export const loadSaved = () =>
+  readTextFile(`${appHome()}/worktrees.json`)
+    .then((s) => JSON.parse(s))
+    .catch(() => ({}));
 
 // A tab in a project's space that makes (or attaches) the worktree with the configured tool, then
 // runs argv in it. When the worktree isn't there after it, a
@@ -49,12 +52,17 @@ export function worktreeTab({ tool, space, main, branch, create, base, name, arg
     'if [ ! -d "$d" ]; then',
     '  sh -c "$make"; code=$?; d=$(sh -c "$where" 2>/dev/null)',
     '  [ $code -eq 0 ] || [ ! -d "$d" ] || { echo; echo "The worktree is there, but its setup failed (see above): $make"; echo; }',
-    'fi',
+    "fi",
     '[ -d "$d" ] || { echo; echo "Worktree not created: $make"; exec "${SHELL:-zsh}" -l; }',
     'cd "$d" && exec "$@"',
   ].join("\n");
-  run("tab.new", { space, name: name || keyOf(branch) || branch, folder: main,
-    argv: ["sh", "-c", script, "sh", fill(create ? tool.create : tool.attach, vars), fill(tool.path, vars), ...(argv?.length ? argv : SHELL)], focus: true });
+  run("tab.new", {
+    space,
+    name: name || keyOf(branch) || branch,
+    folder: main,
+    argv: ["sh", "-c", script, "sh", fill(create ? tool.create : tool.attach, vars), fill(tool.path, vars), ...(argv?.length ? argv : SHELL)],
+    focus: true,
+  });
 }
 
 /**
@@ -78,24 +86,38 @@ export async function move({ pane, target }) {
   const app = p.app;
   if (appOf(app)?.id === "claude") {
     if (BUSY.has(p.status)) return notify({ title: "Claude is busy", body: "Move it when it waits for you.", level: "warning" });
-    const text = target.main ? "Вернись в основной чек-аут: вызови ExitWorktree (action: keep) и продолжай там."
-      : target.create ? `Создай worktree и перейди в него: вызови EnterWorktree с name=${target.branch} и продолжай там.`
-        : target.attach ? `Подключи ветку ${target.branch} как worktree (EnterWorktree с name=${target.branch} — хук подключит существующую ветку) и продолжай там.`
+    const text = target.main
+      ? "Вернись в основной чек-аут: вызови ExitWorktree (action: keep) и продолжай там."
+      : target.create
+        ? `Создай worktree и перейди в него: вызови EnterWorktree с name=${target.branch} и продолжай там.`
+        : target.attach
+          ? `Подключи ветку ${target.branch} как worktree (EnterWorktree с name=${target.branch} — хук подключит существующую ветку) и продолжай там.`
           : `Перейди в worktree: вызови EnterWorktree с path=${target.path} и продолжай там.`;
     return send(p.terminal, text);
   }
   const tool = methodOf(await loadSaved(), target.method);
-  const vars = target.mainPath && { branch: target.branch, base: target.base || tool.base, repo: target.mainPath.split("/").at(-1), main: target.mainPath, dir: tool.dir };
+  const vars = target.mainPath && {
+    branch: target.branch,
+    base: target.base || tool.base,
+    repo: target.mainPath.split("/").at(-1),
+    main: target.mainPath,
+    dir: tool.dir,
+  };
   if (!app) {
-    const text = target.create || target.attach
-      ? `${fill(target.create ? tool.create : tool.attach, vars)} && cd "$(${fill(tool.path, vars)})"` : `cd ${q(target.path)}`;
+    const text =
+      target.create || target.attach ? `${fill(target.create ? tool.create : tool.attach, vars)} && cd "$(${fill(tool.path, vars)})"` : `cd ${q(target.path)}`;
     return send(p.terminal, text);
   }
   const space = spaces().find((s) => s.tabs.some((tb) => tb.id === p.tab));
-  const argv = await foregroundArgv(p.terminal) ?? [app];
-  if (target.create || target.attach) worktreeTab({ tool, space: space?.id, main: target.mainPath, branch: target.branch, create: Boolean(target.create), base: target.base, argv });
+  const argv = (await foregroundArgv(p.terminal)) ?? [app];
+  if (target.create || target.attach)
+    worktreeTab({ tool, space: space?.id, main: target.mainPath, branch: target.branch, create: Boolean(target.create), base: target.base, argv });
   else run("tab.new", { space: space?.id, name: keyOf(target.branch) || target.branch, folder: target.path, argv, focus: true });
-  notify({ title: `${appOf(app)?.id ?? app} started in ${target.branch}`, body: "A new session: this program can't carry the conversation over.", level: "info" });
+  notify({
+    title: `${appOf(app)?.id ?? app} started in ${target.branch}`,
+    body: "A new session: this program can't carry the conversation over.",
+    level: "info",
+  });
 }
 
 /** @param {string} terminal @param {string} text */
@@ -106,7 +128,11 @@ function send(terminal, text) {
 /** @param {string} terminal @returns {Promise<string[] | null>} */
 async function foregroundArgv(terminal) {
   const r = await exec("hc", ["get", terminal, "--json"]).catch(/** @returns {null} */ () => null);
-  try { return JSON.parse(r.stdout).foreground?.argv ?? null; } catch { return null; }
+  try {
+    return JSON.parse(r.stdout).foreground?.argv ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -134,8 +160,10 @@ export function perform(action, cx) {
   else if (action.type === "open-tab") openTab(action);
   else if (action.type === "move") return move(action);
   else if (action.type === "git") gitAt(action.path);
-  else if (action.type === "open-in") return exec("open", action.app ? ["-a", action.app, action.path] : [action.path])
-    .then((r) => { if (r.code !== 0) notify({ title: `Couldn't open ${action.app ?? "Finder"}`, body: r.stderr.trim(), level: "error" }); });
+  else if (action.type === "open-in")
+    return exec("open", action.app ? ["-a", action.app, action.path] : [action.path]).then((r) => {
+      if (r.code !== 0) notify({ title: `Couldn't open ${action.app ?? "Finder"}`, body: r.stderr.trim(), level: "error" });
+    });
   else if (action.type === "add") openDialog("add", action, 760);
   else if (action.type === "remove") openDialog("remove", action, 330);
   else if (action.type === "focus") {
@@ -189,7 +217,11 @@ export function kitItems(items) {
       ? {
           items: /** @type {import("../ui/menu.js").MenuItem[]} */ ([
             { label: "Finder", icon: "folder-open", onSelect: (cx) => runAction({ type: "open-in", path: it.openIn }, cx) },
-            ...installedEditors().map((app) => ({ label: app, icon: "external-link", onSelect: (/** @type {any} */ cx) => runAction({ type: "open-in", app, path: it.openIn }, cx) })),
+            ...installedEditors().map((app) => ({
+              label: app,
+              icon: "external-link",
+              onSelect: (/** @type {any} */ cx) => runAction({ type: "open-in", app, path: it.openIn }, cx),
+            })),
           ]),
         }
       : it.action

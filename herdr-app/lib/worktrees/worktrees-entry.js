@@ -47,10 +47,16 @@ const at = (cwd, list) => list.filter((w) => inside(cwd, w.path)).sort((a, b) =>
  */
 export function tabPlaces(space) {
   if (!space || space.machine) return null;
-  const index = shared("worktrees.index") ?? {}, was = shared("worktrees.homes") ?? {}, seen = new Map(), votes = new Map();
+  const index = shared("worktrees.index") ?? {},
+    was = shared("worktrees.homes") ?? {},
+    seen = new Map(),
+    votes = new Map();
   const all = panes();
   for (const tab of space.tabs) {
-    const found = all.filter((p) => p.tab === tab.id && p.terminal && p.cwd).map((p) => locate(p.cwd)).find(Boolean);
+    const found = all
+      .filter((p) => p.tab === tab.id && p.terminal && p.cwd)
+      .map((p) => locate(p.cwd))
+      .find(Boolean);
     if (!found) continue;
     seen.set(tab.id, found);
     votes.set(found.main, (votes.get(found.main) ?? 0) + 1);
@@ -60,11 +66,13 @@ export function tabPlaces(space) {
   const main = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? known(was[space.tabs.find((tb) => was[tb.id])?.id]);
   const list = index[main];
   if (!list || list.length < 2) return null;
-  const paths = new Set(list.map((w) => w.path)), kept = (/** @type {string} */ id) => (paths.has(was[id]) ? was[id] : null);
-  const last = shared("worktrees.shown")?.[space.id], home = new Map();
+  const paths = new Set(list.map((w) => w.path)),
+    kept = (/** @type {string} */ id) => (paths.has(was[id]) ? was[id] : null);
+  const last = shared("worktrees.shown")?.[space.id],
+    home = new Map();
   for (const tab of space.tabs) {
     const here = seen.get(tab.id);
-    home.set(tab.id, here?.main === main ? here.current.path : kept(tab.id) ?? (tab.active && paths.has(last) ? last : main));
+    home.set(tab.id, here?.main === main ? here.current.path : (kept(tab.id) ?? (tab.active && paths.has(last) ? last : main)));
   }
   return { main, list, home, current: home.get(space.tabs.find((tb) => tb.active)?.id) ?? main };
 }
@@ -76,7 +84,8 @@ export function tabPlaces(space) {
  */
 export function tabFolder(space) {
   if (!space || space.machine) return undefined;
-  const tab = space.tabs.find((tb) => tb.active)?.id, here = panes().filter((p) => p.tab === tab && p.terminal && p.cwd);
+  const tab = space.tabs.find((tb) => tb.active)?.id,
+    here = panes().filter((p) => p.tab === tab && p.terminal && p.cwd);
   return (here.find((p) => p.focused) ?? here[0])?.cwd ?? tabPlaces(space)?.current;
 }
 
@@ -86,9 +95,11 @@ export function tabFolder(space) {
  * @param {{ path: string }} worktree
  */
 export function goToWorktree(spaceId, { path }) {
-  const space = spaces().find((s) => s.id === spaceId), places = tabPlaces(space);
+  const space = spaces().find((s) => s.id === spaceId),
+    places = tabPlaces(space);
   if (!space) return;
-  const tabs = space.tabs.filter((tb) => places?.home.get(tb.id) === path), last = shared("worktrees.last")?.[path];
+  const tabs = space.tabs.filter((tb) => places?.home.get(tb.id) === path),
+    last = shared("worktrees.last")?.[path];
   if (!tabs.length) return run("tab.new", { space: space.id, folder: path, focus: true });
   run("space.select", { id: space.id });
   run("tab.select", { id: (tabs.find((tb) => tb.id === last) ?? tabs[0]).id });
@@ -109,8 +120,13 @@ function popup(key, title, items, at) {
 export function addWorktree(spaceId, cwd) {
   const here = locate(cwd);
   if (!here) return false;
-  openOverlay({ mod: "worktrees", kind: "dialog", width: 560, height: 760,
-    props: { view: "add", space: spaceId, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch) } });
+  openOverlay({
+    mod: "worktrees",
+    kind: "dialog",
+    width: 560,
+    height: 760,
+    props: { view: "add", space: spaceId, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch) },
+  });
   return true;
 }
 
@@ -134,14 +150,27 @@ const ordered = (list) => [...list].sort((a, b) => Number(b.main) - Number(a.mai
 export function openWorktreeMenu(spaceId, cwd, where) {
   const here = locate(cwd);
   if (!here) return false;
-  const space = spaces().find((s) => s.id === spaceId), places = tabPlaces(space), homes = [...(places?.home.values() ?? [])];
+  const space = spaces().find((s) => s.id === spaceId),
+    places = tabPlaces(space),
+    homes = [...(places?.home.values() ?? [])];
   /** @type {MenuData[]} */
   const items = ordered(here.list).map((w) => {
     const n = homes.filter((path) => path === w.path).length;
-    return { label: w.branch, action: { type: "go", space: spaceId, path: w.path, branch: w.branch },
-      hint: [w.main && "primary", (places?.current ?? here.current.path) === w.path && space?.active ? "here" : n && `${n} tab${n > 1 ? "s" : ""}`].filter(Boolean).join(" · ") };
+    return {
+      label: w.branch,
+      action: { type: "go", space: spaceId, path: w.path, branch: w.branch },
+      hint: [w.main && "primary", (places?.current ?? here.current.path) === w.path && space?.active ? "here" : n && `${n} tab${n > 1 ? "s" : ""}`]
+        .filter(Boolean)
+        .join(" · "),
+    };
   });
-  pick(`worktrees-${spaceId}`, `${here.repo} worktrees`, items, { label: "Add worktree…", icon: "plus", action: { type: "add", space: spaceId, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch) } }, where);
+  pick(
+    `worktrees-${spaceId}`,
+    `${here.repo} worktrees`,
+    items,
+    { label: "Add worktree…", icon: "plus", action: { type: "add", space: spaceId, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch) } },
+    where,
+  );
   return true;
 }
 
@@ -154,27 +183,56 @@ export function openWorktreeMenu(spaceId, cwd, where) {
 export function spaceMenuItems(spaceId, close) {
   const space = spaces().find((s) => s.id === spaceId);
   const cwd = panes().find((p) => p.cwd && space?.tabs.some((tb) => tb.id === p.tab))?.cwd;
-  if (!cwd || !locate(cwd)) return [{ label: "Icon & colors…", icon: "settings", action: () => {
-    close();
-    // eslint-disable-next-line no-restricted-syntax -- the space icon editor is still drawn by workbench (moves to the kit in 3d)
-    openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
-  } }];
+  if (!cwd || !locate(cwd))
+    return [
+      {
+        label: "Icon & colors…",
+        icon: "settings",
+        action: () => {
+          close();
+          // eslint-disable-next-line no-restricted-syntax -- the space icon editor is still drawn by workbench (moves to the kit in 3d)
+          openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
+        },
+      },
+    ];
   const folded = Boolean(shared("worktrees.folded")?.[spaceId]);
   return [
-    { label: "Add worktree…", icon: "plus", action: () => { close(); addWorktree(spaceId, cwd); } },
-    { label: "Open worktree…", icon: "git-branch", action: () => { close(); openWorktreeMenu(spaceId, cwd); } },
-    { label: "Icon & colors…", icon: "settings", action: () => {
-      close();
-      // eslint-disable-next-line no-restricted-syntax -- the space icon editor is still drawn by workbench (moves to the kit in 3d)
-    openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
-    } },
-    { label: folded ? "Show worktrees" : "Hide worktrees", icon: "layers", action: () => {
-      close();
-      const next = { ...(shared("worktrees.folded") ?? {}) };
-      if (folded) delete next[spaceId];
-      else next[spaceId] = true;
-      setShared("worktrees.folded", next);
-    } },
+    {
+      label: "Add worktree…",
+      icon: "plus",
+      action: () => {
+        close();
+        addWorktree(spaceId, cwd);
+      },
+    },
+    {
+      label: "Open worktree…",
+      icon: "git-branch",
+      action: () => {
+        close();
+        openWorktreeMenu(spaceId, cwd);
+      },
+    },
+    {
+      label: "Icon & colors…",
+      icon: "settings",
+      action: () => {
+        close();
+        // eslint-disable-next-line no-restricted-syntax -- the space icon editor is still drawn by workbench (moves to the kit in 3d)
+        openOverlay({ mod: "workbench", kind: "popup", width: 380, height: 420, props: { view: "space-icon", space: spaceId } });
+      },
+    },
+    {
+      label: folded ? "Show worktrees" : "Hide worktrees",
+      icon: "layers",
+      action: () => {
+        close();
+        const next = { ...(shared("worktrees.folded") ?? {}) };
+        if (folded) delete next[spaceId];
+        else next[spaceId] = true;
+        setShared("worktrees.folded", next);
+      },
+    },
   ];
 }
 
@@ -206,9 +264,23 @@ export function moveMenu(pane, at) {
   const who = appOf(p.app)?.id ?? p.app ?? "shell";
   const hint = who === "claude" ? "same session" : p.app ? "new session" : "cd";
   /** @type {MenuData[]} */
-  const items = ordered(here.list).filter((w) => w.path !== here.current.path).map((w) => ({ label: w.branch, hint: w.main ? "primary" : "",
-    action: { type: "move", pane, target: { path: w.path, branch: w.branch, ...(w.main ? { main: true } : {}) } } }));
-  pick(`move-pane-${pane}`, `Move ${who} to · ${hint}`, items, { label: "New worktree…", icon: "plus",
-    action: { type: "add", space: null, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch), movePane: pane } }, at);
+  const items = ordered(here.list)
+    .filter((w) => w.path !== here.current.path)
+    .map((w) => ({
+      label: w.branch,
+      hint: w.main ? "primary" : "",
+      action: { type: "move", pane, target: { path: w.path, branch: w.branch, ...(w.main ? { main: true } : {}) } },
+    }));
+  pick(
+    `move-pane-${pane}`,
+    `Move ${who} to · ${hint}`,
+    items,
+    {
+      label: "New worktree…",
+      icon: "plus",
+      action: { type: "add", space: null, main: here.main, repo: here.repo, taken: here.list.map((w) => w.branch), movePane: pane },
+    },
+    at,
+  );
   return true;
 }

@@ -6,20 +6,25 @@ import { exec, home, notify, window } from "herdr";
 //   <script> run KEY --post               starts it: colleagues see it, and a rejection reopens the task
 
 export const DEFAULT_SCRIPT = "~/Projects/harness/work/skills/auto-code-review/scripts/acr.py";
-const START = 10 * 60_000;    // a started job gets this long to show up in Jenkins
-const VERDICT = 30 * 60_000;  // a finished one to bring its verdict
-const BUSY = 20_000, CALM = 120_000;
+const START = 10 * 60_000; // a started job gets this long to show up in Jenkins
+const VERDICT = 30 * 60_000; // a finished one to bring its verdict
+const BUSY = 20_000,
+  CALM = 120_000;
 
 // What to show: { label, tone, icon, at, url, busy }.
 export function botState({ data, started }, now) {
-  const run = data?.runs?.[0] ?? null, pr = data?.pr ?? {};
+  const run = data?.runs?.[0] ?? null,
+    pr = data?.pr ?? {};
   const said = pr.verdict && (!run || pr.verdict_date > run.timestamp);
   const base = { url: run?.url ?? null, at: run?.timestamp ?? null, busy: false };
-  if (started && !(run && run.timestamp > started - 60_000) && now - started < START) return { ...base, label: "Starting", tone: "warn", icon: "loader-circle", at: started, busy: true };
+  if (started && !(run && run.timestamp > started - 60_000) && now - started < START)
+    return { ...base, label: "Starting", tone: "warn", icon: "loader-circle", at: started, busy: true };
   if (run?.building) return { ...base, label: "Running", tone: "warn", icon: "loader-circle", busy: true };
   if (said) {
-    const n = pr.inline_warnings_after_summary ?? 0, at = pr.verdict_date;
-    return pr.verdict === "APPROVED" ? { ...base, at, label: "Approved", tone: "ok", icon: "check" }
+    const n = pr.inline_warnings_after_summary ?? 0,
+      at = pr.verdict_date;
+    return pr.verdict === "APPROVED"
+      ? { ...base, at, label: "Approved", tone: "ok", icon: "check" }
       : { ...base, at, label: n ? `${n} comment${n > 1 ? "s" : ""}` : "Not approved", tone: "bad", icon: "x" };
   }
   if (run && run.result !== "SUCCESS") return { ...base, label: run.result === "ABORTED" ? "Aborted" : "Failed", tone: "bad", icon: "x" };
@@ -32,7 +37,7 @@ export class ReviewBot {
   constructor(cx, { script, current, changed, done }) {
     Object.assign(this, { script, current, changed, done });
     this.entries = new Map(); // "KEY|pr url" -> { key, url, data, at, started, error, loading, sending, confirm }
-    this.found = new Map();   // script path -> it is there
+    this.found = new Map(); // script path -> it is there
     cx.timer.every(3000, (cx) => this.tick(cx));
   }
 
@@ -43,9 +48,15 @@ export class ReviewBot {
     return this.entries.get(id);
   }
 
-  path() { return this.script().trim().replace(/^~(?=\/)/, home()); }
+  path() {
+    return this.script()
+      .trim()
+      .replace(/^~(?=\/)/, home());
+  }
 
-  stale() { for (const e of this.entries.values()) e.at = 0; }
+  stale() {
+    for (const e of this.entries.values()) e.at = 0;
+  }
 
   tick(cx) {
     const path = this.path();
@@ -57,7 +68,8 @@ export class ReviewBot {
       });
       return;
     }
-    const shown = window()?.visible === false ? null : this.entry(this.current()), now = Date.now();
+    const shown = window()?.visible === false ? null : this.entry(this.current()),
+      now = Date.now();
     for (const e of this.entries.values()) {
       const busy = e.data && botState(e, now).busy;
       if ((e === shown || (busy && e.started)) && !e.loading && now - e.at >= (busy ? BUSY : CALM)) this.load(e, cx);

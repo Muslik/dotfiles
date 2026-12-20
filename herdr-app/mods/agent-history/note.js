@@ -17,20 +17,36 @@ import { button, field, iconButton, tag } from "./lib/ui/controls.js";
 // the whole review (shared "inbox.attachments") or for the comment being written (it reopens with them). Notes are saved straight
 // into the review's drafts (shared "inbox.drafts"); what the reader must do is shared "reader.cmd".
 
-export const DRAFTS = "inbox.drafts", CMD = "reader.cmd", SIDE = "reader.side";
+export const DRAFTS = "inbox.drafts",
+  CMD = "reader.cmd",
+  SIDE = "reader.side";
 const SIZE = { comment: [440, 240], global: [460, 240], markup: [264, 44], label: [300, 404], decide: [340, 0], attach: [360, 290] };
 export const ATTACHED = "inbox.attachments";
 
 // Plannotator's quick labels: the person's own from ~/.plannotator/config.json, else its defaults.
-const FALLBACK = [["❓", "Clarify this"], ["🔍", "Verify this"], ["🔬", "Give me an example"], ["🔄", "Consider alternatives"], ["🚫", "Out of scope"], ["🧪", "Needs tests"], ["👍", "Looks good"]]
-  .map(([emoji, text]) => ({ emoji, text }));
+const FALLBACK = [
+  ["❓", "Clarify this"],
+  ["🔍", "Verify this"],
+  ["🔬", "Give me an example"],
+  ["🔄", "Consider alternatives"],
+  ["🚫", "Out of scope"],
+  ["🧪", "Needs tests"],
+  ["👍", "Looks good"],
+].map(([emoji, text]) => ({ emoji, text }));
 let labelsCache = null;
 export async function quickLabels() {
   if (labelsCache) return labelsCache;
-  const config = await fs.readFile(`${home()}/.plannotator/config.json`, "utf8").then(JSON.parse).catch(() => ({}));
+  const config = await fs
+    .readFile(`${home()}/.plannotator/config.json`, "utf8")
+    .then(JSON.parse)
+    .catch(() => ({}));
   if (Array.isArray(config.quickLabels) && config.quickLabels.length) return (labelsCache = config.quickLabels);
   const src = await fs.readFile(`${home()}/.claude/plugins/marketplaces/plannotator/packages/ui/utils/quickLabels.ts`, "utf8").catch(() => "");
-  const list = src.slice(src.indexOf("DEFAULT_QUICK_LABELS")).split("\n").map((l) => l.match(/emoji:\s*'([^']+)',\s*text:\s*'([^']+)'.*?(?:tip:\s*'((?:[^'\\]|\\.)*)')?\s*}/)).filter(Boolean)
+  const list = src
+    .slice(src.indexOf("DEFAULT_QUICK_LABELS"))
+    .split("\n")
+    .map((l) => l.match(/emoji:\s*'([^']+)',\s*text:\s*'([^']+)'.*?(?:tip:\s*'((?:[^'\\]|\\.)*)')?\s*}/))
+    .filter(Boolean)
     .map(([, emoji, text, tip]) => ({ emoji, text, ...(tip ? { tip } : {}) }));
   return (labelsCache = list.length ? list : FALLBACK);
 }
@@ -44,9 +60,14 @@ export function addNote(review, note) {
 // Open a popup: mode picks what it shows; ask says what it is about ({ review, text?, range?, … }).
 // at: a point in window pixels (as events report it) · key + placement: from the control with that popover key.
 export function openNote(ask, mode, { at, point, key, placement } = {}) {
-  const [width, height] = SIZE[mode], held = {};
+  const [width, height] = SIZE[mode],
+    held = {};
   togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => state.render(colors()), {
-    width, height: height || 60 + 52 * (ask.items?.length ?? 1), at, point, placement,
+    width,
+    height: height || 60 + 52 * (ask.items?.length ?? 1),
+    at,
+    point,
+    placement,
     setup: (cx) => (held.note = new NotePopup(cx, { ...ask, mode, at, point })),
     onClose: () => held.note?.close(),
   });
@@ -72,16 +93,29 @@ export class NotePopup {
       this.path.on("submit", (_e, cx) => this.add(this.path.value().trim(), cx));
       this.path.on("paste_other", (_e, cx) => this.add("clipboard", cx));
     }
-    if (m === "label") cx.spawn(async (cx) => { this.labels = await quickLabels(); cx.notify(); });
+    if (m === "label")
+      cx.spawn(async (cx) => {
+        this.labels = await quickLabels();
+        cx.notify();
+      });
   }
 
-  close() { this.state?.release(); this.path?.release(); this.state = this.path = null; }
-  get images() { return this.ask.images ?? []; }
+  close() {
+    this.state?.release();
+    this.path?.release();
+    this.state = this.path = null;
+  }
+  get images() {
+    return this.ask.images ?? [];
+  }
 
   // Back to the comment this was opened from, with the pictures; or onto the whole review.
   attach(list) {
     const a = this.ask;
-    if (a.back) { this.done(); return openNote({ ...a, images: [...(a.images ?? []), ...list] }, a.back, { at: a.at, point: a.point }); }
+    if (a.back) {
+      this.done();
+      return openNote({ ...a, images: [...(a.images ?? []), ...list] }, a.back, { at: a.at, point: a.point });
+    }
     const all = { ...(shared(ATTACHED) ?? {}) };
     all[a.review] = [...(all[a.review] ?? []), ...list.filter((x) => !(all[a.review] ?? []).some((y) => y.path === x.path))];
     setShared(ATTACHED, all);
@@ -92,7 +126,12 @@ export class NotePopup {
     if (!from) return;
     this.error = null;
     cx.spawn(async (cx) => {
-      try { this.attach([await attachment(from)]); } catch (e) { this.error = String(e?.message ?? e); cx.notify(); }
+      try {
+        this.attach([await attachment(from)]);
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        cx.notify();
+      }
     });
   }
 
@@ -103,12 +142,20 @@ export class NotePopup {
       cx.notify();
     });
   }
-  done() { closeOverlay(props()?.overlay); }
-  note(extra) { const a = this.ask; return { originalText: a.text, source: a.src, start: a.range.start, end: a.range.end, ...extra }; }
-  get text() { return this.state?.value().trim() ?? ""; }
+  done() {
+    closeOverlay(props()?.overlay);
+  }
+  note(extra) {
+    const a = this.ask;
+    return { originalText: a.text, source: a.src, start: a.range.start, end: a.range.end, ...extra };
+  }
+  get text() {
+    return this.state?.value().trim() ?? "";
+  }
 
   save() {
-    const a = this.ask, text = this.text;
+    const a = this.ask,
+      text = this.text;
     if (a.mode === "global") {
       if (text || this.images.length) addNote(a.review, { type: "GLOBAL_COMMENT", text, ...(this.images.length ? { images: this.images } : {}) });
       if (a.then) command(a.review, a.then);
@@ -122,79 +169,283 @@ export class NotePopup {
 
   // The field's text goes to the AI tab as a question about what was selected.
   askAI() {
-    const a = this.ask, text = this.text;
+    const a = this.ask,
+      text = this.text;
     if (!text) return;
     addQuestion(a.review, text, a.mode === "comment" ? { text: a.text, source: a.source } : null);
     setShared(SIDE, { review: a.review, tab: "ai", at: Date.now() });
     this.done();
   }
 
-  switchTo(mode) { this.done(); openNote(this.ask, mode, { at: this.ask.at, point: this.ask.point }); }
+  switchTo(mode) {
+    this.done();
+    openNote(this.ask, mode, { at: this.ask.at, point: this.ask.point });
+  }
 
   item(t, id, name, text, onClick, { sub = null, color = null } = {}) {
-    return h_flex().id(id).flex_none().px(10).py(sub ? 8 : 0).when(!sub, (el) => el.h(HEIGHT.field)).gap(8).items_start().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.title)
-      .hover((s) => s.bg(t.hover)).on_click(onClick)
-      .when(Boolean(name), (el) => el.child(div().mt(sub ? 2 : 10).child(icon(name, { color: color ?? t.muted }))))
-      .child(v_flex().when(!sub, (el) => el.h(HEIGHT.field).justify_center()).child(div().text_color(color ?? t.foreground).child(text))
-        .when(Boolean(sub), (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(sub))));
+    return h_flex()
+      .id(id)
+      .flex_none()
+      .px(10)
+      .py(sub ? 8 : 0)
+      .when(!sub, (el) => el.h(HEIGHT.field))
+      .gap(8)
+      .items_start()
+      .rounded(RADIUS.control)
+      .cursor_pointer()
+      .text_size(TEXT.title)
+      .hover((s) => s.bg(t.hover))
+      .on_click(onClick)
+      .when(Boolean(name), (el) =>
+        el.child(
+          div()
+            .mt(sub ? 2 : 10)
+            .child(icon(name, { color: color ?? t.muted })),
+        ),
+      )
+      .child(
+        v_flex()
+          .when(!sub, (el) => el.h(HEIGHT.field).justify_center())
+          .child(
+            div()
+              .text_color(color ?? t.foreground)
+              .child(text),
+          )
+          .when(Boolean(sub), (el) => el.child(div().text_size(TEXT.meta).text_color(t.dim).child(sub))),
+      );
   }
 
   render(t, _cx) {
     const a = this.ask;
     if (!a?.review) return div();
-    const shell = v_flex().id("note").size_full().bg(t.popover ?? t.raised).text_color(t.foreground).font_family("Geist");
-    if (a.mode === "decide") return shell.p(4).gap(2).children(a.items.map((it, i) => this.item(t, `nt-d-${i}`, it.icon, it.text, () => {
-      this.done();
-      if (it.note) openNote({ review: a.review, then: it.action }, "global", { at: a.at, point: a.point });
-      else command(a.review, it.action);
-    }, { sub: it.sub, color: it.color ? t[it.color] ?? it.color : null })));
+    const shell = v_flex()
+      .id("note")
+      .size_full()
+      .bg(t.popover ?? t.raised)
+      .text_color(t.foreground)
+      .font_family("Geist");
+    if (a.mode === "decide")
+      return shell
+        .p(4)
+        .gap(2)
+        .children(
+          a.items.map((it, i) =>
+            this.item(
+              t,
+              `nt-d-${i}`,
+              it.icon,
+              it.text,
+              () => {
+                this.done();
+                if (it.note) openNote({ review: a.review, then: it.action }, "global", { at: a.at, point: a.point });
+                else command(a.review, it.action);
+              },
+              { sub: it.sub, color: it.color ? (t[it.color] ?? it.color) : null },
+            ),
+          ),
+        );
     if (a.mode === "markup") {
       const tool = (id, name, tip, color, onClick) => iconButton(id, name, tip, onClick, { tone: color });
       const bar = () => div().w(1).h(20).mx(3).bg(t.border);
-      return shell.child(h_flex().p(4).gap(2).items_center()
-        .child(tool("nt-copy", "copy", "Copy", t.muted, () => { exec("sh", ["-c", "printf %s \"$1\" | pbcopy", "sh", a.text]).catch(() => null); this.done(); }))
-        .child(bar())
-        .child(tool("nt-delete", "trash-2", "Delete", t.ansi1 ?? t.blocked, () => { addNote(a.review, this.note({ type: "DELETION" })); this.done(); }))
-        .child(tool("nt-comment", "message-square", "Comment", t.ansi3 ?? t.blocked, () => this.switchTo("comment")))
-        .child(tool("nt-label", "tag", "Label", t.ansi3 ?? t.blocked, () => this.switchTo("label")))
-        .child(h_flex().id("nt-good").size(HEIGHT.md).flex_none().justify_center().items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.title)
-          .bg(tint(t.done, 0.13)).hover((s) => s.bg(tint(t.done, 0.25))).tooltip("Looks good")
-          .on_click(() => { addNote(a.review, this.note({ type: "COMMENT", text: "👍 Looks good", isQuickLabel: true })); this.done(); }).child("👍"))
-        .child(bar())
-        .child(tool("nt-x", "x", "Close", t.muted, () => this.done())));
+      return shell.child(
+        h_flex()
+          .p(4)
+          .gap(2)
+          .items_center()
+          .child(
+            tool("nt-copy", "copy", "Copy", t.muted, () => {
+              exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", a.text]).catch(() => null);
+              this.done();
+            }),
+          )
+          .child(bar())
+          .child(
+            tool("nt-delete", "trash-2", "Delete", t.ansi1 ?? t.blocked, () => {
+              addNote(a.review, this.note({ type: "DELETION" }));
+              this.done();
+            }),
+          )
+          .child(tool("nt-comment", "message-square", "Comment", t.ansi3 ?? t.blocked, () => this.switchTo("comment")))
+          .child(tool("nt-label", "tag", "Label", t.ansi3 ?? t.blocked, () => this.switchTo("label")))
+          .child(
+            h_flex()
+              .id("nt-good")
+              .size(HEIGHT.md)
+              .flex_none()
+              .justify_center()
+              .items_center()
+              .rounded(RADIUS.control)
+              .cursor_pointer()
+              .text_size(TEXT.title)
+              .bg(tint(t.done, 0.13))
+              .hover((s) => s.bg(tint(t.done, 0.25)))
+              .tooltip("Looks good")
+              .on_click(() => {
+                addNote(a.review, this.note({ type: "COMMENT", text: "👍 Looks good", isQuickLabel: true }));
+                this.done();
+              })
+              .child("👍"),
+          )
+          .child(bar())
+          .child(tool("nt-x", "x", "Close", t.muted, () => this.done())),
+      );
     }
-    if (a.mode === "label") return shell.p(4).gap(1).id("nt-labels").overflow_y_scroll()
-      .children((this.labels ?? []).map((l, i) => this.item(t, `nt-l-${i}`, null, `${l.emoji}  ${l.text}`, () => {
-        addNote(a.review, this.note({ type: "COMMENT", text: `${l.emoji} ${l.text}`, isQuickLabel: true, ...(l.tip ? { quickLabelTip: l.tip } : {}) }));
-        this.done();
-      })));
-    if (a.mode === "attach") return shell.p(14).gap(10)
-      .child(v_flex().gap(2).child(div().text_size(TEXT.title + 1).font_semibold().child("Attachments"))
-        .child(div().text_size(TEXT.body).text_color(t.dim).child(a.back ? "Add images to this comment" : "Add images to include with your feedback")))
-      .child(v_flex().id("nt-drop").flex_1().gap(4).items_center().justify_center().rounded(10).border_1().border_dashed().border_color(t.input).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(cx)).on_drop((e, cx) => { this.attach(e.paths.map((path) => ({ path, name: path.split("/").at(-1) }))); cx.notify(); })
-        .child(icon("image", { size: ICON.xl, color: t.muted }))
-        .child(div().text_size(TEXT.title).text_color(t.muted).child("Drop image or click to browse"))
-        .child(h_flex().id("nt-clip").gap(4).text_size(TEXT.meta).text_color(t.dim).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { cx.stop_propagation(); this.add("clipboard", cx); }).child("⌘V or click here to paste from clipboard")))
-      .when(Boolean(this.error), (el) => el.child(div().text_size(TEXT.body).text_color(t.blocked).child(this.error)))
-      .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).child(field("nt-path", Input.new(this.path).w_full().text_color(t.foreground))))
-        .child(button("nt-add", "Add", (_e, cx) => this.add(this.path.value().trim(), cx), { kind: "primary" })));
-    const global = a.mode === "global", typed = Boolean(this.text) || this.images.length > 0;
+    if (a.mode === "label")
+      return shell
+        .p(4)
+        .gap(1)
+        .id("nt-labels")
+        .overflow_y_scroll()
+        .children(
+          (this.labels ?? []).map((l, i) =>
+            this.item(t, `nt-l-${i}`, null, `${l.emoji}  ${l.text}`, () => {
+              addNote(a.review, this.note({ type: "COMMENT", text: `${l.emoji} ${l.text}`, isQuickLabel: true, ...(l.tip ? { quickLabelTip: l.tip } : {}) }));
+              this.done();
+            }),
+          ),
+        );
+    if (a.mode === "attach")
+      return shell
+        .p(14)
+        .gap(10)
+        .child(
+          v_flex()
+            .gap(2)
+            .child(
+              div()
+                .text_size(TEXT.title + 1)
+                .font_semibold()
+                .child("Attachments"),
+            )
+            .child(
+              div()
+                .text_size(TEXT.body)
+                .text_color(t.dim)
+                .child(a.back ? "Add images to this comment" : "Add images to include with your feedback"),
+            ),
+        )
+        .child(
+          v_flex()
+            .id("nt-drop")
+            .flex_1()
+            .gap(4)
+            .items_center()
+            .justify_center()
+            .rounded(10)
+            .border_1()
+            .border_dashed()
+            .border_color(t.input)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => this.browse(cx))
+            .on_drop((e, cx) => {
+              this.attach(e.paths.map((path) => ({ path, name: path.split("/").at(-1) })));
+              cx.notify();
+            })
+            .child(icon("image", { size: ICON.xl, color: t.muted }))
+            .child(div().text_size(TEXT.title).text_color(t.muted).child("Drop image or click to browse"))
+            .child(
+              h_flex()
+                .id("nt-clip")
+                .gap(4)
+                .text_size(TEXT.meta)
+                .text_color(t.dim)
+                .hover((s) => s.text_color(t.foreground))
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  this.add("clipboard", cx);
+                })
+                .child("⌘V or click here to paste from clipboard"),
+            ),
+        )
+        .when(Boolean(this.error), (el) => el.child(div().text_size(TEXT.body).text_color(t.blocked).child(this.error)))
+        .child(
+          h_flex()
+            .gap(8)
+            .items_center()
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .child(field("nt-path", Input.new(this.path).w_full().text_color(t.foreground))),
+            )
+            .child(button("nt-add", "Add", (_e, cx) => this.add(this.path.value().trim(), cx), { kind: "primary" })),
+        );
+    const global = a.mode === "global",
+      typed = Boolean(this.text) || this.images.length > 0;
     const verb = global ? ({ approve: "Approve", changes: "Request changes", send: "Send" }[a.then] ?? "Add") : "Save";
     return shell
-      .child(h_flex().flex_none().h(40).pl(12).pr(4).gap(6).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.body).text_color(t.muted).child(global ? "Global Comment" : `“${a.text.replace(/\s+/g, " ").trim()}”`))
-        .child(iconButton("nt-x", "x", "Close", () => this.done())))
-      .child(div().id("nt-field").flex_1().m(10).mb(6).px(10).py(8).rounded(RADIUS.control).border_1().border_color(t.accent).bg(t.surface).cursor_text()
-        .child(Textarea.new(this.state).w_full().text_size(TEXT.title).text_color(t.foreground)))
-      .when(this.images.length > 0, (el) => el.child(h_flex().px(10).pb(6).gap(6).overflow_hidden().children(this.images.map((x, i) =>
-        div().id(`nt-img-${i}`).max_w(160).overflow_hidden().child(tag(x.name, { icon: "image" }))))))
-      .child(h_flex().flex_none().px(10).pb(10).gap(6).items_center().justify_end()
-        .child(iconButton("nt-pic", "image", "Attach pictures", () => { this.done(); openNote({ ...a, draft: this.state?.value() ?? "", back: a.mode }, "attach", { at: a.at, point: a.point }); }))
-        .child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child("⌘↵"))
-        .child(button("nt-to-ai", "Ask AI", () => this.askAI(), { kind: "ghost", icon: "sparkles", disabled: !typed }))
-        .child(button("nt-save", verb, (_e, cx) => this.save(cx), { kind: "primary", disabled: !(typed || (global && Boolean(a.then))) })));
+      .child(
+        h_flex()
+          .flex_none()
+          .h(40)
+          .pl(12)
+          .pr(4)
+          .gap(6)
+          .items_center()
+          .border_b(1)
+          .border_color(t.border)
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .text_size(TEXT.body)
+              .text_color(t.muted)
+              .child(global ? "Global Comment" : `“${a.text.replace(/\s+/g, " ").trim()}”`),
+          )
+          .child(iconButton("nt-x", "x", "Close", () => this.done())),
+      )
+      .child(
+        div()
+          .id("nt-field")
+          .flex_1()
+          .m(10)
+          .mb(6)
+          .px(10)
+          .py(8)
+          .rounded(RADIUS.control)
+          .border_1()
+          .border_color(t.accent)
+          .bg(t.surface)
+          .cursor_text()
+          .child(Textarea.new(this.state).w_full().text_size(TEXT.title).text_color(t.foreground)),
+      )
+      .when(this.images.length > 0, (el) =>
+        el.child(
+          h_flex()
+            .px(10)
+            .pb(6)
+            .gap(6)
+            .overflow_hidden()
+            .children(
+              this.images.map((x, i) =>
+                div()
+                  .id(`nt-img-${i}`)
+                  .max_w(160)
+                  .overflow_hidden()
+                  .child(tag(x.name, { icon: "image" })),
+              ),
+            ),
+        ),
+      )
+      .child(
+        h_flex()
+          .flex_none()
+          .px(10)
+          .pb(10)
+          .gap(6)
+          .items_center()
+          .justify_end()
+          .child(
+            iconButton("nt-pic", "image", "Attach pictures", () => {
+              this.done();
+              openNote({ ...a, draft: this.state?.value() ?? "", back: a.mode }, "attach", { at: a.at, point: a.point });
+            }),
+          )
+          .child(div().flex_1().text_size(TEXT.meta).text_color(t.dim).child("⌘↵"))
+          .child(button("nt-to-ai", "Ask AI", () => this.askAI(), { kind: "ghost", icon: "sparkles", disabled: !typed }))
+          .child(button("nt-save", verb, (_e, cx) => this.save(cx), { kind: "primary", disabled: !(typed || (global && Boolean(a.then))) })),
+      );
   }
 }

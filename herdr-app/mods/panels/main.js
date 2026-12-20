@@ -1,7 +1,21 @@
 import { View, div } from "gpui-kit";
 import { nextCommand, checking, exec, focused, notify, run, spaces, window } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
-import { PANELS, PANE_MODS, FLOATS, activeSpace, claimPanes, floatPane, gitSource, keepStacks, noteTerminal, openById, placeOf, stackStep, toggleStack } from "./lib/panels/panels.js";
+import {
+  PANELS,
+  PANE_MODS,
+  FLOATS,
+  activeSpace,
+  claimPanes,
+  floatPane,
+  gitSource,
+  keepStacks,
+  noteTerminal,
+  openById,
+  placeOf,
+  stackStep,
+  toggleStack,
+} from "./lib/panels/panels.js";
 import { git, parseStatus } from "./lib/clients/git.js";
 
 // Headless, always in the layout: takes the panels' commands (panels.git, panels.stack, …), which the actions of
@@ -16,16 +30,27 @@ export default class Panels extends View {
         if (command === "stack") toggleStack();
         if (command === "stack-next" || command === "stack-prev") stackStep(command === "stack-next" ? 1 : -1);
         if (command === "unfloat") setShared(FLOATS, {});
-        if (command === "float") { const pane = focused()?.pane; if (pane && (shared(PANE_MODS) ?? {})[pane]) floatPane(pane); }
+        if (command === "float") {
+          const pane = focused()?.pane;
+          if (pane && (shared(PANE_MODS) ?? {})[pane]) floatPane(pane);
+        }
       }
     });
-    cx.timer.every(100, () => { if (window()?.visible) noteTerminal(); });
+    cx.timer.every(100, () => {
+      if (window()?.visible) noteTerminal();
+    });
     this.seen = new Map();
-    cx.timer.every(300, () => { claimPanes(); keepStacks(this.seen); });
+    cx.timer.every(300, () => {
+      claimPanes();
+      keepStacks(this.seen);
+    });
     cx.timer.every(250, (cx) => {
       if (!window()?.visible) return;
       const asked = shared("panels.toAgent");
-      if (asked) { setShared("panels.toAgent", null); cx.spawn((cx) => this.toAgent(asked, cx)); }
+      if (asked) {
+        setShared("panels.toAgent", null);
+        cx.spawn((cx) => this.toAgent(asked, cx));
+      }
       const place = `${activeSpace()?.id}|${gitSource()?.cwd}`;
       if (place === this.place && Date.now() - this.countedAt < 10000) return;
       this.place = place;
@@ -37,7 +62,13 @@ export default class Panels extends View {
   // A terminal's selection into an agent's prompt. Copy and paste follow the keyboard, which comes a moment after the
   // focus command, so each waits for it: text must never land in another terminal.
   async toAgent({ from, to }, cx) {
-    const there = async (pane) => { for (let i = 0; i < 20; i++) { if (focused()?.pane === pane) return true; await cx.sleep(50); } return false; };
+    const there = async (pane) => {
+      for (let i = 0; i < 20; i++) {
+        if (focused()?.pane === pane) return true;
+        await cx.sleep(50);
+      }
+      return false;
+    };
     run("pane.focus", { pane: from });
     if (await there(from)) {
       run("terminal.copy");
@@ -51,17 +82,25 @@ export default class Panels extends View {
   }
 
   async count() {
-    const space = activeSpace(), from = gitSource();
+    const space = activeSpace(),
+      from = gitSource();
     if (!space || !from || this.counting) return;
     this.counting = true;
     try {
       const r = await git(["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all"], { cwd: from.cwd, on: space.machine });
-      const next = { repo: r.code === 0, n: r.code === 0 ? parseStatus(r.stdout).files.length : 0 }, was = placeOf(space), all = shared("panels.places") ?? {};
+      const next = { repo: r.code === 0, n: r.code === 0 ? parseStatus(r.stdout).files.length : 0 },
+        was = placeOf(space),
+        all = shared("panels.places") ?? {};
       if (all[space.id] && was.repo === next.repo && was.n === next.n) return;
       const known = new Set(spaces().map((s) => s.id));
       setShared("panels.places", { ...Object.fromEntries(Object.entries(all).filter(([id]) => known.has(id))), [space.id]: next });
-    } catch {} finally { this.counting = false; }
+    } catch {
+    } finally {
+      this.counting = false;
+    }
   }
 
-  render() { return div(); }
+  render() {
+    return div();
+  }
 }

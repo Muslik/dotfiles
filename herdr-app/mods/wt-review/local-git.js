@@ -20,8 +20,8 @@ const line = (r) => (r.code === 0 ? r.stdout.trim() : "");
 // every change added to the copy. The real index and the files stay as they were.
 const SNAPSHOT = [
   'idx=$(mktemp -u "${TMPDIR:-/tmp}/herdr-review.XXXXXX")',
-  'trap \'rm -f "$idx"\' EXIT',
-  'src=$(git rev-parse --git-path index)',
+  "trap 'rm -f \"$idx\"' EXIT",
+  "src=$(git rev-parse --git-path index)",
   'if [ -f "$src" ]; then cp "$src" "$idx"; else GIT_INDEX_FILE="$idx" git read-tree HEAD 2>/dev/null; fi',
   'GIT_INDEX_FILE="$idx" git add -A . >/dev/null 2>&1',
   'GIT_INDEX_FILE="$idx" git write-tree',
@@ -81,7 +81,7 @@ export async function changedFiles(root, from, to) {
   for (let i = 0; i < n.length; i++) {
     const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(n[i]);
     if (!m) continue;
-    const path = m[3] === "" ? (i += 2, n[i]) : m[3];
+    const path = m[3] === "" ? ((i += 2), n[i]) : m[3];
     const f = byPath.get(path);
     if (!f) continue;
     f.binary = m[1] === "-";
@@ -94,7 +94,10 @@ export async function changedFiles(root, from, to) {
 // A unified diff in the review's shape: hunks of ADDED / REMOVED / CONTEXT lines with both line numbers.
 export function parseDiff(text) {
   const hunks = [];
-  let binary = false, cur = null, o = 0, n = 0;
+  let binary = false,
+    cur = null,
+    o = 0,
+    n = 0;
   for (const raw of text.split("\n")) {
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
     if (m) {
@@ -108,7 +111,8 @@ export function parseDiff(text) {
       if (/^Binary files /.test(raw)) binary = true;
       continue;
     }
-    const c = raw[0], text = raw.slice(1);
+    const c = raw[0],
+      text = raw.slice(1);
     if (c === "+") cur.lines.push({ type: "ADDED", source: null, destination: n++, text });
     else if (c === "-") cur.lines.push({ type: "REMOVED", source: o++, destination: null, text });
     else if (c === " ") cur.lines.push({ type: "CONTEXT", source: o++, destination: n++, text });
@@ -119,7 +123,23 @@ export function parseDiff(text) {
 // With each hunk's own patch (git/git.js), so one hunk can be reverted: a/ b/ prefixes whatever the person's config says.
 export async function fileDiff(root, from, to, file, context = 3) {
   const paths = file.from && file.from !== file.path ? [file.from, file.path] : [file.path];
-  const text = await out(root, ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", `-U${context}`, "-M", from, to, "--", ...paths]);
+  const text = await out(root, [
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    `-U${context}`,
+    "-M",
+    from,
+    to,
+    "--",
+    ...paths,
+  ]);
   return { ...withPatches(text), threads: [] };
 }
 
@@ -146,7 +166,10 @@ export async function mapLine(root, from, to, path, line) {
   if (/^deleted file mode/m.test(r.stdout)) return null;
   let shift = 0;
   for (const h of parseDiff(r.stdout).hunks) {
-    const s = h.sourceLine, ss = h.sourceSpan, d = h.destinationLine, ds = h.destinationSpan;
+    const s = h.sourceLine,
+      ss = h.sourceSpan,
+      d = h.destinationLine,
+      ds = h.destinationSpan;
     if (ss === 0) {
       if (s < line) shift += ds;
       continue;
@@ -175,8 +198,19 @@ export async function revertFile(root, base, file) {
 export async function imageFile(root, tree, path) {
   const sha = line(await git(root, ["rev-parse", `${tree}:${path}`]));
   if (!sha) throw new Error("not in this revision");
-  const rel = `data/wt-review/img/${sha}.${path.split(".").pop().toLowerCase()}`, file = `${appHome()}/${rel}`;
-  const r = await exec("sh", ["-c", 'mkdir -p "${2%/*}" && find "${2%/*}" -type f -mtime +3 -delete; [ -s "$2" ] || { git cat-file blob "$1" > "$2.$$" && mv "$2.$$" "$2"; }', "sh", sha, file], { cwd: root });
+  const rel = `data/wt-review/img/${sha}.${path.split(".").pop().toLowerCase()}`,
+    file = `${appHome()}/${rel}`;
+  const r = await exec(
+    "sh",
+    [
+      "-c",
+      'mkdir -p "${2%/*}" && find "${2%/*}" -type f -mtime +3 -delete; [ -s "$2" ] || { git cat-file blob "$1" > "$2.$$" && mv "$2.$$" "$2"; }',
+      "sh",
+      sha,
+      file,
+    ],
+    { cwd: root },
+  );
   if (r.code !== 0) throw new Error(r.stderr.trim() || "git cat-file failed");
   return rel;
 }

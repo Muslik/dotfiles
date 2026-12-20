@@ -10,15 +10,20 @@ export const THREAD = "reader.thread";
 const SESSIONS = "reader.ai";
 // Questions a copy is running, with when it took them: one taken longer ago than the time limit was lost with a closed
 // copy, and another copy runs it again.
-const running = (globalThis.readerRunning ??= new Map()), LIMIT = 190000;
+const running = (globalThis.readerRunning ??= new Map()),
+  LIMIT = 190000;
 
 export const thread = (review) => (shared(THREAD) ?? {})[review] ?? [];
 const setThread = (review, list) => setShared(THREAD, { ...(shared(THREAD) ?? {}), [review]: list });
-const patch = (review, id, change) => setThread(review, thread(review).map((q) => q.id === id ? { ...q, ...change } : q));
+const patch = (review, id, change) =>
+  setThread(
+    review,
+    thread(review).map((q) => (q.id === id ? { ...q, ...change } : q)),
+  );
 
 // Plannotator's own prompt for a question about selected text (useAIChat's buildDefaultPrompt).
-const promptFor = (scope, question) => !scope ? question
-  : `Re: selected text${scope.source ? `\nSource: ${scope.source}` : ""}\n\nSelected text:\n\`\`\`\n${scope.text}\n\`\`\`\n\n${question}`;
+const promptFor = (scope, question) =>
+  !scope ? question : `Re: selected text${scope.source ? `\nSource: ${scope.source}` : ""}\n\nSelected text:\n\`\`\`\n${scope.text}\n\`\`\`\n\n${question}`;
 
 // The provider the review server answers with, for the label under the AI tab: "Ask this session · Claude Code".
 export async function provider(r) {
@@ -29,7 +34,8 @@ export async function provider(r) {
 }
 
 async function query(r, scope, question) {
-  const server = ai(r), caps = await server.capabilities();
+  const server = ai(r),
+    caps = await server.capabilities();
   if (!caps?.available) throw new Error("Plannotator's AI isn't available for this review");
   const session = async () => {
     const id = await server.session(caps.defaultProvider);
@@ -37,7 +43,7 @@ async function query(r, scope, question) {
     return id;
   };
   const prompt = promptFor(scope, question);
-  const answer = (await server.query((shared(SESSIONS) ?? {})[r.id] ?? await session(), prompt)) ?? await server.query(await session(), prompt);
+  const answer = (await server.query((shared(SESSIONS) ?? {})[r.id] ?? (await session()), prompt)) ?? (await server.query(await session(), prompt));
   if (answer === null) throw new Error("Plannotator lost the AI session");
   return answer;
 }
@@ -53,9 +59,18 @@ export function addQuestion(review, question, scope = null) {
 export function ask(r, cx) {
   for (const q of thread(r.id).filter((x) => x.state === "asking" && !(Date.now() - (running.get(x.id) ?? 0) < LIMIT))) {
     running.set(q.id, Date.now());
-    cx.spawn(async (cx) => { await cx.sleep(180000); if (thread(r.id).find((x) => x.id === q.id)?.state === "asking") patch(r.id, q.id, { state: "done", error: "No answer in 3 minutes." }); });
+    cx.spawn(async (cx) => {
+      await cx.sleep(180000);
+      if (thread(r.id).find((x) => x.id === q.id)?.state === "asking") patch(r.id, q.id, { state: "done", error: "No answer in 3 minutes." });
+    });
     cx.spawn(async () => {
-      try { patch(r.id, q.id, { state: "done", answer: await query(r, q.scope, q.question) }); } catch (e) { patch(r.id, q.id, { state: "done", error: String(e?.message ?? e) }); } finally { running.delete(q.id); }
+      try {
+        patch(r.id, q.id, { state: "done", answer: await query(r, q.scope, q.question) });
+      } catch (e) {
+        patch(r.id, q.id, { state: "done", error: String(e?.message ?? e) });
+      } finally {
+        running.delete(q.id);
+      }
     });
   }
 }

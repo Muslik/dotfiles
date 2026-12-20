@@ -11,14 +11,25 @@ export const KINDS = [
 const URL_RE = /https?:\/\/[^\s<>"'()[\]{}|\\^`]+/g;
 const trim = (url) => url.replace(/[.,;:!?*_~]+$/, "");
 
-const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; } };
+const decode = (s) => {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, " "));
+  } catch {
+    return s;
+  }
+};
 
 // { kind, id, url, title } for a link worth showing, or null.
 export function classify(raw) {
   const url = trim(raw);
   let u;
-  try { u = new URL(url); } catch { return null; }
-  const host = u.hostname.toLowerCase(), path = u.pathname;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase(),
+    path = u.pathname;
   if (host.startsWith("confluence.")) {
     const id = u.searchParams.get("pageId") ?? /\/pages\/(\d+)/.exec(path)?.[1];
     const display = /^\/display\/([^/]+)\/([^/]+)/.exec(path);
@@ -63,8 +74,13 @@ export const linkTitle = (l) => {
 
 // One message for the worktree's agent: what the task is and where everything about it is.
 export function contextMessage({ key, url, summary, status, type, branch, links, chain = [] }) {
-  const lines = [`Контекст задачи ${key}${branch ? ` (ветка ${branch})` : ""}.`, `${key}: ${summary}`, `Тип: ${type || "—"} · статус: ${status || "—"}`, `Jira: ${url}`,
-    ...chain.map((a) => `${a.rel === "epic" ? "Эпик" : "Родитель"}: ${a.key} — ${a.summary}`)];
+  const lines = [
+    `Контекст задачи ${key}${branch ? ` (ветка ${branch})` : ""}.`,
+    `${key}: ${summary}`,
+    `Тип: ${type || "—"} · статус: ${status || "—"}`,
+    `Jira: ${url}`,
+    ...chain.map((a) => `${a.rel === "epic" ? "Эпик" : "Родитель"}: ${a.key} — ${a.summary}`),
+  ];
   for (const g of groupLinks(links)) {
     lines.push("", `${g.label}:`);
     for (const l of g.links) lines.push(`- ${l.title ? `${l.title} — ` : ""}${l.url}`);
@@ -83,8 +99,9 @@ export function isAnalysis(page) {
 // What Docs shows: everything of the task itself; of the tasks above it only Figma and system analysis.
 // pages: confluence id -> { title, ancestors } once known.
 export function docsOf(links, key, pages) {
-  return links.filter((l) => l.of === key || l.of === null || l.kind === "figma" || (l.kind === "confluence" && isAnalysis(pages.get(l.id))))
-    .map((l) => l.kind === "confluence" && pages.get(l.id)?.title ? { ...l, title: pages.get(l.id).title } : l);
+  return links
+    .filter((l) => l.of === key || l.of === null || l.kind === "figma" || (l.kind === "confluence" && isAnalysis(pages.get(l.id))))
+    .map((l) => (l.kind === "confluence" && pages.get(l.id)?.title ? { ...l, title: pages.get(l.id).title } : l));
 }
 
 // The tasks above: the parent (a sub-task's story), then the epic (its own, else the parent's). Epic first.

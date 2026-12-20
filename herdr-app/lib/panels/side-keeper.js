@@ -21,19 +21,19 @@ export class SideKeeper {
    */
   constructor(sides = {}, global = []) {
     this.global = global;
-    this.sides = Object.fromEntries(Object.entries(sides).filter(([, side]) => !global.includes(side?.id)));  // tab -> { id, px }, only tabs with an open panel
+    this.sides = Object.fromEntries(Object.entries(sides).filter(([, side]) => !global.includes(side?.id))); // tab -> { id, px }, only tabs with an open panel
     /** @type {string | undefined} */
     this.tab = undefined;
     /** @type {Side | null} */
-    this.last = null;           // what the tab in view has: { id, px } or null
+    this.last = null; // what the tab in view has: { id, px } or null
     /** @type {Side | null} */
-    this.away = null;           // its panel, put aside while the folder has no use for it
+    this.away = null; // its panel, put aside while the folder has no use for it
     /** @type {string | null} */
-    this.useful = null;         // the open panel, once it had a use here
+    this.useful = null; // the open panel, once it had a use here
     /** @type {{ id: string | null, until: number } | null} */
-    this.pending = null;        // { id, until }: asked of the layout
+    this.pending = null; // { id, until }: asked of the layout
     /** @type {number | null} */
-    this.handled = null;        // the last opening seen (its time)
+    this.handled = null; // the last opening seen (its time)
     this.changed = false;
   }
 
@@ -65,7 +65,7 @@ export class SideKeeper {
         return null;
       }
       /** @type {Side | null} */
-      const want = this.last = this.sides[tab] ?? null;
+      const want = (this.last = this.sides[tab] ?? null);
       if (want && enabled.includes(want.id)) return now === want.id && px === want.px ? null : this.show(want, time);
       this.away = want;
       return now ? this.hide(time) : null;

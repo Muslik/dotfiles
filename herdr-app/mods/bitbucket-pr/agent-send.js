@@ -12,5 +12,7 @@ export async function sendToAgent(root, text, cx) {
   return "sent";
 }
 
-export const sentNote = (how, what) => how === "sent" ? { title: `Sent ${what} to the agent` }
-  : { title: `Copied ${what}`, body: how === "waiting" ? "The agent here is waiting for an answer: paste it yourself" : "No agent works in this checkout" };
+export const sentNote = (how, what) =>
+  how === "sent"
+    ? { title: `Sent ${what} to the agent` }
+    : { title: `Copied ${what}`, body: how === "waiting" ? "The agent here is waiting for an answer: paste it yourself" : "No agent works in this checkout" };

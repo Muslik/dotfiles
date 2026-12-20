@@ -18,15 +18,22 @@ import { loadKeys, clearRecording } from "./keys-view.js";
 
 // The palette's panels and own commands, after the fixed actions tools/sync.py writes there (lib/actions/registry.js).
 async function writePalette(config) {
-  const file = "mods/prefix-keys/mod.json", now = (await readJson(file)).data.palette ?? [];
+  const file = "mods/prefix-keys/mod.json",
+    now = (await readJson(file)).data.palette ?? [];
   const palette = [...now.filter((e) => !DYNAMIC.test(e.command)), ...dynamicPalette(config)];
   if (JSON.stringify(now) !== JSON.stringify(palette)) await updateJson(file, (d) => ({ ...d, palette }));
 }
 
 // What panels.js and the registry read in every mod.
 
-const SECTIONS = [["worktrees", "Worktrees", "git-branch"], ["agents", "Agents", "bot"], ["spaces", "Spaces", "layers"], ["panels", "Panels", "panel-right"],
-  ["keys", "Keys", "keyboard"], ["usage", "Usage", "clock"]];
+const SECTIONS = [
+  ["worktrees", "Worktrees", "git-branch"],
+  ["agents", "Agents", "bot"],
+  ["spaces", "Spaces", "layers"],
+  ["panels", "Panels", "panel-right"],
+  ["keys", "Keys", "keyboard"],
+  ["usage", "Usage", "clock"],
+];
 const USAGE_AGENTS = PROVIDERS.filter((p) => p.usage).map((p) => [p.id, p.name, `icons/${p.id}.svg`]);
 
 function left(ms) {
@@ -40,10 +47,27 @@ function left(ms) {
 function windowState(w) {
   const now = Date.now() / 1000;
   const reset = w.resets_at && w.resets_at <= now;
-  return { label: w.label, left: reset ? 100 : Math.max(0, Math.round(100 - w.used)), resetIn: reset || !w.resets_at ? null : left((w.resets_at - now) * 1000) };
+  return {
+    label: w.label,
+    left: reset ? 100 : Math.max(0, Math.round(100 - w.used)),
+    resetIn: reset || !w.resets_at ? null : left((w.resets_at - now) * 1000),
+  };
 }
-const note = (t, text, color) => div().text_size(TEXT.meta).text_color(color ?? t.dim).child(text);
-const choose = (id, list, current, onPick) => segments(id, list.map(([value, label]) => ({ value, label })), current, (v, cx) => { onPick(v); cx.notify(); });
+const note = (t, text, color) =>
+  div()
+    .text_size(TEXT.meta)
+    .text_color(color ?? t.dim)
+    .child(text);
+const choose = (id, list, current, onPick) =>
+  segments(
+    id,
+    list.map(([value, label]) => ({ value, label })),
+    current,
+    (v, cx) => {
+      onPick(v);
+      cx.notify();
+    },
+  );
 const words = (s) => shellWords(s);
 const line = (argv) => shellLine(argv);
 
@@ -62,365 +86,838 @@ function toggleSettings() {
   settingsDialog = openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: {} });
 }
 
-export default withKit("workbench", class Workbench extends View {
-  init(_props, cx) {
-    if (props()?.view === "space-icon") return this.initIcon();
-    if (props()?.usage) return this.initUsage(cx);
-    if (props()?.watch) return this.initWatch(cx);
-    if (props()?.gear) return (this.gear = true);
-    this.section = props()?.section ?? "worktrees";
-    this.handle = cx.focus_handle();
-    this.saved = null;
-    this.bench = null;
-    this.agents = null;
-    this.selected = null;
-    this.inputs = {};
-    this.agentInputs = {};
-    this.open = null;
-    this.status = null;
-    if (checking()) return;
-    this.handle.focus();
-    cx.spawn(async (cx) => {
-      const [w, b, known] = await Promise.all([readJson("worktrees.json"), readJson("workbench.json"), knownAgents({}).catch(() => [])]);
-      this.saved = normalized(w.data);
-      this.bench = { defaultAgent: null, agents: {}, ...b.data };
-      this.agents = known;
-      for (const a of known) this.agentInputs[a.key] = { run: InputState.new({ value: line(a.run) }), models: InputState.new({ value: prefsOf(this.bench, a.key).models.join(", ") }) };
-      this.select(this.saved.default);
-      this.panels = new PanelsView(this.bench);
-      try { this.keys = await loadKeys(this.bench); } catch (e) { this.keysError = String(e?.message ?? e); }
-      cx.notify();
-    });
-    cx.spawn(async (cx) => { for (;;) { const command = await nextCommand(); this.keys?.onCommand(command, this.panels.value(), cx); } });
-  }
-
-  async close() {
-    if (settingsDialog && props()?.overlay === settingsDialog) {
-      settingsDialog = null;
-      settingsClosedAt = Date.now();
-    }
-    if (this.keys?.recording) await clearRecording();
-  }
-
-  select(id) {
-    this.selected = id;
-    const m = methodsOf(this.saved).find((x) => x.id === id);
-    this.inputs = { name: InputState.new({ value: m?.name ?? "", placeholder: "wt" }) };
-    for (const [key, , hint] of METHOD_FIELDS) this.inputs[key] = InputState.new({ value: m?.[key] ?? "", placeholder: hint });
-  }
-
-  render(cx) {
-    const t = colors();
-    this.t = t;
-    if (this.watching) return div();
-    if (this.gear) return this.gearButton(t);
-    if (this.iconState) return this.iconView(t);
-    if (this.usageMode) return this.usageBar(t);
-    return h_flex().id("workbench").size_full().track_focus(this.handle).bg(t.background).text_color(t.foreground).text_size(TEXT.body)
-      .on_key_down((e, cx) => {
-        if (this.keys?.onKey(e, this.panels.value(), cx)) return cx.stop_propagation();
-        if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props()?.overlay); }
-      })
-      .child(v_flex().w(190).flex_none().h_full().p(10).gap(2).bg(t.chrome).border_r(1).border_color(t.border)
-        .child(div().px(8).pt(4).pb(10).text_size(14).font_semibold().child("Workbench"))
-        .children(SECTIONS.map(([id, label, ic]) => row(`wb-nav-${id}`, { icon: ic, title: label, selected: this.section === id, onClick: (_e, cx) => { this.section = id; this.status = null; cx.notify(); } }))))
-      .child(v_flex().flex_1().min_w(0).h_full()
-        .child(v_flex().id("wb-body").flex_1().min_h(0).overflow_y_scroll().p(20).gap(14)
-          .child(this.saved === null ? loading("Loading…") : this.section === "agents" ? this.agentsView(t) : this.section === "panels" || this.section === "keys" ? this.keysView(t) : this.section === "spaces" ? this.spacesView(t) : this.section === "usage" ? this.usageSettings(t) : this.worktreesView(t)))
-        .child(h_flex().px(20).py(12).gap(8).items_center().border_t(1).border_color(t.border)
-          .child(div().flex_1().min_w(0).truncate().child(this.status ? div().text_size(TEXT.body).text_color(this.status.error ? t.ansi1 : t.muted).child(this.status.text) : div()))
-          .child(button("wb-close", "Close", () => closeOverlay(props()?.overlay), { kind: "ghost" }))
-          .child(button("wb-save", "Save", (_e, cx) => this.save(cx), { kind: "primary", icon: "check" }))));
-  }
-
-  keysView(t) {
-    if (!this.keys) return this.keysError ? failure(this.keysError) : loading("Loading…");
-    const heading = (a, b) => this.heading(a, b);
-    return this.section === "panels" ? this.panels.render(t, this.keys, heading) : this.keys.render(t, this.panels.value(), heading);
-  }
-
-  heading(title, sub) {
-    const t = this.t;
-    return v_flex().gap(4).child(div().text_size(15).font_semibold().child(title)).child(div().text_size(TEXT.body).text_color(t.muted).child(sub));
-  }
-
-  // ---- worktrees
-
-  worktreesView(t) {
-    const m0 = mono();
-    const methods = methodsOf(this.saved), current = methods.find((m) => m.id === this.selected);
-    const list = v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(methods.map((m, n) => {
-      const on = m.id === this.selected, star = m.id === this.saved.default;
-      return h_flex().id(`wb-m-${m.id}`).h(40).px(12).gap(10).items_center().cursor_pointer().when(n > 0, (el) => el.border_t(1).border_color(t.border))
-        .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { this.readMethod(); this.select(m.id); cx.notify(); })
-        .child(iconButton(`wb-star-${m.id}`, "star", star ? "Default" : "Make default", (_e, cx) => { this.saved.default = m.id; cx.notify(); }, { size: "sm", tone: star ? t.accent : t.dim }))
-        .child(div().w(110).flex_none().font_semibold().truncate().child(m.name))
-        .child(div().flex_1().min_w(0).truncate().font_family(m0).text_size(TEXT.meta).text_color(t.dim).child(m.create))
-        .when(m.builtIn, (el) => el.child(tag("built-in")))
-        .when(star, (el) => el.child(tag("default")));
-    })).child(div().px(8).py(4).border_t(1).border_color(t.border).child(button("wb-m-add", "Add method", (_e, cx) => this.addMethod(cx), { kind: "ghost", icon: "plus" })));
-    const fieldRow = ([key, label]) => h_flex().gap(12).items_center()
-      .child(div().w(170).flex_none().text_color(t.dim).text_size(TEXT.body).child(label))
-      .child(current?.builtIn ? div().flex_1().min_h(HEIGHT.field).px(10).py(6).rounded(RADIUS.control).bg(t.raised).font_family(m0).text_size(TEXT.body).text_color(t.muted).child(current[key] || "—")
-        : div().flex_1().min_w(0).child(field(`wb-f-${key}`, Input.new(this.inputs[key]).w_full().text_color(t.foreground), { monospace: true })));
-    return v_flex().gap(14)
-      .child(this.heading("Worktrees", "How worktrees are made and removed. The starred one is used unless you pick another in Add worktree."))
-      .child(list)
-      .when(Boolean(current), (el) => el.child(v_flex().p(14).gap(8).rounded(RADIUS.dialog).border_1().border_color(t.border)
-        .child(h_flex().items_center().child(div().flex_1().font_semibold().child(current.builtIn ? `${current.name} (built-in, read only)` : "Edit method"))
-          .when(!current.builtIn, (x) => x.child(button("wb-m-del", "Delete", (_e, cx) => this.deleteMethod(cx), { kind: "ghost", icon: "x" }))))
-        .child(fieldRow(["name", "Name"]))
-        .children(METHOD_FIELDS.map(fieldRow))
-        .child(note(t, "Placeholders: {branch} {base} {path} {repo} {main} {dir} — filled in shell-quoted."))));
-  }
-
-  readMethod() {
-    if (!this.selected || this.selected === "git") return;
-    const m = { id: this.selected, name: this.inputs.name.value().trim() || this.selected };
-    for (const [key] of METHOD_FIELDS) {
-      const v = this.inputs[key].value().trim();
-      if (v) m[key] = v;
-    }
-    this.saved.methods = this.saved.methods.map((x) => (x.id === m.id ? m : x));
-  }
-
-  addMethod(cx) {
-    this.readMethod();
-    const id = `method-${Date.now().toString(36)}`;
-    this.saved.methods.push({ id, name: "New method", create: "", attach: "", path: "", remove: "" });
-    this.select(id);
-    cx.notify();
-  }
-
-  deleteMethod(cx) {
-    this.saved.methods = this.saved.methods.filter((m) => m.id !== this.selected);
-    if (this.saved.default === this.selected) this.saved.default = "git";
-    this.select(this.saved.default);
-    cx.notify();
-  }
-
-  // ---- agents
-
-  agentsView(t) {
-    const m0 = mono();
-    const installed = (this.agents ?? []).filter((a) => a.installed);
-    const pic = (a) => (a.icon ? (a.tint ? svg(a.icon).size(ICON.lg).text_color(t.foreground) : image(a.icon).size(ICON.lg)) : div().size(ICON.lg));
-    const set = (key, patch) => { this.bench.agents[key] = { ...(this.bench.agents[key] ?? {}), ...patch }; };
-    const rows = installed.map((a, n) => {
-      const prefs = prefsOf(this.bench, a.key), open = this.open === a.key, isDefault = this.bench.defaultAgent === a.key;
-      return v_flex().when(n > 0, (el) => el.border_t(1).border_color(t.border))
-        .child(h_flex().px(12).py(10).gap(10).items_center()
-          .child(pic(a))
-          .child(v_flex().flex_1().min_w(0).gap(4).child(div().font_semibold().child(a.name))
-            .child(field(`wb-run-${a.key}`, Input.new(this.agentInputs[a.key].run).w_full().text_color(t.foreground), { monospace: true })))
-          .child(choose(`wb-en-${a.key}`, [[true, "Enabled"], [false, "Off"]], prefs.enabled, (v) => set(a.key, { enabled: v })))
-          .child(button(`wb-def-${a.key}`, "Default", (_e, cx) => { this.bench.defaultAgent = a.key; cx.notify(); }, { kind: isDefault ? "secondary" : "ghost", icon: isDefault ? "check" : undefined }))
-          .child(iconButton(`wb-open-${a.key}`, open ? "chevron-up" : "chevron-down", "Models, effort, permissions", (_e, cx) => { this.open = open ? null : a.key; cx.notify(); })))
-        .when(open, (el) => el.child(v_flex().px(12).pb(12).pl(38).gap(8)
-          .child(h_flex().gap(12).items_center().child(div().w(110).text_color(t.dim).child("Models"))
-            .child(div().flex_1().min_w(0).child(field(`wb-models-${a.key}`, Input.new(this.agentInputs[a.key].models).w_full().text_color(t.foreground), { monospace: true }))))
-          .child(h_flex().gap(12).items_center().child(div().w(110).text_color(t.dim).child("Default effort"))
-            .child(choose(`wb-eff-${a.key}`, [[null, "Agent's"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])], prefs.effort, (v) => set(a.key, { effort: v }))))
-          .child(h_flex().gap(12).items_center().child(div().w(110).text_color(t.dim).child("Permissions"))
-            .child(choose(`wb-perm-${a.key}`, [[null, "Agent's"], ...PERMISSIONS], prefs.permission, (v) => set(a.key, { permission: v }))))));
-    });
-    return v_flex().gap(14)
-      .child(this.heading("Agents", "The command each agent starts with (Herdr's programs.json), which ones show in launch menus, and launch defaults."))
-      .child(h_flex().gap(10).items_center().child(div().w(110).text_color(t.dim).child("Default agent"))
-        .child(choose("wb-default", installed.map((a) => [a.key, a.name]), this.bench.defaultAgent ?? installed[0]?.key, (v) => { this.bench.defaultAgent = v; })))
-      .child(this.reviewerRow(t, installed))
-      .child(this.agents === null ? loading("Looking for agents…") : v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(rows))
-      .child(note(t, "Off hides an agent from Workbench menus (the + menu, Add worktree, the task board). Herdr's own Start an agent can't hide entries."));
-  }
-
-  // The AI reviewer of the worktree review window: which agent, model and effort it runs with by default.
-  reviewerRow(t, installed) {
-    const reviewers = installed.filter((a) => providerOf(a.key)?.ask);
-    if (!reviewers.length) return div();
-    const r = this.bench.reviewer ?? {};
-    const agent = reviewers.some((a) => a.key === r.agent) ? r.agent : reviewers[0].key;
-    const models = prefsOf(this.bench, agent).models;
-    const set = (patch) => { this.bench.reviewer = { agent, model: r.model ?? null, effort: r.effort ?? null, ...patch }; };
-    return v_flex().gap(8)
-      .child(h_flex().gap(10).items_center().child(div().w(110).text_color(t.dim).child("Reviewer"))
-         .child(choose("wb-rev", reviewers.map((a) => [a.key, a.name]), agent, (v) => set({ agent: v, model: null, effort: null }))))
-      .when(models.length > 0, (el) => el.child(h_flex().gap(10).items_center().child(div().w(110).text_color(t.dim).child("Reviewer model"))
-         .child(choose("wb-rev-model", [[null, "Agent's"], ...models.map((m) => [m, m])], r.agent === agent ? r.model ?? null : null, (v) => set({ model: v })))))
-      .child(h_flex().gap(10).items_center().child(div().w(110).text_color(t.dim).child("Reviewer effort"))
-         .child(choose("wb-rev-effort", [[null, "Agent's"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])], r.agent === agent ? r.effort ?? null : null, (v) => set({ effort: v }))))
-      .child(note(t, "Runs read-only, without a UI, for \u201cAI review\u201d in the worktree review window."));
-  }
-
-  // ---- spaces: each one's icon and colors
-
-  spacesView(t) {
-    const rows = spaces().map((sp, n) => h_flex().px(12).py(8).gap(10).items_center().when(n > 0, (el) => el.border_t(1).border_color(t.border))
-      .child(spaceTile(t, spaceIcon(sp.id), 22) ?? div().size(22).rounded(6).border_1().border_color(t.input))
-      .child(div().flex_1().min_w(0).truncate().child(sp.name))
-      .child(button(`wb-sp-${sp.id}`, "Icon & colors…", () => this.openIconEditor(sp.id), { kind: "ghost", popover: `space-icon-${sp.id}` })));
-    return v_flex().gap(14)
-      .child(this.heading("Spaces", "An icon (or your emoji) on a colored tile for each space, shown in the sidebar."))
-      .child(v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(rows));
-  }
-
-  // ---- the icon editor (a popover from the space's button; Herdr's own callers open it with props { view: "space-icon", space })
-
-  openIconEditor(spaceId) {
-    togglePopover(`space-icon-${spaceId}`, ({ close, state }) => iconEditorView(colors(), state, close), {
-      width: 380, height: 420, placement: "below-end", setup: () => iconEditorState(spaceId),
-    });
-  }
-
-  initIcon() {
-    this.iconState = iconEditorState(props().space);
-  }
-
-  iconView(t) {
-    return iconEditorView(t, this.iconState, () => closeOverlay(props()?.overlay));
-  }
-
-  // ---- after a Herdr update: rebuild the clones of its mods (sync.py), or say what didn't apply
-
-  initWatch(cx) {
-    this.watching = true;
-    if (checking()) return;
-    cx.spawn(async () => migrateAndPublish().then(pruneShared).then(() => writePalette()).catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })));
-    const sync = `${appHome()}/tools/sync.py`;
-    cx.spawn(async () => {
-      const check = await exec("python3", [sync, "--check"]).catch(() => null);
-      if (check?.code !== 3) return;
-      const r = await exec("python3", [sync]).catch((e) => ({ code: 1, stderr: String(e) }));
-      if (r.code === 0) notify({ title: "Herdr updated its mods", body: "Workbench re-applied its changes to them.", level: "success" });
-      else notify({ title: "Workbench changes didn't apply after a Herdr update", body: `${(r.stderr || r.stdout || "").trim().slice(-300)}\nYour previous copies still work.`, level: "warning", timeout: 0 });
-    });
-  }
-
-  // ---- usage: the bar under the work area (props { usage: true }) and its detail popover
-
-  initUsage(cx) {
-    this.usageMode = "bar";
-    // The bar's last reading, so the popover shows it at once and only refreshes it (usage.py asks the CLIs: a second).
-    const kept = shared("workbench.usage");
-    this.usage = kept?.usage ?? null;
-    this.usagePrefs = kept?.prefs ?? {};
-    this.usageRead = Boolean(kept);
-    if (checking()) return;
-    this.loadUsage(cx);
-    cx.timer.every(120_000, (cx) => { if (window()?.visible !== false) this.loadUsage(cx); });
-  }
-
-  loadUsage(cx) {
-    cx.spawn(async (cx) => {
-      const [r, b] = await Promise.all([
-        exec("python3", [`${appHome()}/mods/workbench/usage.py`]).catch(() => null),
-        readJson("workbench.json"),
-      ]);
-      try { this.usage = JSON.parse(r?.stdout ?? "null"); } catch { this.usage = null; }
-      this.usagePrefs = b.data.usage ?? {};
-      this.usageRead = true;
-      if (this.usage) setShared("workbench.usage", { usage: this.usage, prefs: this.usagePrefs });
-      cx.notify();
-    });
-  }
-
-  shownUsage() {
-    return USAGE_AGENTS.filter(([key]) => this.usagePrefs[key] !== false && this.usage?.[key]);
-  }
-
-  bar(t, leftPct, width = 46) {
-    const c = leftPct <= 15 ? t.ansi1 : leftPct <= 40 ? t.ansi3 : t.muted;
-    return div().w(width).h(5).flex_none().rounded(3).bg(t.raised).child(div().h_full().rounded(3).bg(c).w(Math.round(width * leftPct / 100)));
-  }
-
-  usageBar(t) {
-    const shown = this.shownUsage();
-    return h_flex().id("usage-bar").size_full().px(12).items_center().bg(t.background).text_size(TEXT.meta).text_color(t.muted)
-      .border_t(1).border_color(t.border)
-      .when(shown.length > 0, (el) => el.child(anchor(h_flex().id("usage-open").h(HEIGHT.sm).px(4).mx(-4).gap(10).items_center().rounded(RADIUS.control).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)), "usage")
-        .on_click((_e, cx) => {
-          this.loadUsage(cx);
-          togglePopover("usage", ({ close }) => this.usageDetail(this.t, close), { width: 400, height: 90 + shown.length * 64, placement: "above-start" });
-        })
-        .children(shown.map(([key, , iconFile]) => {
-          const ws = this.usage[key].windows.map(windowState);
-          return h_flex().gap(6).items_center().flex_none()
-            .child(image(iconFile).size(ICON.md))
-            .child(this.bar(t, ws[0].left))
-            .child(div().child(ws.map((w) => `${w.left}%${w.resetIn ? ` ${w.resetIn}` : ""}`).join(" · ")));
-        }))));
-  }
-
-  gearButton(t) {
-    return h_flex().id("workbench-gear").size_full().items_center().justify_center().bg(t.background).border_t(1).border_color(t.border)
-      .child(iconButton("workbench-open", "settings", "Workbench settings", () => toggleSettings(), { size: "sm" }));
-  }
-
-  usageDetail(t, close) {
-    const shown = this.shownUsage();
-    const ago = (at) => (at ? left(Date.now() - at * 1000) : "?");
-    return v_flex().id("usage-detail").size_full().p(12).gap(10).bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
-      .child(h_flex().items_center().child(div().flex_1().font_semibold().child("Usage"))
-        .child(iconButton("ud-settings", "settings", "Usage settings", () => { close(); openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "usage" } }); })))
-      .children(shown.length ? shown.map(([key, name, iconFile]) => {
-        const u = this.usage[key], ws = u.windows.map(windowState);
-        return v_flex().gap(6).p(8).rounded(RADIUS.menu).bg(t.raised)
-          .child(h_flex().gap(8).items_center().child(image(iconFile).size(ICON.md)).child(div().font_semibold().child(name))
-            .child(note(t, ws[0].resetIn ? `resets in ${ws[0].resetIn}` : "reset")).child(div().flex_1())
-            .child(note(t, `as of ${ago(u.at)} ago`)))
-          .child(h_flex().gap(14).children(ws.map((w) => h_flex().gap(6).items_center().text_size(TEXT.meta)
-            .child(div().text_color(t.dim).child(w.label)).child(this.bar(t, w.left, 70)).child(div().child(`${w.left}% left`)))));
-      }) : [this.usageRead ? note(t, "No usage yet: Claude reports it while a session runs; Codex in its session files.") : loading("Loading…")]);
-  }
-
-  usageSettings(t) {
-    const prefs = this.bench.usage ?? {};
-    const set = (key, v) => { this.bench.usage = { ...(this.bench.usage ?? {}), [key]: v }; };
-    return v_flex().gap(14)
-      .child(this.heading("Usage", "Plan limits shown under the work area: what's left in the 5-hour and weekly windows, and when they reset."))
-      .child(v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(USAGE_AGENTS.map(([key, name, iconFile], n) =>
-        h_flex().px(12).py(10).gap(10).items_center().when(n > 0, (el) => el.border_t(1).border_color(t.border))
-          .child(image(iconFile).size(ICON.lg)).child(div().flex_1().child(name))
-          .child(choose(`us-${key}`, [[true, "Show"], [false, "Hide"]], prefs[key] !== false, (v) => set(key, v))))))
-      .child(note(t, "Claude's numbers come from its status line while a session runs; Codex's from its newest session file."));
-  }
-
-  // ---- save
-
-  save(cx) {
-    this.readMethod();
-    const saved = this.saved, bench = this.bench;
-    const bad = saved.methods.map((m) => patternError(m.pattern) && `${m.name}: ${patternError(m.pattern)}`).find(Boolean);
-    if (bad) { this.status = { text: bad, error: true }; cx.notify(); return; }
-    for (const a of this.agents ?? []) {
-      const models = this.agentInputs[a.key]?.models.value().split(",").map((s) => s.trim()).filter(Boolean);
-      if (models) bench.agents[a.key] = { ...(bench.agents[a.key] ?? {}), models };
-    }
-    const runs = (this.agents ?? []).map((a) => [a, words(this.agentInputs[a.key]?.run.value() ?? "")]).filter(([a, argv]) => argv.length && line(argv) !== line(a.run));
-    const panels = this.panels?.value() ?? bench.panels ?? [], own = this.keys ? { panels, ...this.keys.saved(panels) } : { panels: bench.panels, prefix: bench.prefix, keys: bench.keys, commands: bench.commands };
-    cx.spawn(async (cx) => {
-      try {
-        await updateJson("worktrees.json", (d) => ({ ...d, tool: undefined, methods: saved.methods, default: saved.default }));
-        publish(await updateJson("workbench.json", (d) => ({ ...d, defaultAgent: bench.defaultAgent, agents: bench.agents, usage: bench.usage ?? d.usage, reviewer: bench.reviewer ?? d.reviewer, ...own })));
-        if (this.keys) {
-          await this.keys.write();
-          await writePalette({ panels, commands: own.commands });
+export default withKit(
+  "workbench",
+  class Workbench extends View {
+    init(_props, cx) {
+      if (props()?.view === "space-icon") return this.initIcon();
+      if (props()?.usage) return this.initUsage(cx);
+      if (props()?.watch) return this.initWatch(cx);
+      if (props()?.gear) return (this.gear = true);
+      this.section = props()?.section ?? "worktrees";
+      this.handle = cx.focus_handle();
+      this.saved = null;
+      this.bench = null;
+      this.agents = null;
+      this.selected = null;
+      this.inputs = {};
+      this.agentInputs = {};
+      this.open = null;
+      this.status = null;
+      if (checking()) return;
+      this.handle.focus();
+      cx.spawn(async (cx) => {
+        const [w, b, known] = await Promise.all([readJson("worktrees.json"), readJson("workbench.json"), knownAgents({}).catch(() => [])]);
+        this.saved = normalized(w.data);
+        this.bench = { defaultAgent: null, agents: {}, ...b.data };
+        this.agents = known;
+        for (const a of known)
+          this.agentInputs[a.key] = {
+            run: InputState.new({ value: line(a.run) }),
+            models: InputState.new({ value: prefsOf(this.bench, a.key).models.join(", ") }),
+          };
+        this.select(this.saved.default);
+        this.panels = new PanelsView(this.bench);
+        try {
+          this.keys = await loadKeys(this.bench);
+        } catch (e) {
+          this.keysError = String(e?.message ?? e);
         }
-        if (runs.length) await updateJson("programs.json", (d) => {
-          d.programs ??= {};
-          for (const [a, argv] of runs) d.programs[a.key] = { ...(d.programs[a.key] ?? {}), run: argv };
-          return d;
-        });
-        for (const [a, argv] of runs) a.run = argv;
-        this.status = { text: "Saved" };
-      } catch (e) {
-        this.status = { text: `Couldn't save: ${String(e?.message ?? e)}`, error: true };
+        cx.notify();
+      });
+      cx.spawn(async (cx) => {
+        for (;;) {
+          const command = await nextCommand();
+          this.keys?.onCommand(command, this.panels.value(), cx);
+        }
+      });
+    }
+
+    async close() {
+      if (settingsDialog && props()?.overlay === settingsDialog) {
+        settingsDialog = null;
+        settingsClosedAt = Date.now();
       }
+      if (this.keys?.recording) await clearRecording();
+    }
+
+    select(id) {
+      this.selected = id;
+      const m = methodsOf(this.saved).find((x) => x.id === id);
+      this.inputs = { name: InputState.new({ value: m?.name ?? "", placeholder: "wt" }) };
+      for (const [key, , hint] of METHOD_FIELDS) this.inputs[key] = InputState.new({ value: m?.[key] ?? "", placeholder: hint });
+    }
+
+    render(cx) {
+      const t = colors();
+      this.t = t;
+      if (this.watching) return div();
+      if (this.gear) return this.gearButton(t);
+      if (this.iconState) return this.iconView(t);
+      if (this.usageMode) return this.usageBar(t);
+      return h_flex()
+        .id("workbench")
+        .size_full()
+        .track_focus(this.handle)
+        .bg(t.background)
+        .text_color(t.foreground)
+        .text_size(TEXT.body)
+        .on_key_down((e, cx) => {
+          if (this.keys?.onKey(e, this.panels.value(), cx)) return cx.stop_propagation();
+          if (e.key === "escape") {
+            cx.stop_propagation();
+            closeOverlay(props()?.overlay);
+          }
+        })
+        .child(
+          v_flex()
+            .w(190)
+            .flex_none()
+            .h_full()
+            .p(10)
+            .gap(2)
+            .bg(t.chrome)
+            .border_r(1)
+            .border_color(t.border)
+            .child(div().px(8).pt(4).pb(10).text_size(14).font_semibold().child("Workbench"))
+            .children(
+              SECTIONS.map(([id, label, ic]) =>
+                row(`wb-nav-${id}`, {
+                  icon: ic,
+                  title: label,
+                  selected: this.section === id,
+                  onClick: (_e, cx) => {
+                    this.section = id;
+                    this.status = null;
+                    cx.notify();
+                  },
+                }),
+              ),
+            ),
+        )
+        .child(
+          v_flex()
+            .flex_1()
+            .min_w(0)
+            .h_full()
+            .child(
+              v_flex()
+                .id("wb-body")
+                .flex_1()
+                .min_h(0)
+                .overflow_y_scroll()
+                .p(20)
+                .gap(14)
+                .child(
+                  this.saved === null
+                    ? loading("Loading…")
+                    : this.section === "agents"
+                      ? this.agentsView(t)
+                      : this.section === "panels" || this.section === "keys"
+                        ? this.keysView(t)
+                        : this.section === "spaces"
+                          ? this.spacesView(t)
+                          : this.section === "usage"
+                            ? this.usageSettings(t)
+                            : this.worktreesView(t),
+                ),
+            )
+            .child(
+              h_flex()
+                .px(20)
+                .py(12)
+                .gap(8)
+                .items_center()
+                .border_t(1)
+                .border_color(t.border)
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .truncate()
+                    .child(
+                      this.status
+                        ? div()
+                            .text_size(TEXT.body)
+                            .text_color(this.status.error ? t.ansi1 : t.muted)
+                            .child(this.status.text)
+                        : div(),
+                    ),
+                )
+                .child(button("wb-close", "Close", () => closeOverlay(props()?.overlay), { kind: "ghost" }))
+                .child(button("wb-save", "Save", (_e, cx) => this.save(cx), { kind: "primary", icon: "check" })),
+            ),
+        );
+    }
+
+    keysView(t) {
+      if (!this.keys) return this.keysError ? failure(this.keysError) : loading("Loading…");
+      const heading = (a, b) => this.heading(a, b);
+      return this.section === "panels" ? this.panels.render(t, this.keys, heading) : this.keys.render(t, this.panels.value(), heading);
+    }
+
+    heading(title, sub) {
+      const t = this.t;
+      return v_flex().gap(4).child(div().text_size(15).font_semibold().child(title)).child(div().text_size(TEXT.body).text_color(t.muted).child(sub));
+    }
+
+    // ---- worktrees
+
+    worktreesView(t) {
+      const m0 = mono();
+      const methods = methodsOf(this.saved),
+        current = methods.find((m) => m.id === this.selected);
+      const list = v_flex()
+        .rounded(RADIUS.dialog)
+        .border_1()
+        .border_color(t.border)
+        .bg(t.chrome)
+        .children(
+          methods.map((m, n) => {
+            const on = m.id === this.selected,
+              star = m.id === this.saved.default;
+            return h_flex()
+              .id(`wb-m-${m.id}`)
+              .h(40)
+              .px(12)
+              .gap(10)
+              .items_center()
+              .cursor_pointer()
+              .when(n > 0, (el) => el.border_t(1).border_color(t.border))
+              .when(on, (el) => el.bg(t.selected))
+              .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+              .on_click((_e, cx) => {
+                this.readMethod();
+                this.select(m.id);
+                cx.notify();
+              })
+              .child(
+                iconButton(
+                  `wb-star-${m.id}`,
+                  "star",
+                  star ? "Default" : "Make default",
+                  (_e, cx) => {
+                    this.saved.default = m.id;
+                    cx.notify();
+                  },
+                  { size: "sm", tone: star ? t.accent : t.dim },
+                ),
+              )
+              .child(div().w(110).flex_none().font_semibold().truncate().child(m.name))
+              .child(div().flex_1().min_w(0).truncate().font_family(m0).text_size(TEXT.meta).text_color(t.dim).child(m.create))
+              .when(m.builtIn, (el) => el.child(tag("built-in")))
+              .when(star, (el) => el.child(tag("default")));
+          }),
+        )
+        .child(
+          div()
+            .px(8)
+            .py(4)
+            .border_t(1)
+            .border_color(t.border)
+            .child(button("wb-m-add", "Add method", (_e, cx) => this.addMethod(cx), { kind: "ghost", icon: "plus" })),
+        );
+      const fieldRow = ([key, label]) =>
+        h_flex()
+          .gap(12)
+          .items_center()
+          .child(div().w(170).flex_none().text_color(t.dim).text_size(TEXT.body).child(label))
+          .child(
+            current?.builtIn
+              ? div()
+                  .flex_1()
+                  .min_h(HEIGHT.field)
+                  .px(10)
+                  .py(6)
+                  .rounded(RADIUS.control)
+                  .bg(t.raised)
+                  .font_family(m0)
+                  .text_size(TEXT.body)
+                  .text_color(t.muted)
+                  .child(current[key] || "—")
+              : div()
+                  .flex_1()
+                  .min_w(0)
+                  .child(field(`wb-f-${key}`, Input.new(this.inputs[key]).w_full().text_color(t.foreground), { monospace: true })),
+          );
+      return v_flex()
+        .gap(14)
+        .child(this.heading("Worktrees", "How worktrees are made and removed. The starred one is used unless you pick another in Add worktree."))
+        .child(list)
+        .when(Boolean(current), (el) =>
+          el.child(
+            v_flex()
+              .p(14)
+              .gap(8)
+              .rounded(RADIUS.dialog)
+              .border_1()
+              .border_color(t.border)
+              .child(
+                h_flex()
+                  .items_center()
+                  .child(
+                    div()
+                      .flex_1()
+                      .font_semibold()
+                      .child(current.builtIn ? `${current.name} (built-in, read only)` : "Edit method"),
+                  )
+                  .when(!current.builtIn, (x) => x.child(button("wb-m-del", "Delete", (_e, cx) => this.deleteMethod(cx), { kind: "ghost", icon: "x" }))),
+              )
+              .child(fieldRow(["name", "Name"]))
+              .children(METHOD_FIELDS.map(fieldRow))
+              .child(note(t, "Placeholders: {branch} {base} {path} {repo} {main} {dir} — filled in shell-quoted.")),
+          ),
+        );
+    }
+
+    readMethod() {
+      if (!this.selected || this.selected === "git") return;
+      const m = { id: this.selected, name: this.inputs.name.value().trim() || this.selected };
+      for (const [key] of METHOD_FIELDS) {
+        const v = this.inputs[key].value().trim();
+        if (v) m[key] = v;
+      }
+      this.saved.methods = this.saved.methods.map((x) => (x.id === m.id ? m : x));
+    }
+
+    addMethod(cx) {
+      this.readMethod();
+      const id = `method-${Date.now().toString(36)}`;
+      this.saved.methods.push({ id, name: "New method", create: "", attach: "", path: "", remove: "" });
+      this.select(id);
       cx.notify();
-    });
-  }
-});
+    }
+
+    deleteMethod(cx) {
+      this.saved.methods = this.saved.methods.filter((m) => m.id !== this.selected);
+      if (this.saved.default === this.selected) this.saved.default = "git";
+      this.select(this.saved.default);
+      cx.notify();
+    }
+
+    // ---- agents
+
+    agentsView(t) {
+      const m0 = mono();
+      const installed = (this.agents ?? []).filter((a) => a.installed);
+      const pic = (a) => (a.icon ? (a.tint ? svg(a.icon).size(ICON.lg).text_color(t.foreground) : image(a.icon).size(ICON.lg)) : div().size(ICON.lg));
+      const set = (key, patch) => {
+        this.bench.agents[key] = { ...(this.bench.agents[key] ?? {}), ...patch };
+      };
+      const rows = installed.map((a, n) => {
+        const prefs = prefsOf(this.bench, a.key),
+          open = this.open === a.key,
+          isDefault = this.bench.defaultAgent === a.key;
+        return v_flex()
+          .when(n > 0, (el) => el.border_t(1).border_color(t.border))
+          .child(
+            h_flex()
+              .px(12)
+              .py(10)
+              .gap(10)
+              .items_center()
+              .child(pic(a))
+              .child(
+                v_flex()
+                  .flex_1()
+                  .min_w(0)
+                  .gap(4)
+                  .child(div().font_semibold().child(a.name))
+                  .child(field(`wb-run-${a.key}`, Input.new(this.agentInputs[a.key].run).w_full().text_color(t.foreground), { monospace: true })),
+              )
+              .child(
+                choose(
+                  `wb-en-${a.key}`,
+                  [
+                    [true, "Enabled"],
+                    [false, "Off"],
+                  ],
+                  prefs.enabled,
+                  (v) => set(a.key, { enabled: v }),
+                ),
+              )
+              .child(
+                button(
+                  `wb-def-${a.key}`,
+                  "Default",
+                  (_e, cx) => {
+                    this.bench.defaultAgent = a.key;
+                    cx.notify();
+                  },
+                  { kind: isDefault ? "secondary" : "ghost", icon: isDefault ? "check" : undefined },
+                ),
+              )
+              .child(
+                iconButton(`wb-open-${a.key}`, open ? "chevron-up" : "chevron-down", "Models, effort, permissions", (_e, cx) => {
+                  this.open = open ? null : a.key;
+                  cx.notify();
+                }),
+              ),
+          )
+          .when(open, (el) =>
+            el.child(
+              v_flex()
+                .px(12)
+                .pb(12)
+                .pl(38)
+                .gap(8)
+                .child(
+                  h_flex()
+                    .gap(12)
+                    .items_center()
+                    .child(div().w(110).text_color(t.dim).child("Models"))
+                    .child(
+                      div()
+                        .flex_1()
+                        .min_w(0)
+                        .child(field(`wb-models-${a.key}`, Input.new(this.agentInputs[a.key].models).w_full().text_color(t.foreground), { monospace: true })),
+                    ),
+                )
+                .child(
+                  h_flex()
+                    .gap(12)
+                    .items_center()
+                    .child(div().w(110).text_color(t.dim).child("Default effort"))
+                    .child(
+                      choose(`wb-eff-${a.key}`, [[null, "Agent's"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])], prefs.effort, (v) =>
+                        set(a.key, { effort: v }),
+                      ),
+                    ),
+                )
+                .child(
+                  h_flex()
+                    .gap(12)
+                    .items_center()
+                    .child(div().w(110).text_color(t.dim).child("Permissions"))
+                    .child(choose(`wb-perm-${a.key}`, [[null, "Agent's"], ...PERMISSIONS], prefs.permission, (v) => set(a.key, { permission: v }))),
+                ),
+            ),
+          );
+      });
+      return v_flex()
+        .gap(14)
+        .child(this.heading("Agents", "The command each agent starts with (Herdr's programs.json), which ones show in launch menus, and launch defaults."))
+        .child(
+          h_flex()
+            .gap(10)
+            .items_center()
+            .child(div().w(110).text_color(t.dim).child("Default agent"))
+            .child(
+              choose(
+                "wb-default",
+                installed.map((a) => [a.key, a.name]),
+                this.bench.defaultAgent ?? installed[0]?.key,
+                (v) => {
+                  this.bench.defaultAgent = v;
+                },
+              ),
+            ),
+        )
+        .child(this.reviewerRow(t, installed))
+        .child(
+          this.agents === null ? loading("Looking for agents…") : v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(rows),
+        )
+        .child(note(t, "Off hides an agent from Workbench menus (the + menu, Add worktree, the task board). Herdr's own Start an agent can't hide entries."));
+    }
+
+    // The AI reviewer of the worktree review window: which agent, model and effort it runs with by default.
+    reviewerRow(t, installed) {
+      const reviewers = installed.filter((a) => providerOf(a.key)?.ask);
+      if (!reviewers.length) return div();
+      const r = this.bench.reviewer ?? {};
+      const agent = reviewers.some((a) => a.key === r.agent) ? r.agent : reviewers[0].key;
+      const models = prefsOf(this.bench, agent).models;
+      const set = (patch) => {
+        this.bench.reviewer = { agent, model: r.model ?? null, effort: r.effort ?? null, ...patch };
+      };
+      return v_flex()
+        .gap(8)
+        .child(
+          h_flex()
+            .gap(10)
+            .items_center()
+            .child(div().w(110).text_color(t.dim).child("Reviewer"))
+            .child(
+              choose(
+                "wb-rev",
+                reviewers.map((a) => [a.key, a.name]),
+                agent,
+                (v) => set({ agent: v, model: null, effort: null }),
+              ),
+            ),
+        )
+        .when(models.length > 0, (el) =>
+          el.child(
+            h_flex()
+              .gap(10)
+              .items_center()
+              .child(div().w(110).text_color(t.dim).child("Reviewer model"))
+              .child(
+                choose("wb-rev-model", [[null, "Agent's"], ...models.map((m) => [m, m])], r.agent === agent ? (r.model ?? null) : null, (v) =>
+                  set({ model: v }),
+                ),
+              ),
+          ),
+        )
+        .child(
+          h_flex()
+            .gap(10)
+            .items_center()
+            .child(div().w(110).text_color(t.dim).child("Reviewer effort"))
+            .child(
+              choose(
+                "wb-rev-effort",
+                [[null, "Agent's"], ...EFFORTS.map((e) => [e, e[0].toUpperCase() + e.slice(1)])],
+                r.agent === agent ? (r.effort ?? null) : null,
+                (v) => set({ effort: v }),
+              ),
+            ),
+        )
+        .child(note(t, "Runs read-only, without a UI, for \u201cAI review\u201d in the worktree review window."));
+    }
+
+    // ---- spaces: each one's icon and colors
+
+    spacesView(t) {
+      const rows = spaces().map((sp, n) =>
+        h_flex()
+          .px(12)
+          .py(8)
+          .gap(10)
+          .items_center()
+          .when(n > 0, (el) => el.border_t(1).border_color(t.border))
+          .child(spaceTile(t, spaceIcon(sp.id), 22) ?? div().size(22).rounded(6).border_1().border_color(t.input))
+          .child(div().flex_1().min_w(0).truncate().child(sp.name))
+          .child(button(`wb-sp-${sp.id}`, "Icon & colors…", () => this.openIconEditor(sp.id), { kind: "ghost", popover: `space-icon-${sp.id}` })),
+      );
+      return v_flex()
+        .gap(14)
+        .child(this.heading("Spaces", "An icon (or your emoji) on a colored tile for each space, shown in the sidebar."))
+        .child(v_flex().rounded(RADIUS.dialog).border_1().border_color(t.border).bg(t.chrome).children(rows));
+    }
+
+    // ---- the icon editor (a popover from the space's button; Herdr's own callers open it with props { view: "space-icon", space })
+
+    openIconEditor(spaceId) {
+      togglePopover(`space-icon-${spaceId}`, ({ close, state }) => iconEditorView(colors(), state, close), {
+        width: 380,
+        height: 420,
+        placement: "below-end",
+        setup: () => iconEditorState(spaceId),
+      });
+    }
+
+    initIcon() {
+      this.iconState = iconEditorState(props().space);
+    }
+
+    iconView(t) {
+      return iconEditorView(t, this.iconState, () => closeOverlay(props()?.overlay));
+    }
+
+    // ---- after a Herdr update: rebuild the clones of its mods (sync.py), or say what didn't apply
+
+    initWatch(cx) {
+      this.watching = true;
+      if (checking()) return;
+      cx.spawn(async () =>
+        migrateAndPublish()
+          .then(pruneShared)
+          .then(() => writePalette())
+          .catch((e) => notify({ title: "Workbench settings not loaded", body: String(e?.message ?? e), level: "error" })),
+      );
+      const sync = `${appHome()}/tools/sync.py`;
+      cx.spawn(async () => {
+        const check = await exec("python3", [sync, "--check"]).catch(() => null);
+        if (check?.code !== 3) return;
+        const r = await exec("python3", [sync]).catch((e) => ({ code: 1, stderr: String(e) }));
+        if (r.code === 0) notify({ title: "Herdr updated its mods", body: "Workbench re-applied its changes to them.", level: "success" });
+        else
+          notify({
+            title: "Workbench changes didn't apply after a Herdr update",
+            body: `${(r.stderr || r.stdout || "").trim().slice(-300)}\nYour previous copies still work.`,
+            level: "warning",
+            timeout: 0,
+          });
+      });
+    }
+
+    // ---- usage: the bar under the work area (props { usage: true }) and its detail popover
+
+    initUsage(cx) {
+      this.usageMode = "bar";
+      // The bar's last reading, so the popover shows it at once and only refreshes it (usage.py asks the CLIs: a second).
+      const kept = shared("workbench.usage");
+      this.usage = kept?.usage ?? null;
+      this.usagePrefs = kept?.prefs ?? {};
+      this.usageRead = Boolean(kept);
+      if (checking()) return;
+      this.loadUsage(cx);
+      cx.timer.every(120_000, (cx) => {
+        if (window()?.visible !== false) this.loadUsage(cx);
+      });
+    }
+
+    loadUsage(cx) {
+      cx.spawn(async (cx) => {
+        const [r, b] = await Promise.all([exec("python3", [`${appHome()}/mods/workbench/usage.py`]).catch(() => null), readJson("workbench.json")]);
+        try {
+          this.usage = JSON.parse(r?.stdout ?? "null");
+        } catch {
+          this.usage = null;
+        }
+        this.usagePrefs = b.data.usage ?? {};
+        this.usageRead = true;
+        if (this.usage) setShared("workbench.usage", { usage: this.usage, prefs: this.usagePrefs });
+        cx.notify();
+      });
+    }
+
+    shownUsage() {
+      return USAGE_AGENTS.filter(([key]) => this.usagePrefs[key] !== false && this.usage?.[key]);
+    }
+
+    bar(t, leftPct, width = 46) {
+      const c = leftPct <= 15 ? t.ansi1 : leftPct <= 40 ? t.ansi3 : t.muted;
+      return div()
+        .w(width)
+        .h(5)
+        .flex_none()
+        .rounded(3)
+        .bg(t.raised)
+        .child(
+          div()
+            .h_full()
+            .rounded(3)
+            .bg(c)
+            .w(Math.round((width * leftPct) / 100)),
+        );
+    }
+
+    usageBar(t) {
+      const shown = this.shownUsage();
+      return h_flex()
+        .id("usage-bar")
+        .size_full()
+        .px(12)
+        .items_center()
+        .bg(t.background)
+        .text_size(TEXT.meta)
+        .text_color(t.muted)
+        .border_t(1)
+        .border_color(t.border)
+        .when(shown.length > 0, (el) =>
+          el.child(
+            anchor(
+              h_flex()
+                .id("usage-open")
+                .h(HEIGHT.sm)
+                .px(4)
+                .mx(-4)
+                .gap(10)
+                .items_center()
+                .rounded(RADIUS.control)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover).text_color(t.foreground)),
+              "usage",
+            )
+              .on_click((_e, cx) => {
+                this.loadUsage(cx);
+                togglePopover("usage", ({ close }) => this.usageDetail(this.t, close), {
+                  width: 400,
+                  height: 90 + shown.length * 64,
+                  placement: "above-start",
+                });
+              })
+              .children(
+                shown.map(([key, , iconFile]) => {
+                  const ws = this.usage[key].windows.map(windowState);
+                  return h_flex()
+                    .gap(6)
+                    .items_center()
+                    .flex_none()
+                    .child(image(iconFile).size(ICON.md))
+                    .child(this.bar(t, ws[0].left))
+                    .child(div().child(ws.map((w) => `${w.left}%${w.resetIn ? ` ${w.resetIn}` : ""}`).join(" · ")));
+                }),
+              ),
+          ),
+        );
+    }
+
+    gearButton(t) {
+      return h_flex()
+        .id("workbench-gear")
+        .size_full()
+        .items_center()
+        .justify_center()
+        .bg(t.background)
+        .border_t(1)
+        .border_color(t.border)
+        .child(iconButton("workbench-open", "settings", "Workbench settings", () => toggleSettings(), { size: "sm" }));
+    }
+
+    usageDetail(t, close) {
+      const shown = this.shownUsage();
+      const ago = (at) => (at ? left(Date.now() - at * 1000) : "?");
+      return v_flex()
+        .id("usage-detail")
+        .size_full()
+        .p(12)
+        .gap(10)
+        .bg(t.popover)
+        .text_color(t.foreground)
+        .text_size(TEXT.body)
+        .child(
+          h_flex()
+            .items_center()
+            .child(div().flex_1().font_semibold().child("Usage"))
+            .child(
+              iconButton("ud-settings", "settings", "Usage settings", () => {
+                close();
+                openOverlay({ mod: "workbench", kind: "dialog", width: 880, height: 620, props: { section: "usage" } });
+              }),
+            ),
+        )
+        .children(
+          shown.length
+            ? shown.map(([key, name, iconFile]) => {
+                const u = this.usage[key],
+                  ws = u.windows.map(windowState);
+                return v_flex()
+                  .gap(6)
+                  .p(8)
+                  .rounded(RADIUS.menu)
+                  .bg(t.raised)
+                  .child(
+                    h_flex()
+                      .gap(8)
+                      .items_center()
+                      .child(image(iconFile).size(ICON.md))
+                      .child(div().font_semibold().child(name))
+                      .child(note(t, ws[0].resetIn ? `resets in ${ws[0].resetIn}` : "reset"))
+                      .child(div().flex_1())
+                      .child(note(t, `as of ${ago(u.at)} ago`)),
+                  )
+                  .child(
+                    h_flex()
+                      .gap(14)
+                      .children(
+                        ws.map((w) =>
+                          h_flex()
+                            .gap(6)
+                            .items_center()
+                            .text_size(TEXT.meta)
+                            .child(div().text_color(t.dim).child(w.label))
+                            .child(this.bar(t, w.left, 70))
+                            .child(div().child(`${w.left}% left`)),
+                        ),
+                      ),
+                  );
+              })
+            : [this.usageRead ? note(t, "No usage yet: Claude reports it while a session runs; Codex in its session files.") : loading("Loading…")],
+        );
+    }
+
+    usageSettings(t) {
+      const prefs = this.bench.usage ?? {};
+      const set = (key, v) => {
+        this.bench.usage = { ...(this.bench.usage ?? {}), [key]: v };
+      };
+      return v_flex()
+        .gap(14)
+        .child(this.heading("Usage", "Plan limits shown under the work area: what's left in the 5-hour and weekly windows, and when they reset."))
+        .child(
+          v_flex()
+            .rounded(RADIUS.dialog)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.chrome)
+            .children(
+              USAGE_AGENTS.map(([key, name, iconFile], n) =>
+                h_flex()
+                  .px(12)
+                  .py(10)
+                  .gap(10)
+                  .items_center()
+                  .when(n > 0, (el) => el.border_t(1).border_color(t.border))
+                  .child(image(iconFile).size(ICON.lg))
+                  .child(div().flex_1().child(name))
+                  .child(
+                    choose(
+                      `us-${key}`,
+                      [
+                        [true, "Show"],
+                        [false, "Hide"],
+                      ],
+                      prefs[key] !== false,
+                      (v) => set(key, v),
+                    ),
+                  ),
+              ),
+            ),
+        )
+        .child(note(t, "Claude's numbers come from its status line while a session runs; Codex's from its newest session file."));
+    }
+
+    // ---- save
+
+    save(cx) {
+      this.readMethod();
+      const saved = this.saved,
+        bench = this.bench;
+      const bad = saved.methods.map((m) => patternError(m.pattern) && `${m.name}: ${patternError(m.pattern)}`).find(Boolean);
+      if (bad) {
+        this.status = { text: bad, error: true };
+        cx.notify();
+        return;
+      }
+      for (const a of this.agents ?? []) {
+        const models = this.agentInputs[a.key]?.models
+          .value()
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (models) bench.agents[a.key] = { ...(bench.agents[a.key] ?? {}), models };
+      }
+      const runs = (this.agents ?? [])
+        .map((a) => [a, words(this.agentInputs[a.key]?.run.value() ?? "")])
+        .filter(([a, argv]) => argv.length && line(argv) !== line(a.run));
+      const panels = this.panels?.value() ?? bench.panels ?? [],
+        own = this.keys ? { panels, ...this.keys.saved(panels) } : { panels: bench.panels, prefix: bench.prefix, keys: bench.keys, commands: bench.commands };
+      cx.spawn(async (cx) => {
+        try {
+          await updateJson("worktrees.json", (d) => ({ ...d, tool: undefined, methods: saved.methods, default: saved.default }));
+          publish(
+            await updateJson("workbench.json", (d) => ({
+              ...d,
+              defaultAgent: bench.defaultAgent,
+              agents: bench.agents,
+              usage: bench.usage ?? d.usage,
+              reviewer: bench.reviewer ?? d.reviewer,
+              ...own,
+            })),
+          );
+          if (this.keys) {
+            await this.keys.write();
+            await writePalette({ panels, commands: own.commands });
+          }
+          if (runs.length)
+            await updateJson("programs.json", (d) => {
+              d.programs ??= {};
+              for (const [a, argv] of runs) d.programs[a.key] = { ...(d.programs[a.key] ?? {}), run: argv };
+              return d;
+            });
+          for (const [a, argv] of runs) a.run = argv;
+          this.status = { text: "Saved" };
+        } catch (e) {
+          this.status = { text: `Couldn't save: ${String(e?.message ?? e)}`, error: true };
+        }
+        cx.notify();
+      });
+    }
+  },
+);
 
 function iconEditorState(spaceId) {
   const mark = { icon: "code", fg: "background", bg: "ansi4", ...(spaceIcon(spaceId) ?? {}) };
@@ -431,10 +928,14 @@ function iconEditorState(spaceId) {
     emoji: InputState.new({ value: mark.emoji ?? "", placeholder: "Paste an emoji" }),
     hex: { fg: InputState.new({ placeholder: "#hex" }), bg: InputState.new({ placeholder: "#hex" }) },
   };
-  for (const [which, state] of Object.entries(st.hex)) state.on("change", (_e, cx) => {
-    const v = state.value().trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(v)) { mark[which] = v; cx.notify(); }
-  });
+  for (const [which, state] of Object.entries(st.hex))
+    state.on("change", (_e, cx) => {
+      const v = state.value().trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+        mark[which] = v;
+        cx.notify();
+      }
+    });
   st.emoji.on("change", (_e, cx) => cx.notify());
   return st;
 }
@@ -442,27 +943,126 @@ function iconEditorState(spaceId) {
 function iconEditorView(t, st, close) {
   const sp = spaces().find((x) => x.id === st.space);
   const mark = { ...st.mark, ...(st.tab === "emoji" ? { emoji: st.emoji.value().trim(), icon: null } : { emoji: null }) };
-  const swatches = (which) => h_flex().gap(6).items_center().flex_wrap()
-    .children(COLORS.map((c) => div().id(`ic-${which}-${c}`).size(20).rounded(RADIUS.control).cursor_pointer().bg(color(t, c)).border_2()
-      .border_color(st.mark[which] === c ? t.foreground : t.border).on_click((_e, cx) => { st.mark[which] = c; cx.notify(); })))
-    .child(div().w(96).child(field(`ic-hex-${which}`, Input.new(st.hex[which]).w_full().text_color(t.foreground), { monospace: true })));
-  return v_flex().id("space-icon").size_full().p(14).gap(12).bg(t.popover).text_color(t.foreground).text_size(TEXT.body)
-    .child(h_flex().gap(10).items_center().child(spaceTile(t, mark, 34) ?? div().size(34).rounded(RADIUS.menu).border_1().border_color(t.input))
-      .child(v_flex().child(div().font_semibold().child(sp?.name ?? "Space")).child(note(t, "Icon & colors"))))
-    .child(tabs("ic-tab", [{ value: "icon", label: "Icon" }, { value: "emoji", label: "Emoji" }], st.tab, (v, cx) => { st.tab = v; cx.notify(); }))
-    .when(st.tab === "icon", (el) => el.child(h_flex().flex_wrap().gap(6).children(SPACE_ICONS.map((name) =>
-      div().id(`ic-${name}`).size(30).rounded(RADIUS.control).flex().items_center().justify_center().cursor_pointer()
-        .when(st.mark.icon === name, (x) => x.bg(t.selected).border_1().border_color(t.muted)).when(st.mark.icon !== name, (x) => x.hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { st.mark.icon = name; cx.notify(); }).child(svg(iconPath(name)).size(ICON.lg).text_color(t.foreground)))))
-      .child(v_flex().gap(6).child(note(t, "Icon color")).child(swatches("fg"))))
+  const swatches = (which) =>
+    h_flex()
+      .gap(6)
+      .items_center()
+      .flex_wrap()
+      .children(
+        COLORS.map((c) =>
+          div()
+            .id(`ic-${which}-${c}`)
+            .size(20)
+            .rounded(RADIUS.control)
+            .cursor_pointer()
+            .bg(color(t, c))
+            .border_2()
+            .border_color(st.mark[which] === c ? t.foreground : t.border)
+            .on_click((_e, cx) => {
+              st.mark[which] = c;
+              cx.notify();
+            }),
+        ),
+      )
+      .child(
+        div()
+          .w(96)
+          .child(field(`ic-hex-${which}`, Input.new(st.hex[which]).w_full().text_color(t.foreground), { monospace: true })),
+      );
+  return v_flex()
+    .id("space-icon")
+    .size_full()
+    .p(14)
+    .gap(12)
+    .bg(t.popover)
+    .text_color(t.foreground)
+    .text_size(TEXT.body)
+    .child(
+      h_flex()
+        .gap(10)
+        .items_center()
+        .child(spaceTile(t, mark, 34) ?? div().size(34).rounded(RADIUS.menu).border_1().border_color(t.input))
+        .child(
+          v_flex()
+            .child(
+              div()
+                .font_semibold()
+                .child(sp?.name ?? "Space"),
+            )
+            .child(note(t, "Icon & colors")),
+        ),
+    )
+    .child(
+      tabs(
+        "ic-tab",
+        [
+          { value: "icon", label: "Icon" },
+          { value: "emoji", label: "Emoji" },
+        ],
+        st.tab,
+        (v, cx) => {
+          st.tab = v;
+          cx.notify();
+        },
+      ),
+    )
+    .when(st.tab === "icon", (el) =>
+      el
+        .child(
+          h_flex()
+            .flex_wrap()
+            .gap(6)
+            .children(
+              SPACE_ICONS.map((name) =>
+                div()
+                  .id(`ic-${name}`)
+                  .size(30)
+                  .rounded(RADIUS.control)
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .cursor_pointer()
+                  .when(st.mark.icon === name, (x) => x.bg(t.selected).border_1().border_color(t.muted))
+                  .when(st.mark.icon !== name, (x) => x.hover((s) => s.bg(t.hover)))
+                  .on_click((_e, cx) => {
+                    st.mark.icon = name;
+                    cx.notify();
+                  })
+                  .child(svg(iconPath(name)).size(ICON.lg).text_color(t.foreground)),
+              ),
+            ),
+        )
+        .child(v_flex().gap(6).child(note(t, "Icon color")).child(swatches("fg"))),
+    )
     .when(st.tab === "emoji", (el) => el.child(field("ic-emoji", Input.new(st.emoji).w_full().text_color(t.foreground))))
     .child(v_flex().gap(6).child(note(t, "Tile color")).child(swatches("bg")))
     .child(div().flex_1())
-    .child(h_flex().gap(8).justify_end()
-      .child(button("ic-reset", "Reset", () => { setSpaceIcon(st.space, null); close(); }, { kind: "ghost" }))
-      .child(button("ic-save", "Save", () => {
-        if (st.tab === "emoji" && !mark.emoji) return;
-        setSpaceIcon(st.space, { fg: st.mark.fg, bg: st.mark.bg, ...(mark.emoji ? { emoji: mark.emoji } : { icon: st.mark.icon }) });
-        close();
-      }, { kind: "primary", icon: "check" })));
+    .child(
+      h_flex()
+        .gap(8)
+        .justify_end()
+        .child(
+          button(
+            "ic-reset",
+            "Reset",
+            () => {
+              setSpaceIcon(st.space, null);
+              close();
+            },
+            { kind: "ghost" },
+          ),
+        )
+        .child(
+          button(
+            "ic-save",
+            "Save",
+            () => {
+              if (st.tab === "emoji" && !mark.emoji) return;
+              setSpaceIcon(st.space, { fg: st.mark.fg, bg: st.mark.bg, ...(mark.emoji ? { emoji: mark.emoji } : { icon: st.mark.icon }) });
+              close();
+            },
+            { kind: "primary", icon: "check" },
+          ),
+        ),
+    );
 }
