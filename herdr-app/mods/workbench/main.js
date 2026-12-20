@@ -1,9 +1,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, theme, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, shared, window } from "herdr";
+import { props, closeOverlay, openOverlay, knownAgents, checking, spaces, exec, appHome, notify, nextCommand, setShared, shared, window } from "herdr";
 import { SPACE_ICONS, COLORS, iconPath, spaceIcon, setSpaceIcon, spaceTile, color } from "./lib/ui/space-icons.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
-import { HEIGHT, ICON, RADIUS, TEXT, mono } from "./lib/ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, failure, field, iconButton, loading, row, segments, tabs, tag } from "./lib/ui/controls.js";
 import { readJson, updateJson, methodsOf, defaultMethodId, normalized, METHOD_FIELDS, EFFORTS, PERMISSIONS, REVIEWERS, agentPrefs, shellWords, shellLine, patternError } from "./lib/config/workbench-config.js";
@@ -100,7 +100,7 @@ export default withKit("workbench", class Workbench extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = colors();
     this.t = t;
     if (this.watching) return div();
     if (this.gear) return this.gearButton(t);
@@ -257,7 +257,7 @@ export default withKit("workbench", class Workbench extends View {
   // ---- the icon editor (a popover from the space's button; Herdr's own callers open it with props { view: "space-icon", space })
 
   openIconEditor(spaceId) {
-    togglePopover(`space-icon-${spaceId}`, ({ close, state }) => iconEditorView(theme(), state, close), {
+    togglePopover(`space-icon-${spaceId}`, ({ close, state }) => iconEditorView(colors(), state, close), {
       width: 380, height: 420, placement: "below-end", setup: () => iconEditorState(spaceId),
     });
   }

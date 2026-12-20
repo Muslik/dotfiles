@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
-import { theme, settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
+import { settings, run, agents, focused, checking, watchFolder, exec, appHome } from "herdr";
 import { DiffReview, fileTree, hash, IMAGE } from "./lib/review/review-core.js";
 import { checkoutOf, keyOf } from "./lib/worktrees/worktrees-git.js";
 import { readJson, updateJson } from "./lib/config/workbench-config.js";
@@ -11,7 +11,7 @@ import { agentsIn, appName, BUSY, takesMessage, message, lastReviewBlock, parseR
 import { revertHunk, stagedCount } from "./lib/git-ui/git.js";
 import { plural } from "./lib/git-ui/widgets.js";
 import { button, checkbox, count, empty, iconButton, loading, pill, section, segments, tag } from "./lib/ui/controls.js";
-import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { ICON, RADIUS, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { backToChanges, commitSide, composeArea, conflictSide, diffBox, gitBar, gitError, historyBar } from "./git-block.js";
@@ -565,7 +565,7 @@ export class LocalReview extends DiffReview {
   // ---- starting an agent here, with the drafts as its first message
 
   toggleStart() {
-    togglePopover(this.keys.start, ({ close }) => this.startPanel(theme(), close), { width: 500, height: 460,
+    togglePopover(this.keys.start, ({ close }) => this.startPanel(colors(), close), { width: 500, height: 460,
       setup: (cx) => { this.launch = { error: null, picker: new AgentPicker(cx, { allowCommand: false, agentsOnly: true, sessions: pastSessions(this.root), cwd: this.root }) }; } });
   }
 
@@ -736,7 +736,7 @@ export class LocalReview extends DiffReview {
 
   // The picker is made once and kept: its choices and prompt stay for the next review.
   toggleAi() {
-    togglePopover(this.keys.ai, ({ close }) => this.aiPanel(theme(), close), { width: 440, height: 400,
+    togglePopover(this.keys.ai, ({ close }) => this.aiPanel(colors(), close), { width: 440, height: 400,
       setup: (cx) => {
         this.ai = { ...(this.ai ?? {}), error: null };
         this.ai.picker ??= new AgentPicker(cx, { reviewer: true, placeholder: "What to look at (optional)" });
@@ -808,7 +808,7 @@ export class LocalReview extends DiffReview {
   // ---- render
 
   render(cx) {
-    const t = theme();
+    const t = colors();
     this.t = t;
     this.mono = mono();
     if (this.state) this.ensureDiff(this.selected, cx);

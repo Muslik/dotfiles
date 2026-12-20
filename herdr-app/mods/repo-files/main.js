@@ -2,11 +2,11 @@
 // file dates and a search over every file. As a pane (props.file) it is a read-only viewer of one file.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, shared, setShared, checking, home } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, settings, window, props, run, shared, setShared, checking, home } from "herdr";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
 import { empty, field, iconButton, loading } from "./lib/ui/controls.js";
-import { ICON, RADIUS, TEXT } from "./lib/ui/tokens.js";
+import { ICON, RADIUS, TEXT, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 
 const OPTIONS = "repo-files.options";
@@ -313,7 +313,7 @@ export default withKit("repo-files", class Files extends View {
         if (!still()) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
-        const t = theme(), name = base(path), ext = name.includes(".") ? name.split(".").pop() : "txt";
+        const t = colors(), name = base(path), ext = name.includes(".") ? name.split(".").pop() : "txt";
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
@@ -586,7 +586,7 @@ export default withKit("repo-files", class Files extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = colors();
     if (this.pane) return this.renderPane(t);
     if (!checking()) {
       if (this.key() !== this.context?.key) this.refresh(cx);

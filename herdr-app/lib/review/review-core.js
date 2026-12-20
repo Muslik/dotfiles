@@ -1,10 +1,10 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { settings, theme } from "herdr";
+import { settings } from "herdr";
 import { highlightLines, tokenColor } from "../ui/highlight.js";
 import { iconButton } from "../ui/controls.js";
 import { icon as lucide } from "../ui/icons.js";
-import { ICON, RADIUS, TEXT, mono, tint } from "../ui/tokens.js";
+import { ICON, RADIUS, TEXT, mono, tint, colors } from "../ui/tokens.js";
 
 // The review window without its data source: file tree, diff rows with bat highlighting, the "+" gutter,
 // scroll areas and buttons. A source subclasses DiffReview and supplies:
@@ -162,7 +162,7 @@ export class DiffReview {
   // comments), the file tree, the diff and the "+". Every state change goes through redraw().
   mount(cx) {
     const part = (draw) => cx.new(Part, { draw: (cx) => {
-      this.t = theme();
+      this.t = colors();
       this.mono = mono();
       return draw(this.t, cx);
     } });
@@ -276,7 +276,7 @@ export class DiffReview {
       }
       if (beat++ % 5 || !this.parts) return;
       const s = settings();
-      const live = JSON.stringify([theme(), s.font, s.ui_font, s.zoom, this.error, Math.floor(Date.now() / 60000), this.liveKey()]);
+      const live = JSON.stringify([colors(), s.font, s.ui_font, s.zoom, this.error, Math.floor(Date.now() / 60000), this.liveKey()]);
       if (live !== this.live) { this.live = live; this.redraw(cx); }
     });
   }

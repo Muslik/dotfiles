@@ -1,12 +1,12 @@
 import { View, div } from "gpui-kit";
-import { props, theme, checking, shared, closeOverlay, run, focused, panes } from "herdr";
+import { props, checking, shared, closeOverlay, run, focused, panes } from "herdr";
 import { reviewPane } from "./lib/panels/panels.js";
 import { HistoryPanel } from "./history.js";
 import { InboxPanel, InboxWatch, agentsPanel, listen, ITEMS } from "./inbox.js";
 import { Reader } from "./reader.js";
 import { pictureView } from "./images.js";
 import { withKit } from "./lib/ui/popover.js";
-import { TEXT } from "./lib/ui/tokens.js";
+import { TEXT, colors } from "./lib/ui/tokens.js";
 
 // The Agents panel: past and running agent sessions (Claude Code, Codex, OpenCode, Cursor) and the Inbox of what waits
 // for you. Props: none, the panel · { watch: true } the headless Inbox keeper (inbox.js) ·
@@ -48,7 +48,7 @@ export default withKit("agent-history", class AgentHistory extends View {
   close() { this.panel?.close(); this.inbox?.close(); this.reader?.release(); this.watch?.close(); }
 
   render(cx) {
-    const t = theme(), p = props() ?? {};
+    const t = colors(), p = props() ?? {};
     if (this.watch) return div();
     // The old History window (a kept or left-over window of the whole panel): History is a popover now.
     if (p.overlay && !p.view && !this.retired) { this.retired = true; closeOverlay(p.overlay); return div(); }

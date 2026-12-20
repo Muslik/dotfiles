@@ -1,11 +1,11 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
-import { exec, shared, setShared, props, closeOverlay, home, pickFiles, theme } from "herdr";
+import { exec, shared, setShared, props, closeOverlay, home, pickFiles } from "herdr";
 import { togglePopover } from "./lib/ui/popover.js";
 import * as fs from "fs/promises";
 import { addQuestion } from "./ai.js";
 import { attachment } from "./images.js";
-import { HEIGHT, ICON, RADIUS, TEXT, tint } from "./lib/ui/tokens.js";
+import { HEIGHT, ICON, RADIUS, TEXT, tint, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, field, iconButton, tag } from "./lib/ui/controls.js";
 
@@ -44,7 +44,7 @@ export function addNote(review, note) {
 // at: a point in window pixels (as events report it) · key + placement: from the control with that popover key.
 export function openNote(ask, mode, { at, point, key, placement } = {}) {
   const [width, height] = SIZE[mode], held = {};
-  togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => state.render(theme()), {
+  togglePopover(key ?? `note-${mode}-${Date.now()}`, ({ state }) => state.render(colors()), {
     width, height: height || 60 + 52 * (ask.items?.length ?? 1), at, point, placement,
     setup: (cx) => (held.note = new NotePopup(cx, { ...ask, mode, at, point })),
     onClose: () => held.note?.close(),

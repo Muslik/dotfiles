@@ -4,7 +4,7 @@ import { theme } from "herdr";
 import * as git from "./git.js";
 import { plural } from "./widgets.js";
 import { button, loading } from "../ui/controls.js";
-import { mono, tint } from "../ui/tokens.js";
+import { mono, tint, colors } from "../ui/tokens.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const CONTEXT = 2;
@@ -49,7 +49,7 @@ export class Conflict {
     this.crlf = read.text.includes("\r\n");
     if (this.crlf && /(^|[^\r])\n/.test(read.text)) { this.whole = true; return; }
     const kept = this.p.saved?.op === (this.p.op?.key ?? null) ? this.p.saved?.drafts?.find((d) => d.path === this.path && d.id === read.id) : null;
-    const text = (kept?.text ?? read.text).replace(/\r\n/g, "\n"), t = theme(), ext = this.path.split(".").at(-1);
+    const text = (kept?.text ?? read.text).replace(/\r\n/g, "\n"), t = colors(), ext = this.path.split(".").at(-1);
     this.base = read.text.replace(/\r\n/g, "\n");
     if (this.state) { this.state.set_value(text); return this.parse(); }
     this.state = EditorState.new({ language: LANG[ext] ?? ext, value: text, font_family: mono(),

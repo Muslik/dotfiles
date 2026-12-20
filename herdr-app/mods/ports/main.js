@@ -1,9 +1,9 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
+import { props, spaces, panes, terminals, home, run, exec, shared, setShared, closeOverlay, window, checking } from "herdr";
 import { Scanner, address, url } from "./scan.js";
 import { withKit, togglePopover, anchor } from "./lib/ui/popover.js";
-import { HEIGHT, RADIUS, TEXT, mono as monoFont } from "./lib/ui/tokens.js";
+import { HEIGHT, RADIUS, TEXT, mono as monoFont, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, count, empty, iconButton } from "./lib/ui/controls.js";
 
@@ -88,7 +88,7 @@ export default withKit("ports", class Ports extends View {
   }
 
   render() {
-    const t = theme();
+    const t = colors();
     const view = this.data ? group(this.data.ports, this.data.roots) : null;
     return this.button(t, view);
   }
@@ -104,7 +104,7 @@ export default withKit("ports", class Ports extends View {
   open(view) {
     const rows = view ? view.groups.reduce((n, g) => n + 38 + g.ports.length * 46, 0) + 40 + (this.showExternal ? view.external.length * 46 : 0) : 200;
     const height = Math.max(180, Math.min(600, 52 + rows + 12));
-    togglePopover("ports", () => this.list(theme(), this.data ? group(this.data.ports, this.data.roots) : null), { width: WIDTH, height, placement: "above-end" });
+    togglePopover("ports", () => this.list(colors(), this.data ? group(this.data.ports, this.data.roots) : null), { width: WIDTH, height, placement: "above-end" });
   }
 
   list(t, view) {

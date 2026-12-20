@@ -56,6 +56,7 @@ export class Reader {
     this.parts = [];
     this.error = null;
     this.busy = null;
+    /** What the document shows changes against: off, the previous version, or the person's own edit. @type {false | "version" | "edit"} */
     this.changes = false;
     this.side = opts.wide ? "notes" : undefined;
     this.born = Date.now();

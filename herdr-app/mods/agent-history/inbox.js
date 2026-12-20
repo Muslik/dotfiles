@@ -1,11 +1,11 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, settings, theme } from "herdr";
+import { agents, panes, spaces, terminals, shared, setShared, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, settings } from "herdr";
 import * as fs from "fs/promises";
 import { pending, pendingDir } from "./plannotator.js";
 import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
-import { TEXT, mono } from "./lib/ui/tokens.js";
+import { TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { programIcon } from "./lib/ui/icons.js";
 import { empty, pill, segments, tag } from "./lib/ui/controls.js";
 import { openReview, openSide, waiting } from "./lib/panels/panels.js";
@@ -89,7 +89,7 @@ export function openHistory() {
   // The sidebar's History row saves its bounds as the press reported them (window pixels), as the kit takes them.
   const bounds = shared("agent-history.historyAt") ?? undefined;
   const held = {};
-  togglePopover("history", ({ state }) => div().id("history-pop").w_full().h(HISTORY_HEIGHT).child(agentsPanel(theme(), state.later, state.panel, state.inbox)), {
+  togglePopover("history", ({ state }) => div().id("history-pop").w_full().h(HISTORY_HEIGHT).child(agentsPanel(colors(), state.later, state.panel, state.inbox)), {
     width: 460, height: HISTORY_HEIGHT, placement: "right-end", bounds,
     setup: (cx) => {
       const panel = new HistoryPanel(cx);

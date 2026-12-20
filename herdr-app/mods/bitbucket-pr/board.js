@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
-import { notify, shared, setShared, theme, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
+import { notify, shared, setShared, settings, run, spaces, panes, agents, checking, exec, knownAgents, readTextFile, writeTextFile, appHome } from "herdr";
 import { activeSpace, openSide, sideShown, takeFocus } from "./lib/panels/panels.js";
 import { openDialog } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
@@ -845,7 +845,7 @@ export class BoardView {
   }
 
   render(cx) {
-    const t = theme();
+    const t = colors();
     this.t = t;
     // Its first frame already: the clock opens it a moment later.
     const asked = this.askedFor();

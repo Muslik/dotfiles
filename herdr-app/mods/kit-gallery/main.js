@@ -3,7 +3,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme } from "herdr";
 import { withKit } from "./lib/ui/popover.js";
-import { HEIGHT, ICON, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { HEIGHT, ICON, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { ICON_NAMES } from "./lib/ui/icon-names.js";
 import {
@@ -45,7 +45,7 @@ class Gallery extends View {
   }
 
   render() {
-    const t = theme();
+    const t = colors();
     return v_flex()
       .id("gallery")
       .size_full()

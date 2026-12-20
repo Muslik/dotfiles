@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, shared, theme, closeOverlay, checking } from "herdr";
-import { TEXT } from "./lib/ui/tokens.js";
+import { props, shared, closeOverlay, checking } from "herdr";
+import { TEXT, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { iconButton } from "./lib/ui/controls.js";
 import { FLOATS, dockFloat, forgetFloat } from "./lib/panels/panels.js";
@@ -15,7 +15,7 @@ export default class FloatBar extends View {
   }
 
   render() {
-    const t = theme(), p = props() ?? {}, info = (shared(FLOATS) ?? {})[p.key];
+    const t = colors(), p = props() ?? {}, info = (shared(FLOATS) ?? {})[p.key];
     const close = () => { forgetFloat(p.key); closeOverlay(p.overlay); };
     return h_flex().id("float-bar").size_full().px(10).gap(8).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(TEXT.body)
       .child(icon("grip-vertical", { color: t.dim }))

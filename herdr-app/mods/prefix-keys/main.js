@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, spaces, panes, focused, nextCommand, setShared, shared } from "herdr";
-import { RADIUS, TEXT, mono } from "./lib/ui/tokens.js";
+import { run, props, closeOverlay, openOverlay, spaces, panes, focused, nextCommand, setShared, shared } from "herdr";
+import { RADIUS, TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { button } from "./lib/ui/controls.js";
 
 // The contexts mod brings a closed space back; this ends it for good, as the space menu's item does.
@@ -128,7 +128,7 @@ export default class PrefixKeys extends View {
 
   render() {
     if (this.launcher) return div();
-    const t = theme();
+    const t = colors();
     const keycap = (k) => div().px(5).h(18).min_w(18).flex().items_center().justify_center().rounded(RADIUS.control).bg(t.raised)
       .font_family(mono()).text_size(TEXT.meta).text_color(t.foreground).child(pretty(k));
     const root = v_flex().id("prefix-keys").size_full().p(12).gap(10).bg(t.popover).text_size(TEXT.body)

@@ -1,8 +1,8 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, theme, closeOverlay, openOverlay, exec, panes, spaces, run, checking } from "herdr";
+import { props, closeOverlay, openOverlay, exec, panes, spaces, run, checking } from "herdr";
 import { withKit } from "./lib/ui/popover.js";
-import { TEXT, mono } from "./lib/ui/tokens.js";
+import { TEXT, mono, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button } from "./lib/ui/controls.js";
 import { lossOf, inside } from "./lib/worktrees/worktrees-git.js";
@@ -31,7 +31,7 @@ export default withKit("worktrees", class Worktrees extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = colors();
     const body = this.view === "launch" ? this.launchView(t) : this.view === "remove" ? this.removeView(t) : this.add.render(t, cx);
     return v_flex().id("worktrees").size_full().track_focus(this.handle).bg(t.background)
       .text_color(t.foreground).text_size(TEXT.body)

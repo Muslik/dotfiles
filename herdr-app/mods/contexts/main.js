@@ -1,10 +1,10 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { withKit } from "./lib/ui/popover.js";
-import { TEXT } from "./lib/ui/tokens.js";
+import { TEXT, colors } from "./lib/ui/tokens.js";
 import { button, field } from "./lib/ui/controls.js";
 import { menuState, menuView } from "./lib/ui/menu.js";
-import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, shared, setShared, props, closeOverlay, openOverlay, theme, checking, window } from "herdr";
+import { spaces, panes, machines, home, notify, nextCommand, exec, run, readTextFile, writeTextFile, appHome, shared, setShared, props, closeOverlay, openOverlay, checking, window } from "herdr";
 
 // Work / Personal for every space, published for the sidebar and for any mod:
 //   shared("contexts.of")     { <spaceId>: "work" | "personal" | … }
@@ -417,7 +417,7 @@ export default withKit("contexts", class ContextsMod extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = colors();
     if (this.nameInput) {
       return v_flex().id("ctx-edit").size_full().p(16).gap(12).bg(t.popover).text_color(t.foreground).text_size(TEXT.body).track_focus(this.handle)
         .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props()?.overlay); } })

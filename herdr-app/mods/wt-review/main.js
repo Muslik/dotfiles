@@ -1,13 +1,13 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { nextCommand, checking, theme, window, props, panes, spaces, closeOverlay, home } from "herdr";
+import { nextCommand, checking, window, props, panes, spaces, closeOverlay, home } from "herdr";
 import { LocalReview } from "./local-review.js";
 import { checkoutOf } from "./lib/worktrees/worktrees-git.js";
 import { activeSpace, gitSource, sideShown, takeFocus, workView, setWorkView, openSide } from "./lib/panels/panels.js";
 import { GitPanel } from "./lib/git-ui/panel.js";
 import { initRepo, quietFetch } from "./lib/git-ui/git.js";
 import { button } from "./lib/ui/controls.js";
-import { TEXT } from "./lib/ui/tokens.js";
+import { TEXT, colors } from "./lib/ui/tokens.js";
 import { withKit } from "./lib/ui/popover.js";
 
 const KEPT = 6; // worktrees whose review stays as it was left, drafts being written included
@@ -149,7 +149,7 @@ class WtReview extends View {
   }
 
   render(cx) {
-    const t = theme(), p = props() ?? {};
+    const t = colors(), p = props() ?? {};
     if (p.view === "init") return this.initView(t, p);
     if (p.view) return div();
     if (this.tab) return this.paneView(t);

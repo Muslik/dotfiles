@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { spaces, panes, focused, theme, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec, agents } from "herdr";
+import { spaces, panes, focused, window, shared, setShared, checking, settings, nextCommand, run, props, openOverlay, layout, notify, exec, agents } from "herdr";
 import { DEFAULT_SERVER, DEFAULT_JIRA, hostOf, readToken, saveToken, deleteToken, whoAmI, loadPullRequest, countsAsOpen, myBuilds } from "./bitbucket.js";
 import { buildNews, fixMessage, duration } from "./builds.js";
 import { failureOf, saveJenkinsToken } from "./jenkins.js";
@@ -11,7 +11,7 @@ import { ReviewView } from "./review.js";
 import { BoardView } from "./board.js";
 import { withKit } from "./lib/ui/popover.js";
 import { openMenu } from "./lib/ui/menu.js";
-import { ICON, RADIUS, TEXT, mono, tint } from "./lib/ui/tokens.js";
+import { ICON, RADIUS, TEXT, mono, tint, colors } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, count, empty, failure, field, iconButton, loading, pill, section, select, tabs } from "./lib/ui/controls.js";
 import { TaskBlock } from "./task.js";
@@ -359,7 +359,7 @@ export default withKit("bitbucket-pr", class BitbucketPr extends View {
     this.result = view?.result ?? null;
     this.loading = view?.loading ?? true;
     this.hasToken = Boolean(this.result) && this.result.kind !== "disconnected";
-    const t = theme();
+    const t = colors();
     const tones = { ok: t.ansi2, bad: t.ansi1, warn: t.ansi3 };
     this.ui = { t, tones };
     return v_flex().id("bitbucket-pr").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(TEXT.body)

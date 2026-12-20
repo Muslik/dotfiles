@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, ScrollHandle } from "gpui-base";
-import { props, theme, settings, shared, setShared, panes, agents, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
+import { props, settings, shared, setShared, panes, agents, run, notify, window, watchFolder, nextCommand, checking, exec, home } from "herdr";
 import { DiffReview, fileTree, highlightDiff, plain } from "../review/review-core.js";
 import * as git from "./git.js";
 import { Job } from "./run.js";
@@ -100,7 +100,7 @@ export class GitPanel extends DiffReview {
 
   mount(cx) {
     const part = (draw) => cx.new(Part, { draw: (cx) => {
-      this.t = theme();
+      this.t = colors();
       this.mono = mono();
       return draw(this.t, cx);
     } });
@@ -190,7 +190,7 @@ export class GitPanel extends DiffReview {
       this.goWithTerminal(cx);
       if (!this.loading && !this.busy && now > (this.dueAt ?? 0)) this.refresh(cx);
       const set = settings();
-      const live = JSON.stringify([theme(), set.font, set.ui_font, set.zoom, Math.floor(now / 60000), this.workers().map((a) => a.address + a.status), this.job?.state === "running" && Math.floor(now / 1000)]);
+      const live = JSON.stringify([colors(), set.font, set.ui_font, set.zoom, Math.floor(now / 60000), this.workers().map((a) => a.address + a.status), this.job?.state === "running" && Math.floor(now / 1000)]);
       if (live !== this.live) { this.live = live; this.redraw(cx); }
     });
   }
@@ -917,7 +917,7 @@ export class GitPanel extends DiffReview {
   }
 
   branchMenu() {
-    togglePopover(`branches-${this.id}`, ({ close, state }) => state.render(theme(), close),
+    togglePopover(`branches-${this.id}`, ({ close, state }) => state.render(colors(), close),
       { width: 420, height: HEIGHT, placement: "below-start", setup: (cx) => new BranchPopup(cx, this) });
   }
 
