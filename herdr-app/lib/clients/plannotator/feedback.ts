@@ -14,9 +14,15 @@ const blocks = parseMarkdownToBlocks(markdown);
 const lineAt = (offset: number) => markdown.slice(0, offset).split("\n").length;
 
 const annotations: any[] = (input.annotations ?? []).map((a: any, n: number) => {
-  const base = { id: `herdr-${n}`, type: a.type, text: a.text ?? "", originalText: a.originalText ?? "", createdA: n + 1,
+  const base = {
+    id: `herdr-${n}`,
+    type: a.type,
+    text: a.text ?? "",
+    originalText: a.originalText ?? "",
+    createdA: n + 1,
     ...(a.isQuickLabel ? { isQuickLabel: true, ...(a.quickLabelTip ? { quickLabelTip: a.quickLabelTip } : {}) } : {}),
-    ...(a.images?.length ? { images: a.images.map((i: any) => ({ path: i.path, name: i.name })) } : {}) };
+    ...(a.images?.length ? { images: a.images.map((i: any) => ({ path: i.path, name: i.name })) } : {}),
+  };
   if (a.type === "GLOBAL_COMMENT") return { ...base, blockId: "", startOffset: 0, endOffset: 0 };
   const line = lineAt(a.start ?? 0);
   const block = blocks.filter((b: any) => b.startLine <= line).at(-1) ?? blocks[0];
@@ -32,10 +38,15 @@ for (const [n, { line, answer }] of (input.answers ?? []).entries()) {
 const images = (input.images ?? []).map((i: any) => ({ path: i.path, name: i.name }));
 let feedback = exportAnnotations(blocks, annotations, images, input.title, input.subject);
 if (input.edit) {
-  const e = input.edit, edits = await import(`${SRC}/packages/shared/direct-edits.ts`);
+  const e = input.edit,
+    edits = await import(`${SRC}/packages/shared/direct-edits.ts`);
   const name = (e.path ?? "plan.md").split("/").at(-1);
   feedback = e.path
-    ? edits.composeFeedbackWithEditSections(feedback, "", edits.buildSavedFileChangesSection([{ path: e.path, basename: name, beforeText: e.base, afterText: e.text }]))
+    ? edits.composeFeedbackWithEditSections(
+        feedback,
+        "",
+        edits.buildSavedFileChangesSection([{ path: e.path, basename: name, beforeText: e.base, afterText: e.text }]),
+      )
     : edits.composeFeedbackWithDirectEdits(feedback, edits.buildDirectEditsSection(e.base, e.text, false));
 }
 process.stdout.write(JSON.stringify({ feedback, annotations }));

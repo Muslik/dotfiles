@@ -1,12 +1,12 @@
 import { describe, test, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { annotations } from "../../mods/wt-review/plannotator.js";
+import { codeAnnotations } from "../../lib/clients/plannotator.js";
 
-const script = new URL("../../mods/wt-review/feedback-review.ts", import.meta.url).pathname;
+const script = new URL("../../lib/clients/plannotator/feedback-review.ts", import.meta.url).pathname;
 
 describe("code review feedback for Plannotator", () => {
   test("wt-review comments read as Plannotator's code review feedback", () => {
-    const list = annotations([
+    const list = codeAnnotations([
       { id: "a", kind: "fix", path: "src/a.js", line: 12, text: "Handle null " },
       { id: "b", kind: "fix", path: "src/a.js", line: 13, oldLine: 7, text: "Why removed?" },
       { id: "c", kind: "ask", path: null, text: "Tests?" },

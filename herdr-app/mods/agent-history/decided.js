@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import * as fs from "fs/promises";
-import { history } from "./plannotator.js";
+import { history } from "./lib/clients/plannotator.js";
 import { ICON, TEXT, mono, tint } from "./lib/ui/tokens.js";
 import { icon } from "./lib/ui/icons.js";
 import { button, iconButton, loading, pill, segments } from "./lib/ui/controls.js";

@@ -3,7 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, panes, spaces, terminals, run, exec, notify, playSound, setBadge, window, checking, watchFolder, layout, nextCommand, appHome, openOverlay, settings } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
 import * as fs from "fs/promises";
-import { pending, pendingDir } from "./plannotator.js";
+import { pending, pendingDir } from "./lib/clients/plannotator.js";
 import { DRAFTS } from "./note.js";
 import { Decided } from "./decided.js";
 import { TEXT, mono, colors } from "./lib/ui/tokens.js";
@@ -13,7 +13,7 @@ import { openReview, openSide, waiting } from "./lib/panels/panels.js";
 import { popoverOpen, togglePopover } from "./lib/ui/popover.js";
 import { HistoryPanel } from "./history.js";
 
-// Herdr's Inbox: all that waits for the person. Plannotator reviews (plannotator.js) and agents that are blocked
+// Herdr's Inbox: all that waits for the person. Plannotator reviews (lib/clients/plannotator.js) and agents that are blocked
 // or done. A review Herdr can read opens by itself: the Agents panel shows on its Inbox with the review open. The headless copy (props { watch: true }) is the only writer of shared "inbox.items"; the Agents panel
 // draws them. shared "agents.segment" says which part of the panel shows: "sessions" | "inbox".
 

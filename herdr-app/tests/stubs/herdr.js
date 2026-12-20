@@ -34,6 +34,10 @@ export const world = {
   props: {},
   /** closeOverlay() calls */
   closed: [],
+  /** terminals() answer */
+  terminals: [],
+  /** args of every `hc` call */
+  hc: [],
 };
 
 const PANEL_TREE = { id: "root", children: [{ id: "panel", children: [{ id: "panel-body", active: "side-git" }] }] };
@@ -80,6 +84,7 @@ export async function exec(command, args = [], options = {}) {
     return runProcess(command, args, options);
   }
 
+  world.hc.push(args);
   const [subcommand, address] = args;
   if (subcommand === "run") return hcRun(args);
 
@@ -114,6 +119,7 @@ export const setShared = (key, value) => {
 };
 export const panes = () => world.panes;
 export const agents = () => world.agents;
+export const terminals = () => world.terminals;
 export const spaces = () => [{ id: "s", active: true, machine: null, tabs: [{ id: "tab", active: true }] }];
 export const layout = () => (world.layout === undefined ? PANEL_TREE : world.layout);
 export const keys = () => world.keys ?? [];

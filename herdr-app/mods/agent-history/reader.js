@@ -2,7 +2,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, EditorState, Editor } from "gpui-base";
 import { exec, notify, openOverlay, settings, appHome, writeTextFile } from "herdr";
 import { setShared, shared } from "./lib/config/state.js";
-import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./plannotator.js";
+import { document, decide, dismiss, exportFeedback, questions, previousVersion } from "./lib/clients/plannotator.js";
 import { blocks, blockLabel } from "./blocks.js";
 import { fetchImage } from "./images.js";
 import { openNote, addNote, DRAFTS, CMD, SIDE, ATTACHED } from "./note.js";
@@ -62,7 +62,7 @@ export class Reader {
     this.side = opts.wide ? "notes" : undefined;
     this.born = Date.now();
     this.label = null;
-    if (item.port) cx.spawn(async (cx) => { this.label = await provider(item.port); cx.notify(); });
+    if (item.port) cx.spawn(async (cx) => { this.label = await provider(item); cx.notify(); });
     this.images = {};
     this.hovered = null;
     this.scroll = ScrollHandle.new();

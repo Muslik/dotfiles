@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-const script = new URL("../../mods/agent-history/feedback.ts", import.meta.url).pathname;
+const script = new URL("../../lib/clients/plannotator/feedback.ts", import.meta.url).pathname;
 
 const exportFeedback = (input) => {
   const file = `${mkdtempSync(`${tmpdir()}/fb-`)}/in.json`;
