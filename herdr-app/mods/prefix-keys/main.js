@@ -17,8 +17,9 @@ import { DIGITS, actions, chord, norm, prefix, pretty, runCommand } from "./keym
 // tmux-style prefix, ported from ~/.config/herdr/config.toml ([keys], prefix = ctrl+a).
 // ctrl-a opens this popup; the next key runs one action and closes it.
 
-// In a stacked tab ←/→ (h/l) step through the stack: the panes behind the front one can't be reached by direction.
-const go = (direction) => () => (direction === "left" || direction === "right") && stacked() ? stackStep(direction === "right" ? 1 : -1) : run("pane.go", { direction });
+// In a stacked tab every direction steps through the stack (h/k back, l/j on): the panes behind the front one can't be
+// reached by direction.
+const go = (direction) => () => stacked() ? stackStep(direction === "right" || direction === "down" ? 1 : -1) : run("pane.go", { direction });
 const swap = (direction) => () => run("pane.swap", { direction });
 
 // My tab row shows one worktree's tabs at a time and has its own commands for them.
